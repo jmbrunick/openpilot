@@ -1,6 +1,7 @@
 import time
 
 import pyray as rl
+from openpilot.common.nap_release import SPEED_SIGN_ENABLED
 from dataclasses import dataclass
 from openpilot.common.constants import CV
 from openpilot.selfdrive.controls.lib.gap_lock import gap_lock_hud_chip
@@ -219,7 +220,8 @@ class HudRenderer(Widget):
 
     # A Yes/No under an open LIMIT popup must not also answer the sign.
     self._speed_sign_hud.set_enabled(not self._limit_popup.is_open)
-    self._speed_sign_hud.render(rect)
+    if SPEED_SIGN_ENABLED:
+      self._speed_sign_hud.render(rect)
     self._draw_steering_wheel(rect)
     self._draw_map_limit(rect)
     sign = self._limit_sign_rect if (

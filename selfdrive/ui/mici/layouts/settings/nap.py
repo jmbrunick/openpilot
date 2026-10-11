@@ -4,6 +4,7 @@ Mirrors selfdrive/ui/layouts/settings/nap.py for the BigButton/NavScroller
 vocabulary used on the comma 4. The controls are the same ones as the 3X
 NAP page, including speed-limit source, emergency disable, and reset.
 """
+from openpilot.common.nap_release import SPEED_SIGN_ENABLED
 from openpilot.common.params import Params
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets.scroller import NavScroller
@@ -357,16 +358,14 @@ class NAPLayoutMici(NavScroller):
       wiper_control, wiper_sensitivity, high_low_beam, ibooster_enabled, force_pre_ap,
     )
 
+    speed_sign_rows = [speed_sign_log, sign_others, sign_auto_confirm, self._weights_status, install_weights_btn] if SPEED_SIGN_ENABLED else []
     self._scroller.add_widgets([
-      speed_sign_log,
-      sign_others,
+      *speed_sign_rows[:2],  # nap-release: speed sign rows hidden (SPEED_SIGN_ENABLED False)
       tesla_limit_first,
       prefer_osm,
       osm_fallback,
       tesla_limit,
-      sign_auto_confirm,
-      self._weights_status,
-      install_weights_btn,
+      *speed_sign_rows[2:],
       pedal_enabled,
       driving_mannerisms_btn,
       map_speed_btn,

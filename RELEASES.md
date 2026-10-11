@@ -1,8 +1,3 @@
-* Pre-AP shadow (`NAPSightCap`, default 1 = shadow; 0 off). Nothing reads it: speed, MAX, curve follow, CurveMaxHold, the #222 cases and the -0.22 EV settle are unchanged.
-* Sight distance = where the model path's lateral std reaches 2 m (`model_sight`, shared with low-visibility steering, whose path std read now lives there unchanged).
-* Would fire when sight drops below half its 2-12 s median for 0.5 s at 25-55 mph, with rising path curvature or a map roundabout ahead, unless the model was already red with a short path. Vehicles never count as sight loss: any lead (moving or stopped), adjacent car or parked car within 150 m suppresses it and the reason is logged. Steps aside while the roundabout funnel is live. Glare-only low-vis never feeds it.
-* Logs `sightcap {json}` (errorLogMessage, no new capnp fields): sight, baseline, cap speed (slow to a 30 m bend at 15 mph inside the sight at 1.5 m/s², 2 m/s³ jerk), would-be accel, min with curve follow, leads, pitch, crest, night/sun, lane-line probs, blinker, confidence, low-vis.
-=======
 NAP curve follow retune (2026-10-10)
 ========================
 Longitudinal only. NAPCurveFollow stays **1 (shadow)** by default: nothing changes on the road unless it is set to 2. MAX stays a hard ceiling (curve follow never writes MAX), and CurveMaxHold is unchanged in shadow.
@@ -15,6 +10,42 @@ Longitudinal only. NAPCurveFollow stays **1 (shadow)** by default: nothing chang
 
 NAP sight-distance cap, LOG ONLY (2026-10-11)
 =================
+=======
+nap-release promotion from nap-dev 112907e9 (2026-10-10)
+========================
+nap-release is the drivable backup: this promotes nap-dev through #301 (the low-visibility glare fix driven Oct 10, route 0000017c). #302 (cone widen) and #303 (camera cone log) are not included. Neither has been driven.
+* **Longitudinal:** the unified lead-follow stack and gap lock, as already on nap-release, plus:
+  * farm close and cut-in hold (#286)
+  * far lead braking only when it is in our path (#279)
+  * short One-Pedal gas blips ignored, MAX restored on roundabout exit (#289)
+  * crossing or turning car slow-and-go (#299)
+  * no logged long command while the brake is down (#288)
+* **Steering:**
+  * one stalk pull engages lateral and longitudinal together (#280)
+  * push to take steering, release to give it back (#287)
+  * a helping push or a roundabout input yields steering instead of disengaging (#290)
+  * engage recovery and steering return after a turn (#284)
+  * low-visibility back-off that doesn't fade in turns and never zeroes steering (#281, #293, #301)
+  * turn geometry and turn-in delay
+  * lane-change lock
+  * wheel-resume gate
+* **Cones:** Hold my line, armed by a wheel push only (#282, #292).
+* **Obstacles:** the obstacle chime for animals, people and solid debris (#283, #285, #291, #294, #298).
+* **Comm fixes:** the obstacle scan folded into radard (#285) and a 10 s deviceState silence window (#295).
+* **Curve follow:** included with its own setting, default shadow.
+* **nap_dash:** the phone dashboard (:7070, Params and Software).
+* **Hotspot:** comma settings on the Tesla hotspot (#297) with the 100.99.9.x MCU subnet. Software tab Check / Download / Install & reboot (#300).
+* **Force Offroad:** the confirm screen asks Yes/No only while the car is in Drive and moving (vEgo > 0). Parked, in another gear, or stopped, it goes offroad at once with no prompt.
+* **Not on release** (code kept, switched off in `common/nap_release.py`):
+  * speed sign reader: speedsignd isn't started, its toggles are hidden and there's no SIGN plate
+  * Roundabout Steering Assist: forced off, toggle hidden
+  * cone-line wouldSteer: logged as 0
+* No panda flash.
+
+* Pre-AP shadow (`NAPSightCap`, default 1 = shadow; 0 off). Nothing reads it: speed, MAX, curve follow, CurveMaxHold, the #222 cases and the -0.22 EV settle are unchanged.
+* Sight distance = where the model path's lateral std reaches 2 m (`model_sight`, shared with low-visibility steering, whose path std read now lives there unchanged).
+* Would fire when sight drops below half its 2-12 s median for 0.5 s at 25-55 mph, with rising path curvature or a map roundabout ahead, unless the model was already red with a short path. Vehicles never count as sight loss: any lead (moving or stopped), adjacent car or parked car within 150 m suppresses it and the reason is logged. Steps aside while the roundabout funnel is live. Glare-only low-vis never feeds it.
+* Logs `sightcap {json}` (errorLogMessage, no new capnp fields): sight, baseline, cap speed (slow to a 30 m bend at 15 mph inside the sight at 1.5 m/s², 2 m/s³ jerk), would-be accel, min with curve follow, leads, pitch, crest, night/sun, lane-line probs, blinker, confidence, low-vis.
 NAP gap lock (2026-10-05)
 ========================
 * Pre-AP, default Off (`NAPGapLock`). Hold the engage stalk toward you for 2 seconds to keep the current radar gap (8–80 m) instead of the time gap. Long can be on, paused, or not yet taken; a finished hold resumes it. Same follow law, a custom distance. The 3X shows the lock while it is on. A tip, cancel, brake, or One-Pedal pause returns to Follow Distance. Another 2 second hold stores a new distance. No panda flash.

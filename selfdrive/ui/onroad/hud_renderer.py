@@ -1,6 +1,7 @@
 import time
 
 import pyray as rl
+from openpilot.common.nap_release import SPEED_SIGN_ENABLED
 from dataclasses import dataclass
 from openpilot.common.constants import CV
 from openpilot.selfdrive.controls.lib.gap_lock import gap_lock_hud_chip
@@ -169,7 +170,8 @@ class HudRenderer(Widget):
     self._draw_stoplight(rect)
 
     self._draw_current_speed(rect)
-    self._speed_sign_hud.render(rect)
+    if SPEED_SIGN_ENABLED:
+      self._speed_sign_hud.render(rect)
     sign = self._limit_sign_rect if (self.is_cruise_available and self.map_speed_valid and not ui_state.is_metric) else None
     self._limit_popup.set_inputs(sign, self.map_speed_limit, self.map_tesla_mph, self.map_osm_mph)
     self._limit_popup.render(rect)

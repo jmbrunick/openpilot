@@ -1,6 +1,7 @@
 import os
 import subprocess
 import pyray as rl
+from openpilot.common.nap_release import SPEED_SIGN_ENABLED
 from openpilot.common.params import Params
 from openpilot.common.basedir import BASEDIR
 from openpilot.system.ui.widgets import Widget, DialogResult
@@ -143,9 +144,10 @@ class NAPLayout(Widget):
     # ── Section 0: Speed Sign (submenu; top — flip Logger while testing) ──
     self._main_items.append(section_header_item("Speed Sign"))
     self._speed_sign_btn = button_item(
-      "Speed Sign Reader",
+      "Speed Sign Reader" if SPEED_SIGN_ENABLED else "Speed Limit Source",
       "Open",
-      description="Speed Sign Logger, Speed Sign Weights, and Install weights.",
+      description=("Speed Sign Logger, Speed Sign Weights, and Install weights." if SPEED_SIGN_ENABLED
+                   else "Tesla map limit and OSM speed-limit source."),
       callback=self._open_speed_sign,
     )
     self._main_items.append(self._speed_sign_btn)
@@ -429,6 +431,12 @@ class NAPLayout(Widget):
     )
     self._install_weights_btn.action_item.set_enabled(ui_state.is_offroad)
     self._speed_sign_items.append(self._install_weights_btn)
+    if not SPEED_SIGN_ENABLED:
+      # nap-release: the speed sign reader is not shipped. Hide its rows; the
+      # Tesla/OSM speed-limit source rows in this submenu stay.
+      hidden = {id(self._weights_status), id(self._install_weights_btn)}
+      hidden |= {id(self._toggle_map[k]) for k in (NAP_SPEED_SIGN_LOG, NAP_SIGN_OTHERS, NAP_SIGN_AUTO_CONFIRM) if k in self._toggle_map}
+      self._speed_sign_items[:] = [it for it in self._speed_sign_items if id(it) not in hidden]
 
   def _build_radar_items(self):
     self._radar_items.append(section_header_item("Radar"))
