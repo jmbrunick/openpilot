@@ -13,6 +13,7 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   NAP_CONE_LINE_HOLD,
   NAP_OBSTACLE_CHIME,
   NAP_STOPLIGHT_CHIME,
+  NAP_RED_LIGHT_PATH_EXP,
   NAP_DRIVER_LAT_HANDOFF,
   NAP_LOW_VIS_BACKOFF,
   NAP_FOLLOW_DISTANCE_CITY,
@@ -109,6 +110,9 @@ class DrivingMannerismsLayoutMici(NavScroller):
     stoplight_chime = BigParamControl("green light chime", NAP_STOPLIGHT_CHIME)
     stoplight_chime.set_value("On — ding when the red turns green while stopped")
 
+    red_light_path = BigParamControl("red light in path (experiment)", NAP_RED_LIGHT_PATH_EXP)
+    red_light_path.set_value("Off default — log only, no braking or alerts")
+
     one_pedal = BigParamControl("one-pedal long", NAP_ONE_PEDAL_LONG)
     one_pedal.set_value("Off default — gas pause stays until SET")
 
@@ -128,7 +132,7 @@ class DrivingMannerismsLayoutMici(NavScroller):
 
     self._toggles = (
       adaptive_accel, turn_geom, roundabout, lat_handoff, low_vis, cone_hold,
-      obstacle_chime, stoplight_chime, one_pedal, gap_lock, hypermile, step_down, hill_climb,
+      obstacle_chime, stoplight_chime, red_light_path, one_pedal, gap_lock, hypermile, step_down, hill_climb,
     )
     self._scroller.add_widgets([
       self._accel,
@@ -144,6 +148,7 @@ class DrivingMannerismsLayoutMici(NavScroller):
       cone_hold,
       obstacle_chime,
       stoplight_chime,
+      red_light_path,
       one_pedal,
       gap_lock,
       hypermile,

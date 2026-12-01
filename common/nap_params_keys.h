@@ -158,6 +158,13 @@
     // road camera only). The HUD also flags the red. Default On. Does not
     // brake, steer, or change engagement. Off stops the camera reads.
     {"NAPStoplightChime", {PERSISTENT, BOOL, "1"}},
+    // nap-dev experiment: about once a second, look for a red signal head in
+    // our lane along the planned path and log it (redLightPathNAP). Observe
+    // only: never brakes, steers, alerts, or changes engagement. Default Off.
+    {"NAPRedLightPathExp", {PERSISTENT, BOOL, "0"}},
+    // The experiment does not run above this speed (mph, vEgo). No federal
+    // speed cap exists for signals; Minnesota has signalized 65 mph roads.
+    {"NAPRedLightPathMaxMph", {PERSISTENT, INT, "70"}},
     // Pre-AP DM: while engaged, full looking-path wipe on the stock
     // vision path (no-face / uncertain / phone / pose / eye). After
     // drain past 1.0 s, fire at random in the next 2.0 s (fire in

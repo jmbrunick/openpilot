@@ -2605,7 +2605,7 @@ struct Event {
     pathObstacleVisionNAP @111 :Custom.PathObstacleVisionNAP;
     otherSignsNAP @112 :Custom.OtherSignsNAP;
     stoplightNAP @113 :Custom.StoplightNAP;
-    customReserved7 @114 :Custom.CustomReserved7;
+    redLightPathNAP @114 :Custom.RedLightPathNAP;
     customReserved8 @115 :Custom.CustomReserved8;
     customReserved9 @116 :Custom.CustomReserved9;
     customReserved10 @136 :Custom.CustomReserved10;

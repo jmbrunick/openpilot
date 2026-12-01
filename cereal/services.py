@@ -105,6 +105,9 @@ _services: dict[str, tuple] = {
   # Stoplight-green chime. ~4 Hz while stopped in Drive, 1 Hz otherwise.
   # Frequency 0 is not health-checked; decimation 1 keeps it all in the qlog.
   "stoplightNAP": (True, 0., 1),
+  # Red-light-in-path experiment (log only). 1 Hz while NAPRedLightPathExp is
+  # On; frequency 0 is not health-checked, decimation 1 keeps all in the qlog.
+  "redLightPathNAP": (True, 0., 1),
   "customReservedRawData0": (True, 0.),
 }
 SERVICE_LIST = {name: Service(*vals) for
