@@ -103,14 +103,29 @@
     {"NAPSignOthers", {PERSISTENT, BOOL, "0"}},
     // Tesla Pre-AP map limit (CAN 0x238 mux 3 / 0x2F8) into liveMapDataNAP + review flags. Default off.
     {"NAPTeslaLimitEnable", {PERSISTENT, BOOL, "0"}},
+    // Tesla Map Limit First. Default ON. The Tesla base map limit (0x238 mux 3, held 3 s at conf >= 90)
+    // becomes the current limit: confirmed sign > Tesla-learned section > Tesla base > OSM. Also learns
+    // where Tesla disagrees with OSM (tesla_learned_limits.json) for the lookahead. Runs the CAN read on
+    // its own; NAPTeslaLimitEnable only adds the both-maps review notes. MPP is never used.
+    {"NAPTeslaLimitPrimary", {PERSISTENT, BOOL, "1"}},
     // Auto-confirm a located sign read that matches raw OSM or the Tesla base limit. Default off.
     {"NAPSignAutoConfirm", {PERSISTENT, BOOL, "0"}},
     {"NAPSignReadDistM", {PERSISTENT, FLOAT, "40"}},  // speed sign read distance floor, 15-60 m
     {"NAPSpeedSignConfirmed", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},
+    // PR #391 speed limit source selection. PreferOsm: global source toggle (On = OSM over Tesla; confirmed
+    // signs / manual entries still win). OsmFallback: Tesla vs tagged OSM over 20 mph -> OSM + review flag.
+    // Manual: LIMIT-plate long-press popup -> mapd (confirmed row from the car's spot, both directions, never behind).
+    {"NAPSpeedLimitPreferOsm", {PERSISTENT, BOOL, "0"}},
+    {"NAPSpeedLimitOsmFallback", {PERSISTENT, BOOL, "1"}},
+    {"NAPSpeedLimitManual", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},
     {"NAPSpeedSignClearOverride", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},  // remove the Yes override where the car is now
     {"NAPSpeedSignAnswer", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},  // v2.3 HUD Yes/No -> speedsignd plate
     // Open speed-sign Yes/No, so nap_dash can show the same prompt. Display + map only.
     {"NAPSpeedSignPrompt", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},
+    // Speed-sign Temp: HUD/MCU Temp -> mapd (this drive only, never saved), and mapd's
+    // Temp status for the MCU page. Both cleared on manager start and offroad.
+    {"NAPSpeedSignTemp", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},
+    {"NAPSpeedSignTempState", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},
     // Soft wheel lateral handoff. Default ON. Yield on driver intent
     // (sustained torsion + aligned rate + hands on). Stay yielded while
     // handsOnLevel >= 1; blend after ~80 ms hands-off. Hard brake during

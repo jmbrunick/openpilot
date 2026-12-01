@@ -107,7 +107,10 @@ HYPERMILE_HILL_CLIMB_DESCRIPTION = (
 NAP_SPEED_SIGN_LOG = "NAPSpeedSignLog"
 NAP_SIGN_OTHERS = "NAPSignOthers"
 NAP_TESLA_LIMIT_ENABLE = "NAPTeslaLimitEnable"
+NAP_TESLA_LIMIT_PRIMARY = "NAPTeslaLimitPrimary"
 NAP_SIGN_AUTO_CONFIRM = "NAPSignAutoConfirm"
+NAP_SPEED_LIMIT_PREFER_OSM = "NAPSpeedLimitPreferOsm"
+NAP_SPEED_LIMIT_OSM_FALLBACK = "NAPSpeedLimitOsmFallback"
 NAP_DRIVER_LAT_HANDOFF = "NAPDriverLatHandoff"
 NAP_LOW_VIS_BACKOFF = "NAPLowVisBackoff"
 NAP_CONE_LINE_HOLD = "NAPConeLineHold"
@@ -181,25 +184,26 @@ DM_FALSE_ALERT_IGNORE_DESCRIPTION = (
   + "hard-cancel. Turn Off for stock phone detection."
 )
 FORCE_OFFROAD_DESCRIPTION = (
-  "WARNING: Forces the device offroad and disengages openpilot even while "
-  "moving. On-road, a big Yes/No asks if you are ready to resume steering "
-  "control — No leaves assist as it was. Drive manually after Yes — no "
-  "steering or accel assist while this is on. Unlocks Download US Maps, "
-  "Refresh maps, software install, and other offroad-only NAP actions. "
-  "Default Off. Clears when you toggle Off, Reset to Defaults, reboot, or "
+  "WARNING: Forces the device offroad and disengages openpilot even while " +
+  "moving. On-road, a big Yes/No asks if you are ready to resume steering " +
+  "control — No leaves assist as it was. Drive manually after Yes — no " +
+  "steering or accel assist while this is on. Unlocks Download US Maps, " +
+  "Refresh maps, software install, and other offroad-only NAP actions. " +
+  "Default Off. Clears when you toggle Off, Reset to Defaults, reboot, or " +
   "the next time ignition turns on."
 )
 SIGN_OTHERS_DESCRIPTION = (
-  "Default Off. Also classify stop, yield, do-not-enter, school, railroad and curve signs "
-  "on the Speed Sign Reader's crops. Display and log only: it never brakes, steers or changes speed. "
-  "Stop signs are only cross-checked against the driving model's own stop plan. "
+  "Default Off. Also classify stop, yield, do-not-enter, school, railroad and curve signs " +
+  "on the Speed Sign Reader's crops. Display and log only: it never brakes, steers or changes speed. " +
+  "Stop signs are only cross-checked against the driving model's own stop plan. " +
   "Needs an optional other_signs.onnx in /data/media/0/nap; without it this does nothing."
 )
 
 TESLA_LIMIT_DESCRIPTION = (
   "Default Off. Reads the instrument cluster's map speed limit from the Pre-AP chassis CAN "
   + "(base map limit 0x238, held 3 s at high confidence; the MPP value is shown in logs only and never confirms). "
-  + "It is logged next to the OSM limit and never changes the speed limit openpilot uses. "
+  + "It is logged next to the OSM limit. On its own it never changes the speed limit openpilot uses; "
+  + "Tesla Map Limit First does that and reads the same CAN messages without this toggle. "
   + "Also writes review notes to /data/media/0/nap/review_flags.jsonl where both maps change but no sign was read, "
   + "so those spots can be checked for a sign. No bookmarks, alerts or voice notes. Applies within 15 s."
 )
@@ -207,26 +211,52 @@ SIGN_AUTO_CONFIRM_DESCRIPTION = (
   "Default Off. When a read sign matches the raw OSM limit or the Tesla base map limit "
   + "(read on a known road, heading matches, confidence at least 85 percent), it is saved as if you tapped Yes "
   + "and the Yes/No prompt clears. A read that matches neither map still asks you. "
-  + "The Tesla match needs Tesla Map Limit On."
+  + "The Tesla match needs Tesla Map Limit or Tesla Map Limit First On."
+)
+
+TESLA_LIMIT_PRIMARY_DESCRIPTION = (
+  "Default On. The car's own map speed limit (Pre-AP cluster base map, held 3 s at high confidence) "
+  + "is the speed limit openpilot uses, ahead of OSM. Order: a sign you confirmed (Yes or auto-confirm) wins, "
+  + "then a spot learned from the Tesla limit on earlier drives, then the live Tesla limit, then OSM. "
+  + "Tesla wins over OSM whether it is higher or lower. "
+  + "Short Tesla dropouts keep the last value for up to 6 s on the same road. "
+  + "Where Tesla and OSM disagree on two separate drives, that stretch is remembered in "
+  + "/data/media/0/nap/tesla_learned_limits.json so the next drive can slow early for it, and a review note is written. "
+  + "Learned spots never count as a confirmed sign. The MPP value is never used. "
+  + "Off: OSM and confirmed signs only. Applies within 15 s."
+)
+
+SPEED_LIMIT_PREFER_OSM_DESCRIPTION = (
+  "Default Off. Speed limit source: Off uses the Tesla map limit ahead of OSM (Tesla Map Limit First). "
+  + "On uses the OSM limit instead; the Tesla limit is still read and shown in the LIMIT popup but never used. "
+  + "Confirmed signs and limits you set in the popup always win. Hold the onroad LIMIT plate 2 s for the popup: "
+  + "tap the Tesla or OSM number to use it on this road, or set it with the 5 mph arrows and Save. "
+  + "Saved limits apply from where you are on, both directions, never behind, until you tap Clear there. Applies within 15 s."
+)
+SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION = (
+  "Default On. When the Tesla limit (live or learned) and the tagged OSM limit differ by more than 20 mph, "
+  + "OSM is used (LIMIT shows OSM*) and the spot is added to the sign review list "
+  + "(/data/media/0/nap/review_flags.jsonl). Road-type default (estimated) OSM limits never trigger it. "
+  + "Confirmed signs and popup limits still win. Applies within 15 s."
 )
 
 SPEED_SIGN_LOG_DESCRIPTION = (
-  "Log-only MUTCD speed-sign detector on the ROAD camera + GPS. Default Off. "
-  "When On, speedsignd shows a SIGN plate with Yes/No (only Yes sets a local map speed limit) and may append a short "
-  "JSONL line under /data/media/0/nap/speed_signs.jsonl (t, lat, lon, bearing, mph, conf). "
-  "Detect keeps running while openpilot is engaged, at 1 Hz or slower so one "
-  "little core stays near 25 percent (idle at least 3× the inference). "
-  "Inference stays on CPU (never the GPU modeld uses). "
-  "SCHED_IDLE, or nice 19 if that is unavailable, one thread on core 2. "
-  "It backs off when the CPU is loaded or the driving model / controls report lag. "
-  "The plate shows the mph while engaged, not WAIT (WAIT was the old pause). "
-  "Manual driving — moving is OK — uses the same detect. Not gated on park or "
-  "Force Offroad. OSM upload is future work; this is JSONL + HUD only. "
-  "If you see TAKE CONTROL or driving-model lag, turn Logger Off and use "
-  "nap-release. Does not write sqlite, does not change cruise / HUD MAX, "
-  "and does not query osm.org. Stock modelV2 has no speedSign head. Real "
-  "roadside detection needs the compact YOLO ONNX on "
-  "/data/media/0/nap/speed_sign.onnx. If that file is missing, onroad SIGN "
+  "Log-only MUTCD speed-sign detector on the ROAD camera + GPS. Default Off. " +
+  "When On, speedsignd shows a SIGN plate with Yes/No (only Yes sets a local map speed limit) and may append a short " +
+  "JSONL line under /data/media/0/nap/speed_signs.jsonl (t, lat, lon, bearing, mph, conf). " +
+  "Detect keeps running while openpilot is engaged, at 1 Hz or slower so one " +
+  "little core stays near 25 percent (idle at least 3× the inference). " +
+  "Inference stays on CPU (never the GPU modeld uses). " +
+  "SCHED_IDLE, or nice 19 if that is unavailable, one thread on core 2. " +
+  "It backs off when the CPU is loaded or the driving model / controls report lag. " +
+  "The plate shows the mph while engaged, not WAIT (WAIT was the old pause). " +
+  "Manual driving — moving is OK — uses the same detect. Not gated on park or " +
+  "Force Offroad. OSM upload is future work; this is JSONL + HUD only. " +
+  "If you see TAKE CONTROL or driving-model lag, turn Logger Off and use " +
+  "nap-release. Does not write sqlite, does not change cruise / HUD MAX, " +
+  "and does not query osm.org. Stock modelV2 has no speedSign head. Real " +
+  "roadside detection needs the compact YOLO ONNX on " +
+  "/data/media/0/nap/speed_sign.onnx. If that file is missing, onroad SIGN " +
   "shows NO WT — use Install weights (Wi-Fi, offroad / Force Offroad), or: "
   + "python -m scripts.nap.install_speed_sign_weights. "
   + "That button also installs the CPU runtime into /data/media/0/nap/pylib. "
@@ -240,7 +270,7 @@ INSTALL_SPEED_SIGN_WEIGHTS_INSTRUCTIONS = """\
 Install speed-sign ONNX weights and the CPU runtime
 
 Downloads the published YOLOv8n ONNX (~12 MB) from GitHub Release
-speed-sign-onnx-v4 (v3, then v2, fallback) / speed_sign.onnx and writes
+speed-sign-onnx-v8 (v4.1, v3, then v2, fallback) / speed_sign.onnx and writes
 /data/media/0/nap/speed_sign.onnx (SHA-256 and size checked). Replaces an
 older file at that path, including an already-installed v3. Settings →
 Speed Sign Weights shows Out of date when the sha does not match — tap
@@ -292,40 +322,40 @@ WIPER_SENSITIVITY_DEFAULT = 2
 HIGH_LOW_BEAM_VALUES = [0, 1, 2]
 HIGH_LOW_BEAM_LABELS = ["Off", "Low", "High"]
 WIPER_SPEED_DESCRIPTION = (
-  "NAP wipers: Off or Auto. Off leaves the driver's real stalk collar "
-  "alone. Auto overlays WprSw6Posn INTERVAL1 (collar=1) and "
-  "WprWashSw_Psd=0 only when the car is on, gear is Drive or Reverse, "
-  "speed is above a small creep floor, and the 3X road camera sees a "
-  "rainy or icy/frosted windshield. Hold INTERVAL1 at ~100 Hz (same "
-  "last-win as high-beam) so live stalk Off (collar=0) cannot cancel. "
-  "While Auto is selected and dry (or Park/Neutral/standstill), still "
-  "extra-forward 0x45 rest with collar forced 0 so Pre-AP drops "
-  "intermittent; a wipe 1→0 sends rest immediately. Park, Neutral, and "
-  "standstill (v≈0) never Auto-wipe. Default Off — Auto is opt-in, not "
-  "every drive. Double-flick the wiper collar Off→Int1→Off within 1 s "
-  "to toggle Auto on or off; the stock stalk stays Off. Sensitivity "
-  "(Drier→Wetter) sets Auto aggressiveness. DAS wiper fields stay 0 "
-  "(they were ignored and caused a controls mismatch). Do not engage NAP "
+  "NAP wipers: Off or Auto. Off leaves the driver's real stalk collar " +
+  "alone. Auto overlays WprSw6Posn INTERVAL1 (collar=1) and " +
+  "WprWashSw_Psd=0 only when the car is on, gear is Drive or Reverse, " +
+  "speed is above a small creep floor, and the 3X road camera sees a " +
+  "rainy or icy/frosted windshield. Hold INTERVAL1 at ~100 Hz (same " +
+  "last-win as high-beam) so live stalk Off (collar=0) cannot cancel. " +
+  "While Auto is selected and dry (or Park/Neutral/standstill), still " +
+  "extra-forward 0x45 rest with collar forced 0 so Pre-AP drops " +
+  "intermittent; a wipe 1→0 sends rest immediately. Park, Neutral, and " +
+  "standstill (v≈0) never Auto-wipe. Default Off — Auto is opt-in, not " +
+  "every drive. Double-flick the wiper collar Off→Int1→Off within 1 s " +
+  "to toggle Auto on or off; the stock stalk stays Off. Sensitivity " +
+  "(Drier→Wetter) sets Auto aggressiveness. DAS wiper fields stay 0 " +
+  "(they were ignored and caused a controls mismatch). Do not engage NAP " +
   "and do not pull the stalk. No spray. No auto headlights."
 )
 WIPER_SENSITIVITY_DESCRIPTION = (
-  "Auto only. More dry (Drier) ↔ more wet (Wetter). Mid is the baseline. "
-  "Lower wipes sooner / more often; higher tolerates more film before a "
-  "repeat wipe. Scales the first-wipe bar, the post-wipe repeat bar, and "
-  "the light-mist minimum rewipe gap (Drier ~5–8 s, Dry ~8–12 s, Mid "
-  "~20–25 s). Below acquire, Drier/Dry still fire an occasional thin-mist "
+  "Auto only. More dry (Drier) ↔ more wet (Wetter). Mid is the baseline. " +
+  "Lower wipes sooner / more often; higher tolerates more film before a " +
+  "repeat wipe. Scales the first-wipe bar, the post-wipe repeat bar, and " +
+  "the light-mist minimum rewipe gap (Drier ~5–8 s, Dry ~8–12 s, Mid " +
+  "~20–25 s). Below acquire, Drier/Dry still fire an occasional thin-mist " +
   "INTERVAL1 (~18/22 s). Does not spray."
 )
 HIGH_LOW_BEAM_DESCRIPTION = (
-  "Pre-AP Model S only, for on-car testing. Default Off. Low is the same as "
-  "Off — the stalk's rest 0x45 (00ff00) is low/cancel, so there is no extra "
-  "nibble to hold. The real stalk continuously sends 00ff04 while high "
-  "beams are held, not a one-shot press. High matches that: keep sending "
-  "00ff04 (nibble 4 held) on the live 0x45, same counter, until you turn "
-  "the setting off, so bus 0 IDLE cannot last-win as a cancel. Off/Low "
-  "returns the real stalk. Off/Low then High is not a one-shot tap. The "
-  "extra-forward is the same 0x45, not a second 0x45. No spray. DAS "
-  "wiper/beam fields stay 0. Car on is enough. Do not send FLASH. No auto "
+  "Pre-AP Model S only, for on-car testing. Default Off. Low is the same as " +
+  "Off — the stalk's rest 0x45 (00ff00) is low/cancel, so there is no extra " +
+  "nibble to hold. The real stalk continuously sends 00ff04 while high " +
+  "beams are held, not a one-shot press. High matches that: keep sending " +
+  "00ff04 (nibble 4 held) on the live 0x45, same counter, until you turn " +
+  "the setting off, so bus 0 IDLE cannot last-win as a cancel. Off/Low " +
+  "returns the real stalk. Off/Low then High is not a one-shot tap. The " +
+  "extra-forward is the same 0x45, not a second 0x45. No spray. DAS " +
+  "wiper/beam fields stay 0. Car on is enough. Do not send FLASH. No auto " +
   "headlights."
 )
 
@@ -590,6 +620,53 @@ def wiper_speed_button_index(setting) -> int:
 
 def wiper_hud_text(setting) -> str:
   return WIPER_HUD_AUTO if normalize_wiper_speed(setting) == WIPER_SPEED_AUTO else WIPER_HUD_OFF
+
+
+def apply_nap_factory_defaults(params) -> None:
+  """Reset every NAP setting the 3X panel resets. Force Pre-AP stays on.
+
+  The 3X and comma four Reset buttons both call this, so a reset on either
+  screen writes the same values.
+  """
+  from opendbc.car.tesla.preap.nap_params import NAPParamKeys, DEFAULTS
+
+  for key, default in DEFAULTS.items():
+    if isinstance(default, bool):
+      params.put_bool(key, default)
+    elif isinstance(default, (int, float)):
+      params.put(key, default)
+  params.put("NAPMapSpeedMode", 0)
+  params.put("NAPMapSpeedOffsetMph", 0)
+  params.put("NAPMapSpeedLookahead", 2)
+  params.put("NAPMapSpeedAccel", MAP_SPEED_ACCEL_DEFAULT)
+  params.remove("NAPMapSpeedDbPath")
+  params.put_bool(NAP_SPEED_SIGN_LOG, False)
+  params.put_bool(NAP_TESLA_LIMIT_ENABLE, False)
+  params.put_bool(NAP_TESLA_LIMIT_PRIMARY, True)
+  params.put_bool(NAP_SPEED_LIMIT_PREFER_OSM, False)
+  params.put_bool(NAP_SPEED_LIMIT_OSM_FALLBACK, True)
+  params.put_bool(NAP_SIGN_AUTO_CONFIRM, False)
+  params.put_bool(NAP_DRIVER_LAT_HANDOFF, True)
+  params.put_bool(NAP_LOW_VIS_BACKOFF, True)
+  params.put_bool(NAP_CONE_LINE_HOLD, True)
+  params.put_bool(NAP_CONE_LINE_LOG, True)
+  params.put_bool(NAP_OBSTACLE_CHIME, True)
+  params.put_bool(NAP_OBSTACLE_LOG, True)
+  params.put_bool(NAP_STOPLIGHT_CHIME, True)
+  params.put_bool(NAP_DM_SIMULATE_LOOKING, True)
+  params.put_bool(NAP_DM_FALSE_ALERT_IGNORE, False)
+  params.put_bool(NAP_HYPERMILE, False)
+  params.put_bool(NAP_HYPERMILE_STEP_DOWN, False)
+  params.put_bool(NAP_HYPERMILE_HILL_CLIMB, True)
+  params.put_bool(NAP_ONE_PEDAL_LONG, False)
+  params.remove("NAPHypermileSaved")
+  params.put_bool(NAP_FORCE_OFFROAD, False)
+  params.put_bool("NAPForceOffroadConfirmed", False)
+  params.put_bool("NAPForceOffroadHandoffReady", False)
+  # Force Pre-AP is locked on in the panel but DEFAULTS keeps it off
+  # for non-UI consumers. Re-apply the lock after the wholesale loop
+  # so reset doesn't silently flip the invariant.
+  params.put_bool(NAPParamKeys.FORCE_PRE_AP, True)
 
 
 def coerce_wiper_speed_param(params) -> int:

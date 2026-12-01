@@ -245,14 +245,16 @@ class Controls:
     cone_shift = 0.0
     if self._cone_zone:
       # Model geometry changes at 20 Hz (modelV2); recompute only then.
-      if self.sm.updated.get("modelV2", False) or getattr(self, "_cone_geom", None) is None:
+      cone_geom = getattr(self, "_cone_geom", None)
+      if self.sm.updated.get("modelV2", False) or cone_geom is None:
         px, py = model_path_xy(self.sm["modelV2"])
         try:
           lo, lc = lane_offset_from_model(self.sm["modelV2"], lookahead_m(float(CS.vEgo)))
         except Exception:
           lo = lc = None
-        self._cone_geom = (px, py, lo, lc)
-      path_x, path_y, lane_offset, lane_centre = self._cone_geom
+        cone_geom = (px, py, lo, lc)
+        self._cone_geom = cone_geom
+      path_x, path_y, lane_offset, lane_centre = cone_geom
     else:
       self._cone_geom = None
       try:
