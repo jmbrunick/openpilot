@@ -221,6 +221,33 @@ MUTATIONS_B = (
     ),
   ),
   HistoricalMutation(
+    name="turn-geom-modeld-plan-lat-never-on",
+    source_path="selfdrive/modeld/modeld.py",
+    original=b'        plan_lat = turn_geom_on\n',
+    replacement=b'        plan_lat = False\n',
+    test_nodes=(
+      f"{TURN_GEOM_TEST_PATH}::test_modeld_applies_only_to_model_action_lookahead",
+    ),
+  ),
+  HistoricalMutation(
+    name="turn-geom-modeld-plan-lat-ignores-flag",
+    source_path="selfdrive/modeld/modeld.py",
+    original=b'  if plan_lat:\n',
+    replacement=b'  if False:\n',
+    test_nodes=(
+      f"{TURN_GEOM_TEST_PATH}::test_modeld_plan_lat_only_while_turn_geometry_on",
+    ),
+  ),
+  HistoricalMutation(
+    name="turn-geom-modeld-supercombo-yaw-offset-kept",
+    source_path="selfdrive/modeld/modeld.py",
+    original=b'    yaws = plan[:,Plan.T_FROM_CURRENT_EULER][:,2] - plan[0,Plan.T_FROM_CURRENT_EULER][2]\n',
+    replacement=b'    yaws = plan[:,Plan.T_FROM_CURRENT_EULER][:,2]\n',
+    test_nodes=(
+      f"{TURN_GEOM_TEST_PATH}::test_modeld_plan_lat_ignores_supercombo_yaw_offset",
+    ),
+  ),
+  HistoricalMutation(
     name="turn-geom-applied-to-maneuver-plan",
     source_path="selfdrive/controls/controlsd.py",
     original=b"      model_or_plan_curvature = self.sm['lateralManeuverPlan'].desiredCurvature\n",
@@ -232,8 +259,8 @@ MUTATIONS_B = (
   HistoricalMutation(
     name="turn-geom-modeld-off-path-not-stock",
     source_path="selfdrive/modeld/modeld.py",
-    original=b'      lat_action_t = lat_delay + frame_delay + action_delay\n',
-    replacement=b'      lat_action_t = lat_delay + frame_delay\n',
+    original=b'    lat_action_t = lat_delay + frame_delay + action_delay\n',
+    replacement=b'    lat_action_t = lat_delay + frame_delay\n',
     test_nodes=(
       f"{TURN_GEOM_TEST_PATH}::test_modeld_applies_only_to_model_action_lookahead",
     ),

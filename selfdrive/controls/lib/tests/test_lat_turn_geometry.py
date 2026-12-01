@@ -255,9 +255,17 @@ def test_closed_loop_highway_unchanged():
 
 def test_modeld_applies_only_to_model_action_lookahead():
   src = (ROOT / "selfdrive/modeld/modeld.py").read_text()
-  assert "lat_action_t = lat_delay + frame_delay + action_delay\n" in src
-  call = "action = get_action_from_model(model_output, prev_action, lat_action_t, long_delay + frame_delay + action_delay, v_ego,"
-  assert call + "\n                                     lat_sample_floor_s)" in src
+  assert "    lat_action_t = lat_delay + frame_delay + action_delay\n" in src
+  # supercombo (Crumbly Cheddar): the model is conditioned on the stock lookahead; the corrected one only
+  # picks where the plan heading is sampled, and only while the correction is on
+  assert "'action_t': np.array([lat_action_t, long_action_t], dtype=np.float32)," in src
+  pad = "\n" + " " * 37
+  call = ("action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego," + pad +
+          "plan_lat=plan_lat, plan_lat_action_t=plan_lat_action_t," + pad + "lat_sample_floor_s=lat_sample_floor_s)")
+  assert call in src
+  assert "      plan_lat = False\n      plan_lat_action_t = lat_action_t\n" in src
+  assert "        plan_lat_action_t = turn_geom.update(\n" in src
+  assert "        plan_lat = turn_geom_on\n" in src
   # stock sample floor unless the Pre-AP correction supplies one
   assert "      lat_sample_floor_s = MIN_STABLE_DELAY\n      if turn_geom_preap:" in src
   assert "        lat_sample_floor_s = turn_geom.sample_floor_s\n" in src
@@ -267,6 +275,53 @@ def test_modeld_applies_only_to_model_action_lookahead():
   assert "enabled=turn_geom_on, stock_lookahead_s=lat_action_t" in src
   # no schema change: modeld writes no new capnp fields
   assert "napLat" not in src
+
+
+def _model_output(yaw_offset=0.0, action=(0.02, -0.5)):
+  from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
+  t = np.array(ModelConstants.T_IDXS)
+  plan = np.zeros((1, ModelConstants.IDX_N, ModelConstants.PLAN_WIDTH), dtype=np.float32)
+  plan[0, :, Plan.VELOCITY][:, 0] = 5.0
+  plan[0, :, Plan.ORIENTATION_RATE][:, 2] = 0.04
+  plan[0, :, Plan.T_FROM_CURRENT_EULER][:, 2] = 0.04 * t + yaw_offset
+  out = {'plan': plan}
+  if action is not None:
+    out['action'] = np.array([action], dtype=np.float32)
+  return out
+
+
+def test_modeld_plan_lat_only_while_turn_geometry_on():
+  from cereal import log
+  from openpilot.selfdrive.modeld.modeld import get_action_from_model
+  prev = log.ModelDataV2.Action()
+  v = 5.0
+  # off: comma's action head
+  a = get_action_from_model(_model_output(), prev, 0.3, 0.5, v)
+  assert a.desiredCurvature == pytest.approx(0.02 / v**2, rel=1e-5)
+  assert a.desiredAcceleration == pytest.approx(-0.5 * (1 - math.exp(-DT_MDL / 0.3)), rel=1e-4)
+  # on: NAP plan heading sampled at the corrected lookahead with the corrected floor
+  from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
+  mo = _model_output()
+  p = mo['plan'][0]
+  want = tg.plan_curvature(p[:, Plan.T_FROM_CURRENT_EULER][:, 2], p[:, Plan.ORIENTATION_RATE][:, 2], ModelConstants.T_IDXS, v, 0.22, 0.2)
+  b = get_action_from_model(mo, prev, 0.3, 0.5, v, plan_lat=True, plan_lat_action_t=0.22, lat_sample_floor_s=0.2)
+  assert b.desiredCurvature == pytest.approx(want, rel=1e-5)
+  assert b.desiredAcceleration == a.desiredAcceleration   # longitudinal is the action head either way
+  # a model without an action head (0.11.1 style) always uses the plan
+  c = get_action_from_model(_model_output(action=None), prev, 0.3, 0.5, v)
+  assert c.desiredCurvature == pytest.approx(get_curvature_from_plan(p[:, Plan.T_FROM_CURRENT_EULER][:, 2], p[:, Plan.ORIENTATION_RATE][:, 2],
+                                                                     ModelConstants.T_IDXS, v, 0.3), rel=1e-5)
+
+
+def test_modeld_plan_lat_ignores_supercombo_yaw_offset():
+  # supercombo's plan yaw at t=0 tracks calibration yaw error; NAP's plan path must not turn it into curvature
+  from cereal import log
+  from openpilot.selfdrive.modeld.modeld import get_action_from_model
+  prev = log.ModelDataV2.Action()
+  base = get_action_from_model(_model_output(0.0), prev, 0.3, 0.5, 5.0, plan_lat=True)
+  for off in (-0.02, 0.01, 0.03):
+    shifted = get_action_from_model(_model_output(off), prev, 0.3, 0.5, 5.0, plan_lat=True)
+    assert shifted.desiredCurvature == pytest.approx(base.desiredCurvature, abs=1e-6)
 
 
 def test_lateral_maneuver_plan_bypasses_correction():
