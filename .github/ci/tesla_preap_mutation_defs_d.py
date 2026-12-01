@@ -13,21 +13,17 @@ from tesla_preap_mutation_common import (
 
 
 MUTATIONS_D = (
-  # The time-based RELEASE_BEFORE_TIGHTEST_S buffer (finish slowing 0.5 s
-  # before the tightest point) was removed on purpose: the curve law now
-  # spreads the slowdown over the full remaining distance. The guard is
-  # inverted: putting a time-based buffer back must fail.
   HistoricalMutation(
-    name="full-distance-room-shortened",
+    name="release-buffer-removed",
     source_path="selfdrive/controls/lib/curve_follow.py",
     original=(
-      b'room = min_room + _softplus(float(d) - min_room, ROOM_SOFT_M)'
+      b'float(d) - RELEASE_BEFORE_TIGHTEST_S * v - min_room'
     ),
     replacement=(
-      b'room = min_room + _softplus(float(d) - 0.5 * v - min_room, ROOM_SOFT_M)'
+      b'float(d) - 0.0 * v - min_room'
     ),
     test_nodes=(
-      f"{CURVE_FOLLOW_TEST_PATH}::test_raw_law_spreads_the_slowdown_over_the_full_distance",
+      f"{CURVE_FOLLOW_TEST_PATH}::test_release_buffer_is_one_named_constant_and_is_wired",
     ),
   ),
   HistoricalMutation(
@@ -203,38 +199,23 @@ MUTATIONS_D = (
     name="brake-build-jerk-limit-removed",
     source_path="selfdrive/controls/lib/curve_follow.py",
     original=(
-      b'delta = max(err, -jerk * dt)'
+      b'build = min(BUILD_MAX_MS3, base + BUILD_PROP_1_S * (-err)) * dt'
     ),
     replacement=(
-      b'delta = err'
+      b'build = 1e9 * dt'
     ),
     test_nodes=(
       f"{CURVE_FOLLOW_TEST_PATH}::test_constant_radius_bend_slows_early_gently_and_to_the_table",
-      f"{CURVE_FOLLOW_TEST_PATH}::test_curve_event_does_not_pulse_the_ceiling",
     ),
   ),
   HistoricalMutation(
     name="brake-release-rate-unbounded",
     source_path="selfdrive/controls/lib/curve_follow.py",
-    # The brake release and the rising-ceiling bound are both comfort-jerk
-    # limited (either alone bounds the output), so unbound both together.
     original=(
-      b'      delta = min(err, jerk * dt)\n' +
-      b'    self._brake = min(0.0, self._brake + delta)\n' +
-      b'    out = self._brake + max(0.0, self._f)\n' +
-      b'    # Bound a rising ceiling so a coast at 0 cannot snap to FREE in one\n' +
-      b'    # frame when the event ends (_f may already have climbed). Exit +a\n' +
-      b'    # uses the gate-release jerk (soft blend into Accel 1); a still-braking\n' +
-      b'    # ceiling eases at comfort unless the path dropped.\n' +
-      b'    if out > self.a:\n' +
-      b'      rising_off_brake = self.a < 0.0 and not gated_off\n' +
-      b'      rel = (COMFORT_JERK_MS3 if rising_off_brake else GATE_RELEASE_JERK_MS3) * dt\n' +
-      b'      out = min(out, self.a + rel)\n'
+      b'release = min(RELEASE_MAX_MS3, rel_base + RELEASE_PROP_1_S * max(0.0, err)) * dt'
     ),
     replacement=(
-      b'      delta = err\n' +
-      b'    self._brake = min(0.0, self._brake + delta)\n' +
-      b'    out = self._brake + max(0.0, self._f)\n'
+      b'release = 1e9 * dt'
     ),
     test_nodes=(
       f"{CURVE_FOLLOW_TEST_PATH}::test_proportional_release_rate_is_bounded",
@@ -266,20 +247,17 @@ MUTATIONS_D = (
       f"{CURVE_FOLLOW_TEST_PATH}::test_apex_detection_reads_the_path_peaking",
     ),
   ),
-  # The old per-point "relief" was replaced by the curve-event latch: a
-  # later S-bend still on the path holds the event (coast, no re-accel).
   HistoricalMutation(
-    name="s-curve-hold-for-next-removed",
+    name="relief-removed",
     source_path="selfdrive/controls/lib/curve_follow.py",
     original=(
-      b'hold_for_next = bool(self._hold_ahead)'
+      b'relief = r0 * (1.0 - _smooth01((v - v_env) / max(v_prof - v_env, 0.5)))'
     ),
     replacement=(
-      b'hold_for_next = False'
+      b'relief = 0.0'
     ),
     test_nodes=(
       f"{CURVE_FOLLOW_TEST_PATH}::test_s_curve_family_regens_back_down_without_chatter_or_latch",
-      f"{CURVE_FOLLOW_TEST_PATH}::test_s_curve_holds_speed_between_close_bends",
     ),
   ),
   HistoricalMutation(
@@ -415,38 +393,6 @@ MUTATIONS_D = (
     ),
     test_nodes=(
       f"{CURVE_FOLLOW_CARD_TEST_PATH}::test_active_never_touches_max",
-    ),
-  ),
-  # Nov 17: the curve ceiling is an input to the unified controller's
-  # jerk-limited target, so the follow state cannot wind up under a bend.
-  HistoricalMutation(
-    name="curve-ceiling-not-passed-to-the-lead-controller",
-    source_path="selfdrive/controls/lib/longitudinal_planner.py",
-    original=b"          a_ceiling=a_curve,\n",
-    replacement=b"          a_ceiling=None,\n",
-    test_nodes=(
-      f"{CURVE_FOLLOW_PLANNER_TEST_PATH}::test_follow_state_does_not_wind_up_above_the_bend",
-      f"{CURVE_FOLLOW_PLANNER_TEST_PATH}::test_lead_brake_mid_curve_builds_from_the_curve_command",
-      f"{CURVE_FOLLOW_PLANNER_TEST_PATH}::test_gap_lock_lead_braking_mid_curve_builds_from_the_curve_command",
-    ),
-  ),
-  HistoricalMutation(
-    name="lead-controller-ignores-the-curve-ceiling",
-    source_path="selfdrive/controls/lib/unified_lead.py",
-    original=b"      target = min(float(target), float(a_ceiling))\n",
-    replacement=b"      target = float(target)\n",
-    test_nodes=(
-      f"{CURVE_FOLLOW_PLANNER_TEST_PATH}::test_ceiling_handover_mid_curve_is_released_not_stepped",
-      f"{CURVE_FOLLOW_PLANNER_TEST_PATH}::test_curve_release_with_a_faster_lead_is_smooth_and_no_windup",
-    ),
-  ),
-  HistoricalMutation(
-    name="curve-ceiling-backstop-removed",
-    source_path="selfdrive/controls/lib/longitudinal_planner.py",
-    original=b"      self.output_a_target = min(float(self.output_a_target), a_curve)\n",
-    replacement=b"      pass\n",
-    test_nodes=(
-      f"{CURVE_FOLLOW_PLANNER_TEST_PATH}::test_ceiling_that_deepens_in_one_frame_still_caps_every_frame",
     ),
   ),
 )

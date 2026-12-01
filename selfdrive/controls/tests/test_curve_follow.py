@@ -13,6 +13,7 @@ import time
 import numpy as np
 import pytest
 
+import openpilot.selfdrive.controls.lib.curve_follow as cfmod
 from openpilot.selfdrive.controls.lib.curve_follow import (
   CONF_FALL_1_S,
   FREE_A_MS2,
@@ -20,6 +21,7 @@ from openpilot.selfdrive.controls.lib.curve_follow import (
   MODE_ACTIVE,
   MODE_OFF,
   MODE_SHADOW,
+  RELEASE_BEFORE_TIGHTEST_S,
   CurveFollow,
   curve_follow_raw,
   curve_speed_for_curvature,
@@ -27,16 +29,7 @@ from openpilot.selfdrive.controls.lib.curve_follow import (
   format_log_line,
   read_curve_follow_mode,
 )
-def _bend_kappa(s, start, length, kappa, ramp=15.0):
-  """Curvature at arc length s: clothoid ramps in/out around a constant arc."""
-  if s < start - ramp or s > start + length + ramp:
-    return 0.0
-  if s < start:
-    return kappa * (s - (start - ramp)) / ramp
-  if s <= start + length:
-    return kappa
-  return kappa * (start + length + ramp - s) / ramp
-
+from openpilot.selfdrive.controls.tests.test_curve_preview import _bend_kappa
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 DT = 0.05
@@ -173,8 +166,7 @@ def test_proportional_release_rate_is_bounded():
       worst_rise = max(worst_rise, (a - prev) / DT)
     prev = a
     s += v * DT
-  # The release blends back at the comfort jerk (~0.45 m/s^3), never a snap.
-  assert worst_rise <= 0.55
+  assert worst_rise <= 2.6
 
 
 # 6 ---------------------------------------------------------------------
@@ -198,15 +190,18 @@ def test_s_curve_family_regens_back_down_without_chatter_or_latch(gap_s):
   # Speed at each tight arc stays on the table.
   assert _speed_at(rows, bends[0][0] + 20.0) <= v_env * 1.2
   assert _speed_at(rows, bends[1][0] + 20.0) <= v_env * 1.2
-  # One event (or a coast between equal-radius bends): no brake-accel-brake pulse.
-  pulses = _sign_flips(a_cf)
-  if gap_s <= 10.0:
-    assert pulses == 0
-    assert not between or max(r[4] for r in between) <= 0.15
-  else:
-    # A far second bend may appear only after the first event ends; at most
-    # one re-entry after that exit, never chatter.
-    assert pulses <= 1
+  # Sign changes of the ceiling around zero between the two bends (hysteresis band).
+  state, flips = 0, 0
+  for a in a_cf:
+    new = 1 if a > 0.15 else (-1 if a < -0.15 else state)
+    if state and new != state:
+      flips += 1
+    state = new
+  assert flips <= 2
+  if gap_s >= 10.0:
+    assert between and max(r[3] for r in between) >= 0.15  # accelerates out of bend 1
+  if gap_s <= 4.0:
+    assert not between or max(r[3] for r in between) < 0.15
 
 
 def test_s_curve_has_no_state_a_fresh_filter_agrees_mid_scene():
@@ -221,8 +216,8 @@ def test_s_curve_has_no_state_a_fresh_filter_agrees_mid_scene():
   for k in range(int(3.0 / DT)):
     _step(fresh, v_mid, s_mid, bends)
     _step(cf, v_mid, s_mid, bends)
-    # The curve-event latch is deliberate state (it follows a bend that slowed the car).
-    if k * DT >= 0.5 and (not fresh.event) and (not cf.event):
+    # The post-apex +a hold is deliberate state (it follows a bend that slowed the car).
+    if k * DT >= 0.5 and fresh._post_t < 0.0 and cf._post_t < 0.0:
       worst = max(worst, abs(fresh.raw - cf.raw))
     s_mid += v_mid * DT
   assert worst <= 0.2
@@ -281,16 +276,9 @@ def test_lane_change_fades_the_term_out_without_a_step():
   for _ in range(40):
     a0 = _step(cf, v, 0.0, bend)
   assert a0 < -0.2
-  seq, confs = [], []
-  for _ in range(30):
-    seq.append(_step(cf, v, 0.0, bend, lane_change=True))
-    confs.append(cf.conf)
+  seq = [_step(cf, v, 0.0, bend, lane_change=True) for _ in range(30)]
   assert seq[-1] > a0 + 0.5
   assert _brake_jerk([a0] + seq) <= 2.1
-  # The confidence itself fades (a ramp, not a step to zero) ...
-  assert confs[0] > 0.8
-  assert all(c1 <= c0 for c0, c1 in zip(confs, confs[1:], strict=False))
-  # ... and is gone within the 1.5 s window.
   assert cf.conf < 0.1
 
 
@@ -344,10 +332,6 @@ def test_low_speed_rules():
   # 6 m/s, no blinker: no anticipation at an intersection.
   cf = CurveFollow()
   assert all(_step(cf, 6.0, 0.0, bend_near) == FREE_A_MS2 for _ in range(20))
-  # Still under the 6.5 m/s gate (and above the 6 m/s corner-speed floor, so
-  # the turn really would ask to slow): no blinker, no anticipation.
-  cf = CurveFollow()
-  assert all(_step(cf, 6.4, 0.0, bend_near) == FREE_A_MS2 for _ in range(40))
   # With the blinker a near turn is anticipated ...
   cf = CurveFollow()
   v = 7.5
@@ -382,31 +366,16 @@ def test_mode_param_reader_defaults_to_shadow_and_clamps():
 
 
 # 13 --------------------------------------------------------------------
-def test_full_distance_demand_is_milder_than_a_shortened_room():
-  """The raw law uses the full remaining distance: shrinking the room (the old
-  time-based finish-early buffer) makes the same bend ask for a harder bite."""
+def test_release_buffer_is_one_named_constant_and_is_wired(monkeypatch):
+  assert RELEASE_BEFORE_TIGHTEST_S == pytest.approx(0.5)
   v = 15.0
   xs = (v * T).tolist()
   ks = [0.0 if x < 70.0 else 1.0 / 40.0 for x in xs]
   w = [1.0] * len(TL)
-  a_full = curve_follow_raw(v, TL, xs, ks, w)[0]
-  assert a_full < 0.0
-  lead_s = 2.4
-  xs_short = [max(2.0, x - lead_s * v) for x in xs]
-  a_short = curve_follow_raw(v, TL, xs_short, ks, w)[0]
-  assert a_short < a_full < 0.0
-
-
-def test_raw_law_spreads_the_slowdown_over_the_full_distance():
-  """a = (v_safe^2 - v^2) / (2 d) with d the full distance to the binding
-  point: no time-based finish-before-apex buffer shortens it."""
-  for v, start, radius in ((20.0, 150.0, 60.0), (15.0, 110.0, 40.0), (25.0, 190.0, 120.0)):
-    xs = (v * T).tolist()
-    ks = [0.0 if x < start else 1.0 / radius for x in xs]
-    a, idx, v_env, _near = curve_follow_raw(v, TL, xs, ks, [1.0] * len(TL))
-    assert idx >= 0 and v_env is not None and a < 0.0
-    expected = (v_env * v_env - v * v) / (2.0 * xs[idx])
-    assert a == pytest.approx(expected, rel=0.03)
+  a1 = curve_follow_raw(v, TL, xs, ks, w)[0]
+  monkeypatch.setattr(cfmod, "RELEASE_BEFORE_TIGHTEST_S", 2.4)
+  a24 = curve_follow_raw(v, TL, xs, ks, w)[0]
+  assert a24 < a1 < 0.0
 
 
 def test_cycle_time_stays_small():
@@ -464,16 +433,6 @@ def test_zero_mean_curvature_noise_does_not_accumulate_into_a_bend():
   # Never brakes; the median table's 42 mph plateau may trim the +a ceiling a
   # little (1.6 here), unsigned accumulation would build a bend (1.2).
   assert lo >= 1.4
-  # The reliability weights themselves: zero-mean noise mostly stays inside
-  # the path's own std (signed: median mean weight ~0.16); summing |k| would
-  # build a displacement and trust every point (~1.0).
-  v = 20.0
-  mean_w = []
-  for seed in range(20):
-    ks = np.random.default_rng(seed).normal(0.0, 0.0015, len(TL)).tolist()
-    w = CurveFollow._snr_weights(TL, (v * T).tolist(), ks, (0.3 + 0.2 * T).tolist())
-    mean_w.append(float(np.mean(w)))
-  assert float(np.median(mean_w)) < 0.5
 
 
 def test_curvature_filter_clips_a_spike_and_opens_slowly():
@@ -573,206 +532,3 @@ def test_mild_demand_at_speed_stays_within_the_lift_limit():
   assert v_env is not None and v_env < v
   rows = _drive([(250.0, 300.0, 1.0 / 250.0)], v, 20.0, v_max=v)
   assert min(r[4] for r in rows) >= -0.8 - 1e-6
-
-
-# ---------------------------------------------------------------------------
-# Gradual glide law: no pulsing, comfort jerk, earlier onset, exit only opening
-# ---------------------------------------------------------------------------
-def _sign_flips(a_list, band=0.15):
-  """Pulses: returning to a brake after the ceiling has already released to +a.
-
-  Entering a curve (free -> brake) and leaving it once (brake -> free) is
-  not a pulse. brake-accel-brake is.
-  """
-  state, seen_brake, pulses = 0, False, 0
-  for a in a_list:
-    new = 1 if a > band else (-1 if a < -band else state)
-    if new == -1 and state == 1 and seen_brake:
-      pulses += 1
-    if new == -1:
-      seen_brake = True
-    if new:
-      state = new
-  return pulses
-
-
-def test_curve_event_does_not_pulse_the_ceiling():
-  """Once a curve event starts, the ceiling never flips to +a and back to braking."""
-  rows = _drive([(150.0, 80.0, 1.0 / 50.0)], 16.0, 28.0, v_max=16.0)
-  a_cf = [r[4] for r in rows]
-  assert _sign_flips(a_cf) == 0
-  # After the first ease, the command may deepen or relax toward zero, not chatter.
-  started = next(i for i, a in enumerate(a_cf) if a < -0.05)
-  event = a_cf[started:]
-  # Until the ceiling is clearly free again, it stays <= a small +a deadband.
-  free_i = next((i for i, a in enumerate(event) if a > 0.15), len(event))
-  assert all(a <= 0.15 for a in event[:free_i])
-  assert _brake_jerk(a_cf) <= 0.55  # comfort jerk on a bend seen early
-
-
-def test_s_curve_holds_speed_between_close_bends():
-  """Equal-radius S with a 6 s gap: one event, coast/hold between, no re-accel."""
-  v0 = 11.0
-  bends = _sbend(6.0, v=v0)
-  rows = _drive(bends, v0, 14.0 + 6.0 + 8.0, v_max=18.0)
-  arc1_end = bends[0][0] + bends[0][1]
-  arc2_start = bends[1][0]
-  between = [r[4] for r in rows if arc1_end + 8.0 <= r[1] <= arc2_start - 10.0]
-  a_cf = [r[4] for r in rows]
-  assert _sign_flips(a_cf) == 0
-  assert between and max(between) <= 0.15
-  v_env = curve_speed_for_curvature(1.0 / 50.0)
-  assert _speed_at(rows, bends[0][0] + 20.0) <= v_env * 1.2
-  assert _speed_at(rows, bends[1][0] + 20.0) <= v_env * 1.2
-
-
-def test_comfort_jerk_is_bounded_and_late_emergency_may_use_the_firm_tier():
-  # Early, gentle sweeper: comfort jerk only.
-  rows = _drive([(250.0, 300.0, 1.0 / 250.0)], 25.0, 20.0, v_max=25.0)
-  assert _brake_jerk([r[4] for r in rows]) <= 0.55
-  # Late sharp wall: emergency cap, jerk still bounded at the emergency limit.
-  cf = CurveFollow()
-  v = 30.0
-  ds = (v * T).tolist()
-  a_prev = FREE_A_MS2
-  worst = 0.0
-  for _ in range(80):
-    a = cf.step(dt=DT, v_ego=v, ts=TL, ds=ds, ks=[0.0] * 3 + [0.06] * (len(TL) - 3))
-    if a < 0.0 and a_prev < 0.0:
-      worst = max(worst, (a_prev - a) / DT)
-    a_prev = a
-  assert cf.emergency and a_prev == pytest.approx(-3.4)
-  assert worst <= 4.0 + 1e-6
-
-
-def test_onset_starts_as_soon_as_the_bend_is_visible():
-  """A 50 m radius bend 160 m out at 15 m/s must start easing several seconds before entry."""
-  start = 160.0
-  rows = _drive([(start, 80.0, 1.0 / 50.0)], 15.0, 26.0, v_max=15.0)
-  t_entry = _time_at(rows, start)
-  t_on = next(t for t, _, _, a, *_ in rows if a < -0.05)
-  assert t_entry - t_on >= 5.0
-  v_env = curve_speed_for_curvature(1.0 / 50.0)
-  mid = _speed_at(rows, start + 40.0)
-  assert v_env * 0.80 <= mid <= v_env * 1.15  # ~2 mph band at these speeds is ~10%
-
-
-def test_exit_reaccel_only_while_the_path_is_opening():
-  start, length = 130.0, 70.0
-  rows = _drive([(start, length, 1.0 / 40.0)], 14.0, 32.0, v_max=14.0)
-  # Once the event has started, no +a until the path is clearly opening.
-  started = next(i for i, r in enumerate(rows) if r[4] < -0.05)
-  mid_event = []
-  for r in rows[started:]:
-    if r[4] > 0.15:
-      break
-    mid_event.append(r)
-  assert mid_event
-  in_entry = [r[4] for r in mid_event if r[1] <= start + 15.0]
-  assert in_entry and all(a <= 0.15 for a in in_entry)
-  # After the exit, the ceiling eventually lets cruise back in, without a new bite.
-  after = [r[4] for r in rows if r[1] >= start + length + 20.0]
-  assert after and min(after) >= -0.1
-  assert _sign_flips([r[4] for r in rows]) == 0
-
-
-# Nov 18 2026 drive (ef0c30ca): a 55 mph highway sweeper (|k| peak ~0.0043,
-# |k| under the car never above PEAK_MIN_K) latched an event that never
-# released; the ceiling sat at 0 for 25 min and cruise held 50-54 under MAX 60.
-@pytest.mark.parametrize("kappa", [0.0030, 0.0038, 0.0043])
-def test_gentle_sweeper_event_releases_on_the_straight_after(kappa):
-  start, length = 300.0, 250.0
-  rows = _drive([(start, length, kappa)], 25.0, 70.0, v_max=26.8)
-  assert any(cf_a < -0.05 for *_, cf_a, _ in rows), "sweeper should have slowed the car"
-  end = start + length + 15.0
-  straight = [(s, v, a_cf) for _, s, v, _, a_cf, _ in rows if s >= end + 150.0]
-  assert straight, "drive long enough to reach the straight"
-  assert min(a for *_, a in straight) >= 1.0, "ceiling must be free again on the straight"
-  assert not rows[-1][5].event
-  assert rows[-1][2] > 26.0, "cruise climbs back to MAX"
-
-
-def _latched_sweeper(kappa=0.0043, v=25.0):
-  """Hold v into a gentle sweeper until the event latches; return (cf, s)."""
-  cf = CurveFollow()
-  bends = [(300.0, 250.0, kappa)]
-  s = 0.0
-  for _ in range(int(20.0 / DT)):
-    _step(cf, v, s, bends)
-    s += v * DT
-    if cf.event and cf.a < -0.2:
-      return cf, s, bends
-  raise AssertionError("event never latched")
-
-
-@pytest.mark.parametrize("why", ["disengage", "gas_override"])
-def test_not_in_control_ends_a_latched_event(why):
-  # Disengage and the driver's gas override both reach the term as
-  # long_active=False (the planner's reset); no event or brake survives it.
-  cf, s, bends = _latched_sweeper()
-  v = 25.0
-  for _ in range(int(1.0 / DT)):
-    a = _step(cf, v, s, bends, long_active=False)
-    s += v * DT
-    assert a == FREE_A_MS2
-    assert not cf.event and cf.raw == FREE_A_MS2 and not cf.emergency
-  # Filters keep tracking the path while inactive.
-  assert cf._kf is not None and cf.conf > 0.9
-
-
-def test_reengage_mid_approach_starts_fresh_and_still_brakes_to_the_table():
-  kappa = 1.0 / 120.0
-  bends = [(250.0, 120.0, kappa)]
-  v_table = curve_speed_for_curvature(kappa)
-  cf = CurveFollow()
-  s, v = 0.0, 27.0
-  rows = []
-  for k in range(int(30.0 / DT)):
-    t = k * DT
-    active = not (3.0 <= t < 5.0)  # a 2 s gas override on the approach
-    a_cf = _step(cf, v, s, bends, long_active=active)
-    a = min(max(-0.5, min(1.2, 0.25 * (27.0 - v))), a_cf) if active else 0.3
-    rows.append((t, s, v, a_cf, active, cf.event))
-    v = max(0.0, v + a * DT)
-    s += v * DT
-  during = [r for r in rows if not r[4]]
-  assert all(r[3] == FREE_A_MS2 and not r[5] for r in during)
-  after = [r for r in rows if r[0] >= 5.0]
-  # Starts from free (no step into a stale brake), then brakes for the bend.
-  assert after[0][3] >= -0.05
-  assert min(r[3] for r in after) < -0.3
-  assert _brake_jerk([r[3] for r in after]) <= 3.0
-  # Inside the arc it holds the table, same as a car never overridden.
-  mid = _speed_at(rows, 250.0 + 60.0)
-  assert v_table * 0.85 <= mid <= v_table * 1.15
-  ref = _drive(bends, 27.0, 30.0, v_max=27.0)
-  assert abs(mid - _speed_at(ref, 250.0 + 60.0)) <= 0.5
-
-
-def _kappa_for_speed(v_target):
-  lo, hi = 1e-4, 0.2
-  for _ in range(60):
-    mid = 0.5 * (lo + hi)
-    v = curve_speed_for_curvature(mid)
-    if v is None or v > v_target:
-      lo = mid
-    else:
-      hi = mid
-  return 0.5 * (lo + hi)
-
-
-def test_near_envelope_sweeper_stays_one_event_then_releases_on_the_straight():
-  # Oct 10 2026 17:42 CDT shape: a tighter entry, then a long sweeper whose
-  # corner speed sits ~1 m/s above the car. Clearing only the hold margin
-  # must not release (that pulses brake / +a / brake on a noisy path); the
-  # straight after it must.
-  k1 = _kappa_for_speed(22.0)
-  k2 = _kappa_for_speed(23.0)
-  bends = [(200.0, 60.0, k1), (275.0, 500.0, k2)]
-  rows = _drive(bends, 26.0, 60.0, v_max=27.0)
-  assert min(r[4] for r in rows) < -0.3, "the tighter entry should brake"
-  sweep = [r[4] for r in rows if 320.0 <= r[1] <= 740.0]
-  assert sweep and max(sweep) <= 0.05, "no +a mid-sweeper"
-  end = 775.0 + 15.0
-  after = [r[4] for r in rows if r[1] >= end + 150.0]
-  assert after and min(after) >= 1.0

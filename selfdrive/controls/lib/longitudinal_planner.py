@@ -594,10 +594,11 @@ class LongitudinalPlanner:
     else:
       self._rb_a_jl = 0.0
 
-    # Curve preview / curve-follow: accel ceiling from the model path.
-    # min() only: never raises the command. Applied to the lead-free
-    # command here, then again after lead / Gap Lock follow so a harder
-    # follow brake is never softened and exit +a cannot exceed follow.
+    # Curve preview: accel ceiling from the model path (0–5 s) that slows
+    # ahead of a bend, finished ~1.5 s before the tight point, and holds
+    # back +a just under a bend's comfort speed. min() only: never raises
+    # the command. A lead, if any, is then followed by the continuous
+    # controller, which takes this ceiling as its own map/curve term.
     self.curve_preview_a = PREVIEW_FREE_A_MS2
     if self._is_preap:
       if reset_state or curve_path is None:
@@ -606,11 +607,11 @@ class LongitudinalPlanner:
         a_prev_raw = curve_preview_accel(v_ego, *curve_path)
         self.curve_preview_a = float(self._curve_preview.update(v_ego, a_prev_raw, self.dt))
       # Curve-follow: computed and logged in shadow (1) and active (2). Only
-      # active replaces the old preview's ceiling. The curve term is a
-      # ceiling only (min); it is not fed into the lead / Gap Lock law.
+      # active replaces the old preview's ceiling; the lead law still takes it
+      # through the same a_map slot, so nothing else changes.
       old_preview_a = float(self.curve_preview_a)
       self._update_curve_follow(sm, float(v_ego), curve_path, old_preview_a, rb_v is not None,
-                                float(output_a_target), long_active=not reset_state)
+                                float(output_a_target))
       self._update_sight_cap(sm, float(v_ego), curve_path, rb_v is not None, rb_hint)
       output_a_target = min(float(output_a_target), self.curve_preview_a)
 
@@ -621,7 +622,7 @@ class LongitudinalPlanner:
     self._apply_lead_follow(sm, float(v_ego))
 
   def _update_curve_follow(self, sm, v_ego: float, curve_path, old_preview_a: float, rb_active: bool,
-                           a_target: float, long_active: bool = True) -> None:
+                           a_target: float) -> None:
     """Curve-follow step. Never raises; a fault latches it off (old preview stays)."""
     self._cf_trusted = False
     self.curve_follow_a = PREVIEW_FREE_A_MS2
@@ -640,7 +641,6 @@ class LongitudinalPlanner:
       a_cf = float(self._curve_follow.step(
         dt=self.dt, v_ego=v_ego, ts=ts, ds=ds, ks=ks, y_std=y_std, lane_change=lane_change,
         blinker=blinker, frame_drop_pct=frame_drop, rb_active=rb_active, valid=curve_path is not None,
-        long_active=long_active,
       ))
       self.curve_follow_a = a_cf
       self._cf_trusted = bool(self._curve_follow.trusted)
@@ -993,19 +993,17 @@ class LongitudinalPlanner:
       v_cap = min(v_cap, float(v_curve))
       curve_cap = float(v_curve)
     # Locked meters are the setpoint, including above MAX. Map-speed
-    # braking back to the cap is skipped while the lock is on, same as
-    # MAX. The curve term is not mixed into a_map or v_curve_cap: Gap
-    # Lock and lead follow run first, then a post-hoc min() applies the
-    # curve as a ceiling only (must not delay, soften, or fight the hold).
+    # braking back to the cap is skipped while the lock is on. A curve
+    # cap is passed separately so a bend still slows the car.
     override = self._gap_set_override(lead, live, held)
     a_map = None
     if override is None and self._map_speed_mode in (MODE_CAP, MODE_FOLLOW):
       a_map = map_track_decel_ms2(
         v_ego, map_cap, map_brake_a_ms2(self._map_speed_lookahead),
       )
-    # Present-curvature cap stays only as the dead-camera fallback while
-    # Gap Lock is on and curve-follow does not own the bend.
-    v_curve_cap = curve_cap if (override is not None and not cf_owns_curve) else None
+    if self.curve_preview_a < PREVIEW_FREE_A_MS2:
+      a_map = self.curve_preview_a if a_map is None else min(float(a_map), self.curve_preview_a)
+    v_curve_cap = curve_cap if override is not None else None
     a_max_u = float(get_max_accel(v_ego))
     if self._turn_a_max is not None:
       a_max_u = min(a_max_u, float(self._turn_a_max))
@@ -1024,10 +1022,6 @@ class LongitudinalPlanner:
     existing = float(self.output_a_target)
     seed = existing
     command = None
-    # Path-ahead (curve) ceiling. It is an input to the controller's own
-    # jerk-limited state, so the published follow command never winds up
-    # above the bend, and leaving the bend is the controller's release.
-    a_curve = float(self.curve_preview_a) if self.curve_preview_a < PREVIEW_FREE_A_MS2 else None
     if not self._unified_faulted:
       try:
         if gap is not None and not self._unified_following:
@@ -1073,7 +1067,6 @@ class LongitudinalPlanner:
           v_curve_cap=v_curve_cap,
           v_lat=v_lat,
           long_on=long_on,
-          a_ceiling=a_curve,
         ))
       except Exception:
         self._note_unified_fault()
@@ -1104,15 +1097,6 @@ class LongitudinalPlanner:
     if self.fcw or self.output_should_stop or bool(sm["controlsState"].forceDecel):
       command = min(command, existing)
     self.output_a_target = float(command)
-    # Curve is a ceiling only. A deeper lead / Gap Lock brake is kept;
-    # a shallower follow command (including exit +a) is capped. It is not
-    # folded into the follow law (a_map / v_curve_cap), which would delay
-    # or fight the hold the way MAX used to: the controller takes it as a
-    # ceiling on its jerk-limited target (a_ceiling above). This min is
-    # only the backstop for a frame where the curve deepens faster than
-    # the controller's build rate; it is a no-op otherwise.
-    if a_curve is not None:
-      self.output_a_target = min(float(self.output_a_target), a_curve)
 
   def _obstacle_brake_log(self, sm) -> tuple[bool, float, int]:
     """Oct 14 path-object brake, LOG-ONLY. Never touches the plan or accel.
