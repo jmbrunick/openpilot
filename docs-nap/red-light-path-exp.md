@@ -78,6 +78,24 @@ ordinal), 1 Hz, in the qlog and rlog:
 | `frameReason` | why `noData` (`no_frame`, `stale_frame`, `no_path`, `budget_pause`, ...) |
 | `scanMs`, `reason` | detector time and a one line summary |
 
+## HUD and ding
+
+The experiment reuses the existing stoplight HUD chip and ding; it does not
+add a new icon or wav.
+
+* While moving, a `redInPath` flag shows the same **RED LIGHT** badge
+  stoplightd uses when you are stopped at a red (rounded chip with a red
+  dot, in the MAX column on the 3X and in the same status lines on mici).
+  The flag holds 1.8 s after the last `redInPath` so a 1 Hz log does not
+  flicker.
+* The first time `redInPath` latches for a light (`streak == 1`, or after
+  three clear ticks and the 10 s cooldown), soundd plays the same
+  `light_green.wav` ding stoplightd uses when a red turns green. It plays
+  once per detection, never while stoplightd is in its own stopped-at-red
+  or green-flash state, and never when the experiment toggle is Off.
+* Stoplightd wins when both are active: its stopped-at-red / GREEN - GO
+  state is shown and sounded as before. There is no control effect.
+
 View live over SSH (read only):
 
 ```

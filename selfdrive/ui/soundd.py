@@ -22,6 +22,7 @@ from openpilot.selfdrive.ui.obstacle_chime import (
 from openpilot.selfdrive.ui.stoplight_chime import (
   STOPLIGHT_CHIME_FILE,
   STOPLIGHT_CHIME_ID,
+  PathDing,
   floor_volume as stoplight_floor_volume,
   should_ding as stoplight_should_ding,
 )
@@ -90,6 +91,7 @@ class Soundd:
     self.ramp_start_time = 0.
 
     self.selfdrive_timeout_alert = False
+    self._path_ding = PathDing()
 
     self.spl_filter_weighted = FirstOrderFilter(0, 2.5, FILTER_DT, initialized=False)
 
@@ -171,13 +173,22 @@ class Soundd:
       self.update_alert(AudibleAlert.none)
       self.selfdrive_timeout_alert = False
 
-    # Stoplight green: one ding, only when no selfdrived sound is playing.
+    # Same light_green.wav ding, only when no selfdrived sound is playing.
     # A later AudibleAlert.none cannot cut it short (update_alert waits for
     # one full play); a real alert sound still takes over.
-    if sm.updated.get('stoplightNAP', False) and stoplight_should_ding(sm['stoplightNAP']):
-      if self.current_alert == AudibleAlert.none or self.current_alert == STOPLIGHT_CHIME_ID:
-        self.current_alert = STOPLIGHT_CHIME_ID
-        self.current_sound_frame = 0
+    # Stoplightd (red turned green while stopped) is checked first; the
+    # path experiment dings when redInPath first latches, never while
+    # stoplightd owns the stopped-at-red / green-flash state.
+    now = time.monotonic()
+    stop = sm['stoplightNAP'] if sm.seen.get('stoplightNAP', False) else None
+    stop_age = (now - float(sm.recv_time['stoplightNAP'])) if stop is not None else 1e9
+    path = sm['redLightPathNAP'] if sm.seen.get('redLightPathNAP', False) else None
+    ding = sm.updated.get('stoplightNAP', False) and stoplight_should_ding(stop)
+    if sm.updated.get('redLightPathNAP', False) and self._path_ding.update(path, now, stop, stop_age):
+      ding = True
+    if ding and (self.current_alert == AudibleAlert.none or self.current_alert == STOPLIGHT_CHIME_ID):
+      self.current_alert = STOPLIGHT_CHIME_ID
+      self.current_sound_frame = 0
 
   def calculate_volume(self, weighted_db):
     volume = ((weighted_db - AMBIENT_DB) / DB_SCALE) * (MAX_VOLUME - MIN_VOLUME) + MIN_VOLUME
@@ -195,7 +206,7 @@ class Soundd:
     import sounddevice as sd
     micd.patch_sounddevice(sd)
 
-    sm = messaging.SubMaster(['selfdriveState', 'soundPressure', 'stoplightNAP'])
+    sm = messaging.SubMaster(['selfdriveState', 'soundPressure', 'stoplightNAP', 'redLightPathNAP'])
 
     with self.get_stream(sd) as stream:
       rk = Ratekeeper(20)

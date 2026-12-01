@@ -153,9 +153,11 @@ STOPLIGHT_CHIME_DESCRIPTION = (
 RED_LIGHT_PATH_DESCRIPTION = (
   "Experiment, default Off. About once a second the road camera looks "
   + "for a red signal in your lane along the planned path, and logs what "
-  + "it sees (redLightPathNAP). Log only: it never brakes, steers, alerts, "
-  + "or changes engagement. Skips above 70 mph (NAPRedLightPathMaxMph) and, "
-  + "when the map lists signals, runs only with one ahead."
+  + "it sees (redLightPathNAP). A red in your path shows the same RED LIGHT "
+  + "chip as the green-light chime, and dings once with the same sound. It "
+  + "never brakes, steers, or changes engagement. Skips above 70 mph "
+  + "(NAPRedLightPathMaxMph) and, when the map lists signals, runs only "
+  + "with one ahead."
 )
 CONE_LINE_HOLD_DESCRIPTION = (
   "Default On. After you push the wheel away from a line of cones or "

@@ -53,7 +53,7 @@ def test_ui_toggle_and_factory_reset():
   content = text("selfdrive/ui/layouts/settings/nap_content.py")
   assert 'NAP_RED_LIGHT_PATH_EXP = "NAPRedLightPathExp"' in content
   assert "params.put_bool(NAP_RED_LIGHT_PATH_EXP, False)" in content
-  assert "Experiment, default Off" in content and "never brakes, steers, alerts" in content
+  assert "Experiment, default Off" in content and "never brakes, steers, or changes engagement" in content
   assert "NAP_RED_LIGHT_PATH_EXP" in text("selfdrive/ui/layouts/settings/driving_mannerisms.py")
   assert "NAP_RED_LIGHT_PATH_EXP" in text("selfdrive/ui/mici/layouts/settings/driving_mannerisms.py")
 
@@ -69,6 +69,16 @@ def test_cheap_readers_only():
   assert "nice" in src.lower() and "set_core_affinity" in src and "HZ = 1.0" in src
 
 
+def test_ui_and_soundd_subscribe_for_the_chip_and_ding():
+  assert '"redLightPathNAP"' in text("selfdrive/ui/ui_state.py")
+  assert '"stoplightNAP"' in text("selfdrive/ui/ui_state.py")
+  sound = text("selfdrive/ui/soundd.py")
+  assert "'redLightPathNAP'" in sound and "PathDing" in sound
+  assert 'STOPLIGHT_CHIME_FILE = "light_green.wav"' in text("selfdrive/ui/stoplight_chime.py")
+  chip = text("selfdrive/ui/onroad/stoplight_chip.py")
+  assert "PATH_HOLD_S" in chip and "redInPath" in chip
+
+
 def test_observe_only_nothing_reaches_control():
   for path in sorted(DIR.glob("*.py")):
     src = code(path)
@@ -76,7 +86,13 @@ def test_observe_only_nothing_reaches_control():
                    "put_bool(", "Params().put", "params.put", "carcontroller", "selfdrive.controls", "selfdrive.car"):
       assert banned not in src, (path.name, banned)
   assert code(DIR / "redlightpathd.py").count('PubMaster(["redLightPathNAP"])') == 1
-  # Nothing else in the tree reads it.
+  # Only the HUD and soundd may read it. No control-path readers.
+  allowed = {
+    "selfdrive/ui/ui_state.py",
+    "selfdrive/ui/soundd.py",
+    "selfdrive/ui/onroad/stoplight_chip.py",
+    "selfdrive/ui/stoplight_chime.py",
+  }
   readers = []
   for rel in ("selfdrive", "system"):
     for path in (ROOT / rel).rglob("*.py"):
@@ -84,7 +100,9 @@ def test_observe_only_nothing_reaches_control():
         continue
       if re.search(r"""["']redLightPathNAP["']""", path.read_text(encoding="utf-8", errors="ignore")):
         readers.append(str(path.relative_to(ROOT)))
-  assert readers == []
+  assert set(readers) <= allowed
+  for ban in ("selfdrive/controls", "selfdrive/selfdrived", "selfdrive/car", "system/manager"):
+    assert not any(r.startswith(ban) for r in readers)
 
 
 def test_gates_run_before_the_camera():
