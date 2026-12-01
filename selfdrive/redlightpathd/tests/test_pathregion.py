@@ -159,7 +159,9 @@ def test_region_boxes_follow_the_path_and_shrink_with_distance():
   assert widths == sorted(widths, reverse=True)
   # Heads sit above the horizon (row 604 with zero pitch).
   assert all(b[2] < CAM.cy for b in boxes)
-  lo, hi = pr.region_columns(boxes)
+  cols = pr.region_columns(boxes)
+  assert cols is not None
+  lo, hi = cols
   assert lo < CAM.cx < hi
   assert pr.region_columns([]) is None
 
