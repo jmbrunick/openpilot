@@ -149,10 +149,18 @@ def test_settings_and_docs_cover_enable_and_log_path():
   assert nap.find("Speed Sign Logger") < nap.find("Force Offroad")
   assert nap.find("Speed Sign Logger") < nap.find("Longitudinal Control")
   mici = (root / "selfdrive" / "ui" / "mici" / "layouts" / "settings" / "nap.py").read_text(encoding="utf-8")
-  marker = "self._scroller.add_widgets([\n      speed_sign_log,"
-  assert marker in mici
-  widgets = mici[mici.find("self._scroller.add_widgets(["):]
-  assert widgets.find("speed_sign_log,") < widgets.find("pedal_enabled,")
+  from openpilot.common import nap_release
+  if nap_release.SPEED_SIGN_ENABLED:
+    marker = "self._scroller.add_widgets([\n      speed_sign_log,"
+    assert marker in mici
+    widgets = mici[mici.find("self._scroller.add_widgets(["):]
+    assert widgets.find("speed_sign_log,") < widgets.find("pedal_enabled,")
+  else:
+    # nap-release: the speed sign rows go through speed_sign_rows (empty on release).
+    marker = "self._scroller.add_widgets([\n      *speed_sign_rows[:2],"
+    assert marker in mici
+    widgets = mici[mici.find(marker):]
+    assert widgets.find("*speed_sign_rows[:2],") < widgets.find("pedal_enabled,")
   content = (root / "selfdrive" / "ui" / "layouts" / "settings" / "nap_content.py").read_text(encoding="utf-8")
   assert "1 Hz" in content and "nice 19" in content
   assert "engaged" in content.lower()
