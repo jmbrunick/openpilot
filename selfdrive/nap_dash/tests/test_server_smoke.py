@@ -10,6 +10,7 @@ import pytest
 
 from openpilot.selfdrive.nap_dash.server import Handler, ThreadingHTTPServer
 from openpilot.selfdrive.nap_dash.tests.test_settings import FakeParams
+from openpilot.common.nap_params import params_keys_text
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -24,7 +25,7 @@ def test_process_config_registers_optional_python_process():
   assert "optional=True" in snippet
   optional_src = (ROOT / "system" / "manager" / "optional_procs.py").read_text(encoding="utf-8")
   assert "NAPDashEnabled" in optional_src
-  assert "NAPDashEnabled" in (ROOT / "common" / "params_keys.h").read_text(encoding="utf-8")
+  assert "NAPDashEnabled" in params_keys_text(ROOT)
 
 
 def test_docs_cover_hotspot_and_mannerisms():
@@ -181,7 +182,7 @@ def test_server_has_no_high_rate_cereal():
   assert "/export/" not in src
   assert '"can"' not in src
   assert "'can'" not in src
-  for name in ("settings.py", "system_api.py", "ui_api.py", "discover.py"):
+  for name in ("settings.py", "system_api.py", "ui_api.py", "discover.py", "speed_sign_api.py", "force_offroad_api.py"):
     companion = (ROOT / "selfdrive" / "nap_dash" / name).read_text(encoding="utf-8")
     assert "SubMaster" not in companion
     assert "modelV2" not in companion

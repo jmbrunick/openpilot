@@ -24,6 +24,8 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.system.hardware.power_monitoring import PowerMonitoring
 from openpilot.system.hardware.fan_controller import FanController
 from openpilot.system.hardware.loop_timing import HardwareLoopTimer, slow_loop_fields
+from openpilot.system.hardware.sysfs_reader import SysReadCache, sysfs_reader_thread
+from openpilot.system.hardware.thermal_reader import ThermalCache, stale_thermal_status, thermal_reader_thread
 from openpilot.system.hardware.nap_force_offroad import (
   PARAM as NAP_FORCE_OFFROAD_PARAM,
   HANDOFF_READY_PARAM as NAP_FORCE_OFFROAD_HANDOFF_READY_PARAM,
@@ -172,7 +174,7 @@ def _report_slow_hardware_loop(timer: HardwareLoopTimer) -> None:
   cloudlog.event("hardwared slow loop", error=True, **fields)
 
 
-def hardware_thread(end_event, hw_queue) -> None:
+def hardware_thread(end_event, hw_queue, thermal_queue=None, sys_cache=None) -> None:
   pm = messaging.PubMaster(['deviceState'])
   sm = messaging.SubMaster(["peripheralState", "gpsLocationExternal", "selfdriveState", "pandaStates"], poll="pandaStates")
 
@@ -220,6 +222,51 @@ def hardware_thread(end_event, hw_queue) -> None:
 
   HARDWARE.initialize_hardware()
   thermal_config = HARDWARE.get_thermal_config()
+  # Thermal zones are read off the publish loop; see thermal_reader.py.
+  thermal_reader = None
+  if thermal_queue is None:
+    thermal_queue = queue.Queue(maxsize=1)
+    thermal_reader = threading.Thread(target=thermal_reader_thread, args=(end_event, thermal_config, thermal_queue), daemon=True)
+    thermal_reader.start()
+  thermal_cache = ThermalCache(thermal_queue)
+
+  def _booted_latched():
+    # HARDWARE.booted() is a sudo read of /sys/kernel/debug/msm_vidc (video
+    # codec debugfs). Polling it at 2 Hz forever contends with the encoders.
+    # Oct 14 route 196 seg 0: one read blocked 19.8 s at startup and panda
+    # stayed in ELM327 until it returned (controlsMismatch on engage).
+    # Stock only needs it until it first reads True, so latch it.
+    state = {"booted": False}
+    def read():
+      if not state["booted"]:
+        state["booted"] = bool(HARDWARE.booted())
+      return state["booted"]
+    return read
+
+  # All other system-file reads are off the publish loop too; see sysfs_reader.py.
+  if sys_cache is None:
+    sys_cache = SysReadCache({
+      "free_space": 100.0, "memory": 0, "gpu": 0, "cpu": [], "screen_brightness": 0,
+      "booted": False, "power_draw": 0.0, "som_power_draw": 0.0,
+    })
+    sys_readers = {
+      "free_space": lambda: get_available_percent(default=100.0),
+      "memory": lambda: int(round(psutil.virtual_memory().percent)),
+      "gpu": lambda: int(round(HARDWARE.get_gpu_usage_percent())),
+      "cpu": lambda: [int(round(n)) for n in psutil.cpu_percent(percpu=True)],
+      "screen_brightness": HARDWARE.get_screen_brightness,
+      "booted": _booted_latched(),
+      "power_draw": HARDWARE.get_current_power_draw,
+      "som_power_draw": HARDWARE.get_som_power_draw,
+    }
+    threading.Thread(target=sysfs_reader_thread, args=(end_event, sys_readers, sys_cache), daemon=True).start()
+  if thermal_reader is not None:
+    # Startup only: wait briefly for the first real reading so the first
+    # deviceState isn't published with empty temperatures.
+    try:
+      thermal_cache.snapshot = thermal_queue.get(timeout=2.0)
+    except queue.Empty:
+      pass
 
   fan_controller = FanController(int(1./DT_HW))
 
@@ -287,7 +334,8 @@ def hardware_thread(end_event, hw_queue) -> None:
       continue
 
     msg = messaging.new_message('deviceState', valid=True)
-    msg.deviceState = thermal_config.get_msg()
+    thermal_cache.poll()
+    msg.deviceState = thermal_cache.temps
     msg.deviceState.deviceType = HARDWARE.get_device_type()
     timer.mark("thermal_config")
 
@@ -297,14 +345,14 @@ def hardware_thread(end_event, hw_queue) -> None:
       pass
     timer.mark("hw_queue")
 
-    msg.deviceState.freeSpacePercent = get_available_percent(default=100.0)
+    msg.deviceState.freeSpacePercent = sys_cache.get("free_space", 100.0)
     timer.mark("statvfs")
-    msg.deviceState.memoryUsagePercent = int(round(psutil.virtual_memory().percent))
+    msg.deviceState.memoryUsagePercent = sys_cache.get("memory", 0)
     timer.mark("memory")
-    msg.deviceState.gpuUsagePercent = int(round(HARDWARE.get_gpu_usage_percent()))
+    msg.deviceState.gpuUsagePercent = sys_cache.get("gpu", 0)
     timer.mark("gpu")
-    online_cpu_usage = [int(round(n)) for n in psutil.cpu_percent(percpu=True)]
-    offline_cpu_usage = [0., ] * (len(msg.deviceState.cpuTempC) - len(online_cpu_usage))
+    online_cpu_usage = list(sys_cache.get("cpu", []))
+    offline_cpu_usage = [0, ] * (len(msg.deviceState.cpuTempC) - len(online_cpu_usage))
     msg.deviceState.cpuUsagePercent = online_cpu_usage + offline_cpu_usage
     timer.mark("cpu")
 
@@ -318,7 +366,7 @@ def hardware_thread(end_event, hw_queue) -> None:
     msg.deviceState.modemTempC = last_hw_state.modem_temps
     timer.mark("network")
 
-    msg.deviceState.screenBrightnessPercent = HARDWARE.get_screen_brightness()
+    msg.deviceState.screenBrightnessPercent = sys_cache.get("screen_brightness", 0)
     timer.mark("screen_brightness")
 
     # this subset is only used for offroad
@@ -335,6 +383,8 @@ def hardware_thread(end_event, hw_queue) -> None:
     msg.deviceState.maxTempC = all_comp_temp
 
     msg.deviceState.fanSpeedPercentDesired = fan_controller.update(all_comp_temp, onroad_conditions["ignition"])
+    if thermal_cache.stale:
+      msg.deviceState.fanSpeedPercentDesired = 100
     timer.mark("thermal_fan")
 
     is_offroad_for_5_min = (started_ts is None) and ((not started_seen) or (off_ts is None) or (time.monotonic() - off_ts > 60 * 5))
@@ -349,6 +399,11 @@ def hardware_thread(end_event, hw_queue) -> None:
         thermal_status = list(THERMAL_BANDS.keys())[band_idx - 1]
       elif current_band.max_temp is not None and all_comp_temp > current_band.max_temp:
         thermal_status = list(THERMAL_BANDS.keys())[band_idx + 1]
+    # Stale temps: hold last status; fail hot if it was already yellow or
+    # stale > 60 s. While stale all_comp_temp is computed from held temps.
+    thermal_status = stale_thermal_status(
+      thermal_status, thermal_cache.stale, thermal_cache.stale_s, all_comp_temp,
+      THERMAL_BANDS[ThermalStatus.overheated].min_temp, ThermalStatus.ok, ThermalStatus.overheated)
 
     # **** starting logic ****
 
@@ -367,7 +422,7 @@ def hardware_thread(end_event, hw_queue) -> None:
     startup_conditions["device_temp_engageable"] = thermal_status < ThermalStatus.overheated
 
     # ensure device is fully booted
-    startup_conditions["device_booted"] = startup_conditions.get("device_booted", False) or HARDWARE.booted()
+    startup_conditions["device_booted"] = startup_conditions.get("device_booted", False) or bool(sys_cache.get("booted", False))
     timer.mark("startup_params")
 
     # if the temperature enters the danger zone, go offroad to cool down
@@ -440,12 +495,12 @@ def hardware_thread(end_event, hw_queue) -> None:
     msg.deviceState.offroadPowerUsageUwh = power_monitor.get_power_used()
     msg.deviceState.carBatteryCapacityUwh = max(0, power_monitor.get_car_battery_capacity())
     timer.mark("power_monitor")
-    current_power_draw = HARDWARE.get_current_power_draw()
+    current_power_draw = sys_cache.get("power_draw", 0.0)
     statlog.sample("power_draw", current_power_draw)
     msg.deviceState.powerDrawW = current_power_draw
     timer.mark("power_draw")
 
-    som_power_draw = HARDWARE.get_som_power_draw()
+    som_power_draw = sys_cache.get("som_power_draw", 0.0)
     statlog.sample("som_power_draw", som_power_draw)
     msg.deviceState.somPowerDrawW = som_power_draw
     timer.mark("som_power_draw")

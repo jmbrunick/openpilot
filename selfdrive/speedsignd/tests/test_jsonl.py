@@ -11,6 +11,7 @@ from openpilot.selfdrive.speedsignd.jsonl import RECORD_KEYS, JsonlLogger, appen
 from openpilot.selfdrive.speedsignd.paths import PARAM_KEY, default_log_path, default_onnx_path, nap_data_dir
 from openpilot.selfdrive.speedsignd.speedsignd import process_observations, should_run_speed_sign_log
 from openpilot.selfdrive.speedsignd.tests.test_detect import _scene
+from openpilot.common.nap_params import params_keys_text
 
 
 class _FakeParams:
@@ -144,6 +145,22 @@ def test_settings_and_docs_cover_enable_and_log_path():
   docs = (root / "docs-nap" / "speed-sign-log.md").read_text(encoding="utf-8")
   assert "Speed Sign Logger" in nap
   assert "NAPSpeedSignLog" in nap or "NAP_SPEED_SIGN_LOG" in nap
+  # Logger sits at the top of NAP (before Force Offroad / Longitudinal).
+  assert nap.find("Speed Sign Logger") < nap.find("Force Offroad")
+  assert nap.find("Speed Sign Logger") < nap.find("Longitudinal Control")
+  mici = (root / "selfdrive" / "ui" / "mici" / "layouts" / "settings" / "nap.py").read_text(encoding="utf-8")
+  from openpilot.common import nap_release
+  if nap_release.SPEED_SIGN_ENABLED:
+    marker = "self._scroller.add_widgets([\n      speed_sign_log,"
+    assert marker in mici
+    widgets = mici[mici.find("self._scroller.add_widgets(["):]
+    assert widgets.find("speed_sign_log,") < widgets.find("pedal_enabled,")
+  else:
+    # nap-release: the speed sign rows go through speed_sign_rows (empty on release).
+    marker = "self._scroller.add_widgets([\n      *speed_sign_rows[:2],"
+    assert marker in mici
+    widgets = mici[mici.find(marker):]
+    assert widgets.find("*speed_sign_rows[:2],") < widgets.find("pedal_enabled,")
   content = (root / "selfdrive" / "ui" / "layouts" / "settings" / "nap_content.py").read_text(encoding="utf-8")
   assert "1 Hz" in content and "nice 19" in content
   assert "engaged" in content.lower()
@@ -180,8 +197,7 @@ def test_settings_and_docs_cover_enable_and_log_path():
 
 
 def test_params_key_default_is_off():
-  keys = Path(__file__).resolve().parents[3] / "common" / "params_keys.h"
-  text = keys.read_text(encoding="utf-8")
+  text = params_keys_text(Path(__file__).resolve().parents[3])
   assert "NAPSpeedSignLog" in text
   # Explicit 0, or BOOL with no default (get_bool → false). Either is default-off.
   assert '{"NAPSpeedSignLog", {PERSISTENT, BOOL, "0"}}' in text or \

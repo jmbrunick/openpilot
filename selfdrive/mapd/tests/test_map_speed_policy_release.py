@@ -1368,9 +1368,11 @@ def test_map_speed_submenu_wires_params():
   assert tici.index("_all_items.append(self._refresh_btn)") < tici.index("_all_items.append(self._download_btn)")
   mici_widgets = mici.split("self._scroller.add_widgets", 1)[1]
   assert mici_widgets.index("refresh_maps_btn") < mici_widgets.index("download_maps_btn")
-  assert "NAPMapSpeedAccel" in (root / "common/params_keys.h").read_text()
-  assert "NAPMapSpeedDbRevision" in (root / "common/params_keys.h").read_text()
-  assert "NAPMapSpeedDbSha256" in (root / "common/params_keys.h").read_text()
+  # NAP keys moved to common/nap_params_keys.h (#336, included by params_keys.h).
+  keys = (root / "common/params_keys.h").read_text() + (root / "common/nap_params_keys.h").read_text()
+  assert "NAPMapSpeedAccel" in keys
+  assert "NAPMapSpeedDbRevision" in keys
+  assert "NAPMapSpeedDbSha256" in keys
 
 
 def test_planner_and_mpc_keep_radar_after_map_cap():

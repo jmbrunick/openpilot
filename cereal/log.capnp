@@ -149,6 +149,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     obstacleChime @113;
     preapBrakeLongActive @114;  # Pre-AP: brake switch down while pedal long is still active. Log only.
     lowVisibilityProlonged @115;  # NAP: low-visibility lateral degrade latched > 45 s. Louder alert.
+    coneTakeOver @116;  # NAP cone_avoid: cones too close even after the capped shift
 
     soundsUnavailableDEPRECATED @47;
   }
@@ -835,8 +836,16 @@ struct ControlsState @0x97ff69c53601abf1 {
   latAuthority @67 :Float32;  # 0-1 NAP lateral actuator authority (Pre-AP driver wheel handoff)
   latHandoffPaused @68 :Bool;  # HUD: yielded or blending below 70% authority
   lowVisibility @69 :Bool;  # NAP: model/camera blind, lateral eased toward the driver
-  coneLineHold @70 :Bool;   # NAP: re-take is holding the driver's offset near cones
-  coneLineOffset @71 :Float32;  # m, +left, path shift applied (0 when not holding)
+  coneLineHold @70 :Bool;   # NAP: holding the driver's offset or applying the cone shift near cones
+  coneLineOffset @71 :Float32;  # m, +right, path shift applied (0 when not holding/shifting)
+  obstacleAvoidOffset @72 :Float32;  # m, +right, in-lane shift away from a radar+vision confirmed object (Oct 14)
+  coneAvoidOffset @73 :Float32;   # NAP cone_avoid: planned offset m, +right (logged in every mode)
+  coneAvoidApplied @74 :Float32;  # m actually applied (0 unless NAPConeAvoid Active and ungated)
+  coneAvoidClear @75 :Float32;    # m, smallest cone-to-car-edge gap at the planned offset
+  coneAvoidTakeOver @76 :Bool;    # not enough room even after the capped shift (alert, Active only)
+  coneAvoidLowConf @77 :Bool;     # only low-confidence cones (radar single, no camera) seen
+  coneAvoidMode @78 :UInt8;       # 0 Off, 1 Log-only, 2 Active
+  coneLegacyWouldSteer @79 :Float32;  # coneLineNAP.wouldSteer read every loop (log-only bug fix)
 
   lateralControlState :union {
     pidState @53 :LateralPIDState;
@@ -1193,6 +1202,11 @@ struct LongitudinalPlan @0xe00b5b3eba12876c {
   # Gap lock meters. 0 = time-gap follow. Event: 0 none, 2 unavailable, 3 lead lost.
   gapLockM @43 :Float32;
   gapLockEvent @44 :UInt8;
+  # Oct 14 path-object brake, LOG-ONLY: radar+vision confirmed object within
+  # ~1 ft of our swept path edge (or in it), >= 15 mph, gas not pressed.
+  obstacleWouldBrake @45 :Bool;
+  obstacleBrakeDecel @46 :Float32;   # m/s^2, <= 0, clipped to the stack floor (ACCEL_MIN); never commanded
+  obstacleBrakeMode @47 :UInt8;      # 0 log-only (default), 1 NAPObstacleBrake on (still not commanded in this build)
 
 
   solverExecutionTime @35 :Float32;
@@ -2589,8 +2603,8 @@ struct Event {
     coneLineNAP @109 :Custom.ConeLineNAP;
     pathObstacleNAP @110 :Custom.PathObstacleNAP;
     pathObstacleVisionNAP @111 :Custom.PathObstacleVisionNAP;
-    customReserved5 @112 :Custom.CustomReserved5;
-    customReserved6 @113 :Custom.CustomReserved6;
+    otherSignsNAP @112 :Custom.OtherSignsNAP;
+    stoplightNAP @113 :Custom.StoplightNAP;
     customReserved7 @114 :Custom.CustomReserved7;
     customReserved8 @115 :Custom.CustomReserved8;
     customReserved9 @116 :Custom.CustomReserved9;

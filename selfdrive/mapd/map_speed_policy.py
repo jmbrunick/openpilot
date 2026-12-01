@@ -16,6 +16,54 @@ from openpilot.selfdrive.mapd.constants import (
   map_accel_a_ms2, map_brake_a_ms2, map_track_taper_ms,
 )
 
+# Oct 13 map limits. Untagged state defaults (OSM way with no maxspeed, filled
+# by the pack) are estimates: Ridgewood Rd (tertiary, Sartell/St Joseph city
+# polygon) went 55 -> 30 and the car braked 45 -> 33 mph at -1.6 m/s².
+MAP_SOURCE_TAGGED = "osm"
+MAP_SOURCE_DEFAULT = "osm_default"
+# A drop to a default limit never brakes harder than this.
+DEFAULT_DROP_A_MS2 = 0.5
+# Untagged rural minor roads keep 55 along the same road.
+RURAL_MINOR_HIGHWAYS = frozenset({"secondary", "secondary_link", "tertiary", "tertiary_link"})
+RURAL_KEEP_MS = 55.0 * CV.MPH_TO_MS
+
+
+def map_source_for(estimated: bool, sign: bool = False) -> str:
+  """liveMapDataNAP.source value: sign override, tagged OSM, or state default."""
+  if sign:
+    return "sign"
+  return MAP_SOURCE_DEFAULT if estimated else MAP_SOURCE_TAGGED
+
+
+def keep_rural_default_ms(limit_ms: float, *, estimated: bool, highway: str, road_name: str,
+                          prev: tuple[str, str, float] | None) -> float:
+  """Keep 55 on an untagged secondary/tertiary when the same road was already 55+.
+
+  prev is (road_name, highway, published limit) from the last cycle. A tagged
+  limit, another road, or another class is returned unchanged.
+  """
+  lim = float(limit_ms)
+  hw = str(highway or "").strip().lower()
+  if not estimated or hw not in RURAL_MINOR_HIGHWAYS or lim >= RURAL_KEEP_MS - 0.3:
+    return lim
+  if prev is None:
+    return lim
+  p_name, p_hw, p_lim = prev
+  base = hw.replace("_link", "")
+  if not road_name or p_name != road_name or str(p_hw or "").replace("_link", "") != base:
+    return lim
+  if float(p_lim) >= RURAL_KEEP_MS - 0.3:
+    return RURAL_KEEP_MS
+  return lim
+
+
+def default_drop_cap_ms(cap_ms: float, prev_ms: float | None, v_ego_ms: float, dt: float) -> float:
+  """Ceiling that follows a lower DEFAULT limit down at DEFAULT_DROP_A_MS2 at most."""
+  cap = float(cap_ms)
+  start = max(float(v_ego_ms), cap) if prev_ms is None else float(prev_ms)
+  return max(cap, start - DEFAULT_DROP_A_MS2 * max(0.0, float(dt)))
+
+
 # Keep in sync with openpilot.selfdrive.car.cruise (avoid importing cereal here).
 V_CRUISE_MIN = 8
 V_CRUISE_MAX = 145
@@ -307,7 +355,8 @@ def _sticky_decision(hold: MapCruiseHold, mode: int, posted_kph: float | None,
 
 
 def _apply_posted_change(hold: MapCruiseHold, posted_kph: float, prev: float, *,
-                         take_now: bool, resume_held: bool) -> MapCruiseDecision | None:
+                         take_now: bool, resume_held: bool,
+                         raw_kph: float | None = None) -> MapCruiseDecision | None:
   """Rebase MAX onto a new posted limit and forget a stalk set.
 
   Known a → known b and none → valid share this path, including how a
@@ -319,9 +368,17 @@ def _apply_posted_change(hold: MapCruiseHold, posted_kph: float, prev: float, *,
   hold.follow_override_until = 0.0
   hold.last_posted_kph = posted_kph
   hold.held_max_kph = float(posted_kph)
-  hold.last_raw_kph = float(posted_kph)
   hold.policy_kph = float(posted_kph)
   raised = float(posted_kph) > float(prev) + POSTED_LIMIT_EPS_KPH
+  # A raise writes posted onto pedal_speed (echo is self_wrote_pedal). A
+  # decrease writes nothing: pedal_speed still reads the old MAX. Keep that
+  # as last_raw so the next frame's old-vs-new gap is not read as a stalk
+  # step. Oct 23 US 59: 60 -> 55 is exactly a 5 mph hold step, which armed
+  # a sticky 60 in Follow and held MAX 60 for ~3 min.
+  if raised or take_now or resume_held or raw_kph is None or not (0.0 < float(raw_kph) < V_CRUISE_UNSET):
+    hold.last_raw_kph = float(posted_kph)
+  else:
+    hold.last_raw_kph = float(raw_kph)
   if take_now or resume_held:
     return None
   return MapCruiseDecision(
@@ -471,7 +528,7 @@ def decide_map_cruise(
     # must write the already-rebased held MAX onto pedal.
     changed = _apply_posted_change(
       hold, posted_kph, float(hold.last_posted_kph),
-      take_now=take_now, resume_held=resume_held,
+      take_now=take_now, resume_held=resume_held, raw_kph=raw_kph,
     )
     if changed is not None:
       return changed
@@ -503,6 +560,7 @@ def decide_map_cruise(
     if not posted_limits_same(prev, posted_kph):
       changed = _apply_posted_change(
         hold, posted_kph, prev, take_now=False, resume_held=resume_held,
+        raw_kph=raw_kph,
       )
       if changed is not None:
         return changed

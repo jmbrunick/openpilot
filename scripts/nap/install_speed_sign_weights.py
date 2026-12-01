@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Install the compact US MUTCD speed-sign ONNX onto /data.
+"""Install the compact US MUTCD speed-sign ONNX and the CPU runtime onto /data.
 
 Does not download maps, does not talk to osm.org, and does not write sqlite.
+Does not pip-install and does not modify the system venv.
 
-On the comma 3X (Wi-Fi), fetch the published weights (~43 MB) with checksum:
+On the comma 3X (Wi-Fi), fetch the published weights (~12 MB) and the pinned
+aarch64 CPU onnxruntime wheel (~21 MB). Both are SHA-256 checked. The wheel
+is unzipped into /data/media/0/nap/pylib and loaded via sys.path. Settings
+shows "runtime missing" until that import works.
 
   python -m scripts.nap.install_speed_sign_weights
 
@@ -14,18 +18,27 @@ Or copy a local export (from scripts.nap.export_speed_sign_onnx):
 Destination (override with --out or NAP_SPEED_SIGN_ONNX):
 
   /data/media/0/nap/speed_sign.onnx
+  /data/media/0/nap/pylib/onnxruntime
 
-Do not commit the ONNX to git. Enable the logger separately
+Do not commit the ONNX or the wheel to git. Enable the logger separately
 (Settings → NAP → Speed Sign Logger; still default Off).
 """
 from __future__ import annotations
 
 import argparse
 import os
+import sys
 
-from openpilot.selfdrive.speedsignd.install import fetch_and_install, install_weights, sha256_file
+from openpilot.selfdrive.speedsignd.install import (
+  fetch_and_install,
+  fetch_and_install_proposer,
+  fetch_and_install_runtime,
+  install_weights,
+  runtime_status_summary,
+  sha256_file,
+)
 from openpilot.selfdrive.speedsignd.paths import nap_data_dir
-from openpilot.selfdrive.speedsignd.weights_manifest import ASSET_SHA256, release_asset_url
+from openpilot.selfdrive.speedsignd.weights_manifest import ASSET_SHA256, ORT_SHA256
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -43,18 +56,46 @@ def main(argv: list[str] | None = None) -> int:
     default=ASSET_SHA256,
     help="expected SHA-256 of the ONNX (empty string skips)",
   )
+  p.add_argument(
+    "--skip-runtime",
+    action="store_true",
+    help="install the ONNX only (tests). The settings button does not pass this.",
+  )
   args = p.parse_args(argv)
   sha = (args.sha256 or "").strip() or None
   if args.onnx:
     dest = install_weights(args.onnx, args.out, sha256=None)
   else:
-    dest = fetch_and_install(dest=args.out, url=args.url or release_asset_url(), sha256=sha)
+    dest = fetch_and_install(dest=args.out, url=args.url, sha256=sha)
   digest = sha256_file(dest)
   print(f"installed {os.path.getsize(dest)} bytes -> {dest}")
   print(f"sha256 {digest}")
   print(f"nap data dir: {nap_data_dir()}")
+  if not args.onnx:
+    # Two-stage strip proposer. Not fatal: speedsignd falls back to fixed tiles.
+    try:
+      prop = fetch_and_install_proposer()
+      print(f"proposer -> {prop}")
+    except Exception as e:
+      print("proposer install failed (fixed tiles stay in use): " + str(e), file=sys.stderr)
+  if not args.skip_runtime:
+    try:
+      pylib = fetch_and_install_runtime(sha256=ORT_SHA256)
+    except Exception as e:
+      print("runtime install failed: " + str(e), file=sys.stderr)
+      print("status: runtime missing", file=sys.stderr)
+      return 1
+    print(f"runtime -> {pylib}")
+    print(runtime_status_summary())
+  try:
+    from openpilot.selfdrive.speedsignd.detect import warmup_reader_weights
+    if warmup_reader_weights(dest):
+      print("reader warmup cached (offroad, one pass)")
+    else:
+      print("reader warmup will run once at startup while disengaged")
+  except Exception as e:
+    print("reader warmup skipped: " + str(e), file=sys.stderr)
   print("enable: Settings → NAP → Speed Sign Logger, or Params put NAPSpeedSignLog 1")
-  print("then go onroad — a clear 55/60 R2-1 should light the SIGN plate")
   return 0
 
 

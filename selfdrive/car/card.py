@@ -9,6 +9,7 @@ import cereal.messaging as messaging
 from cereal import car, log
 
 from opendbc.car.common.conversions import Conversions as CV
+from openpilot.common import nap_release
 from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper
 from openpilot.common.swaglog import cloudlog, ForwardingHandler
@@ -23,14 +24,23 @@ from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import V_CRUISE_UNSET, VCruiseHelper
 from openpilot.selfdrive.mapd.constants import MANUAL_SET_EPS_KPH, map_accel_a_ms2
 from openpilot.selfdrive.mapd.map_speed_policy import (
+  DEFAULT_DROP_A_MS2,
+  MAP_SOURCE_DEFAULT,
   MapCruiseHold, apply_map_speed_kph, decide_map_cruise, effective_map_limit_ms,
   map_slew_a_ms2, read_map_speed_params, should_write_preap_pedal, slew_map_speed_ms,
 )
-from openpilot.selfdrive.mapd.roundabout import live_map_roundabout_hint, roundabout_ease_v_ms
+from openpilot.selfdrive.mapd.roundabout import (
+  RB_EXIT_RESTORE_MS2,
+  RingExitGate,
+  live_map_roundabout_hint,
+  roundabout_ease_v_ms,
+  roundabout_target_ms,
+)
 from openpilot.selfdrive.controls.lib.curve_follow import MODE_ACTIVE, MODE_SHADOW, read_curve_follow_mode
 from openpilot.selfdrive.controls.lib.curve_max_hold import CurveMaxHold
 from openpilot.selfdrive.controls.lib.radar_status_log import RadarStatusLogger
 from openpilot.selfdrive.controls.lib.follow_distance import published_cruise_ms
+from openpilot.selfdrive.controls.lib.gap_lock_bump import GapLockBumpCard, card_gap_lock_stalk
 from openpilot.selfdrive.controls.lib.hypermile import (
   FollowStalkGesture, button_event_closer, button_event_released,
   map_target_offset_kph, persist_follow_distance, read_hypermile_params,
@@ -101,13 +111,33 @@ def _unwind_ring_speed_set(hold, pre, ring_kph: float) -> bool:
   return changed
 
 
-def _ring_exit_target_ms(hold, lim, posted_kph) -> float | None:
-  """Posted limit, else the pre-ring set. None when nothing is known."""
+def _ring_exit_target_ms(hold, lim, posted_kph, detect_v_ms: float | None = None) -> float | None:
+  """Posted limit, else the pre-ring MAX. None when nothing is known.
+
+  MAX is a hard ceiling: a driver-set pre-ring MAX (stalk sticky / held)
+  is restored exactly, even if the car was faster when the ring was first
+  detected. Only a map-auto MAX (policy_kph, no driver set) with no posted
+  limit now may rise to the detection speed, since that MAX was never a
+  driver choice and the map no longer has a limit to restore toward.
+  """
   if hold.sticky_set_kph is None and lim is not None and float(lim) > 0.0:
     return float(lim)
-  for val in (hold.sticky_set_kph, hold.held_max_kph, hold.policy_kph, posted_kph):
+  if not nap_release.RING_SPEED_ONSET_ENABLED:
+    # nap-release: the pre-#314 target (posted limit, else the pre-ring set).
+    for val in (hold.sticky_set_kph, hold.held_max_kph, hold.policy_kph, posted_kph):
+      if val is not None and float(val) > 0.0:
+        return float(val) * CV.KPH_TO_MS
+    return None
+  for val in (hold.sticky_set_kph, hold.held_max_kph):
     if val is not None and float(val) > 0.0:
       return float(val) * CV.KPH_TO_MS
+  if hold.policy_kph is not None and float(hold.policy_kph) > 0.0:
+    pol = float(hold.policy_kph) * CV.KPH_TO_MS
+    if detect_v_ms is not None and float(detect_v_ms) > pol:
+      return float(detect_v_ms)
+    return pol
+  if posted_kph is not None and float(posted_kph) > 0.0:
+    return float(posted_kph) * CV.KPH_TO_MS
   return None
 
 
@@ -280,6 +310,7 @@ class Car:
     self._pedal_self_write_kph: float | None = None
     self._follow_stalk_mono: float = 0.0
     self._follow_gesture = FollowStalkGesture()
+    self._gap_bump = GapLockBumpCard()
     self._refresh_map_speed_params()
 
     self.is_metric = self.params.get_bool("IsMetric")
@@ -503,6 +534,12 @@ class Car:
     rb_lim = None
     rb_md = self.sm['liveMapDataNAP'] if self.sm.valid.get('liveMapDataNAP', False) else None
     rb_hint = live_map_roundabout_hint(rb_md)
+    # Oct 13: right blinker on the ring + actually leaving it releases the
+    # ring cap early; otherwise it holds until the car is off the ring.
+    if not hasattr(self, "_rb_exit_gate"):
+      self._rb_exit_gate = RingExitGate()
+    if self._rb_exit_gate.update(rb_hint, bool(getattr(CS, "rightBlinker", False)), curve_kappa, DT_CTRL):
+      rb_hint = None
     if rb_hint is not None:
       posted_ms = float(md.speedLimit) if md is not None and md.speedLimit > 0 else float(CS.vEgo)
       rb_lim = roundabout_ease_v_ms(rb_hint, float(CS.vEgo), posted_ms, self._map_speed_lookahead)
@@ -542,6 +579,15 @@ class Car:
         a = map_slew_a_ms2(
           self._map_slew_ms, lim, self._map_speed_lookahead, self._map_speed_accel,
         )
+        if lim < self._map_slew_ms and str(getattr(md, "source", "") or "") == MAP_SOURCE_DEFAULT:
+          # Oct 13: an untagged state default never brakes harder than -0.5.
+          a = min(float(a), DEFAULT_DROP_A_MS2)
+        if getattr(self, "_rb_restoring", False):
+          if lim > self._map_slew_ms + 0.05:
+            # Oct 13: ring exit restores at 1.5–2 mph/s (was ~0.8, he pressed gas).
+            a = max(float(a), RB_EXIT_RESTORE_MS2)
+          else:
+            self._rb_restoring = False
         self._map_slew_ms = slew_map_speed_ms(self._map_slew_ms, lim, DT_CTRL, a)
         map_kph = self._map_slew_ms * CV.MS_TO_KPH
     elif map_valid and md is not None:
@@ -603,10 +649,14 @@ class Car:
       # posted / pre-ring MAX. MAX stays a hard ceiling (the slew target).
       # Gap lock still owns the lead gap; this does not raise it.
       floor_ms = max(float(getattr(self, "_rb_target_ms", 0.0) or 0.0), float(CS.vEgo))
-      target_ms = _ring_exit_target_ms(self._map_hold, None if dec.sticky else lim, posted_kph)
+      target_ms = _ring_exit_target_ms(self._map_hold, None if dec.sticky else lim, posted_kph,
+                                       getattr(self, "_rb_detect_v_ms", None))
       preap_v_cruise_kph, self._map_slew_ms = _apply_ring_exit_max(
         target_ms, floor_ms, self._map_speed_lookahead, self._map_speed_accel,
       )
+      self._rb_restoring = True
+      if not nap_release.RING_EXIT_GATE_ENABLED:
+        self._rb_restoring = False  # nap-release: no 1.75 mph/s ring-exit restore rate
     # Write engage/posted/stalk seed, or when HUD MAX rose. Never write
     # the same sticky MAX every frame. Pause still writes a rebase /
     # resume seed onto pedal_speed so one SET keeps the held MAX.
@@ -622,9 +672,13 @@ class Car:
       self._last_pedal_kph = None
       self._pedal_self_write_kph = None
     if rb_lim is not None:
-      ring_kph = float(rb_lim) * CV.MS_TO_KPH
+      # Latch / unwind key on the ring target, not the approach profile
+      # value (rb_lim ramps down along the 0.7 m/s² profile).
+      rb_target_ms = roundabout_target_ms(rb_hint.speed_limit_ms)
+      ring_kph = rb_target_ms * CV.MS_TO_KPH
       if not was_on_ring or getattr(self, "_rb_pre", None) is None:
         self._rb_pre = _snapshot_cruise_hold(self._map_hold)
+        self._rb_detect_v_ms = float(CS.vEgo)
       else:
         _refresh_ring_snapshot(self._rb_pre, self._map_hold, ring_kph)
       _unwind_ring_speed_set(self._map_hold, self._rb_pre, ring_kph)
@@ -633,7 +687,7 @@ class Car:
         restore = None if self._rb_pre is None else self._rb_pre.get("held_max_kph")
         if restore is not None and not _kph_near(restore, ring_kph):
           eng._nap_held_max_kph = restore
-      self._rb_target_ms = float(rb_lim)
+      self._rb_target_ms = rb_target_ms
       self._rb_active = True
     else:
       self._rb_active = False
@@ -744,16 +798,28 @@ class Car:
     except Exception:
       prev_raw = None
     events = getattr(CS, "buttonEvents", None)
+    detent = self._preap_cruise_detent()
+    button_closer = button_event_closer(events)
+    # Gap lock engaged: a tip steps the locked meters, never MAX or Follow.
+    gap_locked = self._gap_bump.refresh(self.params, detent, button_closer is not None)
+    saw_hold_before = self._follow_gesture.saw_hold
     commit, closer, undo = self._follow_gesture.update(
-      has_lead=has_lead,
-      detent=self._preap_cruise_detent(),
-      button_closer=button_event_closer(events),
+      has_lead=has_lead or gap_locked,
+      detent=detent,
+      button_closer=button_closer,
       button_released=button_event_released(events),
       raw_kph=raw_kph if soft_long else None,
       prev_raw_kph=prev_raw if soft_long else None,
     )
     routed = commit or self._follow_gesture.is_pending or undo is not None
-    if commit and closer is not None and (time.monotonic() - self._follow_stalk_mono) >= 0.25:
+    cooled = (time.monotonic() - self._follow_stalk_mono) >= 0.25
+    if card_gap_lock_stalk(self._gap_bump, self.params, gap_locked=gap_locked,
+                           saw_hold_before=saw_hold_before,
+                           saw_hold_now=self._follow_gesture.saw_hold,
+                           commit=commit, closer=closer):
+      # Each tip is one 1 m step (no Follow cooldown): two quick tips = 2 m.
+      self._follow_stalk_mono = time.monotonic()
+    elif commit and closer is not None and cooled and not gap_locked:
       # CarState.vCruise is still 0 here — card publishes it at the end of
       # the frame. Read the HUD MAX already on the helper.
       v_cruise_ms = published_cruise_ms(self.v_cruise_helper.v_cruise_kph, V_CRUISE_UNSET)

@@ -1,6 +1,7 @@
 """NAP Force Offroad: param, hardwared started gate, settings, docs."""
 import importlib.util
 from pathlib import Path
+from openpilot.common.nap_params import params_keys_text
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -35,7 +36,7 @@ def _assert_force_offroad_param_line(keys: str, name: str):
 
 
 def test_param_default_off_and_clears_on_ignition_and_manager():
-  keys = (ROOT / "common" / "params_keys.h").read_text(encoding="utf-8")
+  keys = params_keys_text(ROOT)
   assert PARAM == "NAPForceOffroad"
   assert HANDOFF_READY_PARAM == "NAPForceOffroadHandoffReady"
   assert CONFIRMED_PARAM == "NAPForceOffroadConfirmed"
@@ -142,8 +143,9 @@ def test_settings_and_docs_cover_warning_and_reset():
   readme = (ROOT / "docs-nap" / "README.md").read_text(encoding="utf-8")
   ui_state = (ROOT / "selfdrive" / "ui" / "ui_state.py").read_text(encoding="utf-8")
 
-  assert "NAP_FORCE_OFFROAD" in nap
-  assert "put_bool(NAP_FORCE_OFFROAD, False)" in nap
+  assert "apply_nap_factory_defaults" in nap
+  assert "NAP_FORCE_OFFROAD" in content
+  assert "put_bool(NAP_FORCE_OFFROAD, False)" in content
   assert 'self._add_toggle(\n      NAP_FORCE_OFFROAD' not in nap
 
   assert "Force Offroad" in popup

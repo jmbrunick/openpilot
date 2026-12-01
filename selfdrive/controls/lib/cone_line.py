@@ -1,4 +1,4 @@
-"""Radar stationary-object cone line. Log only — this module never steers.
+"""Radar stationary-object cone line. Publishes the Oct 13 cone shift (wouldSteer).
 
 A line is stationary returns (ground speed near zero after adding vEgo)
 sitting beside the model path, spread along the road. Posts are tracked
@@ -24,23 +24,33 @@ Frames (this is the bug the Oct 7 posts exposed):
   steeringTorque      +left. The hold compares torque to side, and path
                       y / curvature to lat. Those are different frames.
   wouldLimit          path shift, +right, that would open ~1 m of clearance
-  wouldSteer          same shift, capped at 0.4 m. Logged only. Nothing
-                      in controlsd applies it.
+  wouldSteer          Oct 13 in-lane cone shift, +right, cap 1.0 m, ramped
+                      0.2 m/s. controlsd applies it (NAPConeLineHold) when
+                      the driver is not holding his own line.
 
 Thresholds:
   stationary ground speed     |vRel + vEgo| < 1.2 m/s
-  beside the path             0.30–2.5 m to start a line. Once the line
+  beside the path             0.30–2.5 m to start a line; 0.30–4.0 m at
+                              >= 20 m/s (drums in a closed adjacent lane,
+                              Oct 10 17:30). Town keeps 2.5 m: parked cars
+                              and poles sit ~3 m out. Once the line
                               is up, posts closer than that (the taper
                               inside the old 0.5 m band) stay on it.
   longitudinal window         6–70 m ahead of the camera
-  cone line                   >= 4 tracked posts, span >= 10 m,
-                              residual to a ground-frame quadratic <= 0.50 m,
-                              median gap 1.5–18 m (discrete, not a rail)
+  cone line                   >= 4 tracked posts with span >= 10 m, or
+                              >= 3 posts with span >= 25 m at >= 20 m/s
+                              (sparse highway returns); residual to a ground-frame quadratic
+                              <= 0.50 m; median gap 1.5 m to max(18 m,
+                              1.0 s of travel) capped at 35 m (discrete, not a rail)
   confirm / drop              1.0 s of fresh hits to become active.
-                              A gap over 0.25 s resets that count.
+                              A gap over 0.25 s resets that count (0.6 s at
+                              >= 20 m/s). Before a line is up, an unrefreshed
+                              post is remembered 1.2 s (2.5 s at >= 20 m/s).
                               An active line holds ~2 s after the hits stop,
                               and 1–3 posts on the fit are enough to refresh it.
-  wouldSteer cap              0.4 m
+  wouldSteer                  line 1.2–2.6 m from path centre, >= 20 mph, no lead
+                              in the span, no overhead structure: aim the line at
+                              3.2 m, cap 1.0 m, inside the lane, ramp 0.2 m/s
   guardrail                   span >= 12 m, >= 8 posts, median gap < 1.25 m
   parked car                  short cluster (< 8 m) that is wide (>= 1.0 m)
 """
@@ -48,13 +58,14 @@ from __future__ import annotations
 
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from openpilot.selfdrive.controls.lib.radar_path_gate import RADAR_TO_CAMERA_M, path_y_at_x
 
 STATIONARY_MPS = 1.2
 LAT_MIN_M = 0.30
 LAT_MAX_M = 2.50
+LAT_MAX_FAST_M = 4.00  # >= FAST_MPS: drums in a closed adjacent lane sit 2.5–4 m out
 X_MIN_M = 6.0
 X_MAX_M = 70.0
 X_KEEP_MIN_M = 4.0
@@ -63,11 +74,29 @@ MIN_SPAN_M = 10.0
 MAX_LAT_STD_M = 0.50
 MIN_GAP_M = 1.5
 MAX_GAP_M = 18.0
+MAX_GAP_S = 1.0  # at speed the allowed median gap grows to ~1 s of travel
+MAX_GAP_CAP_M = 35.0
+MIN_COUNT_LONG = 3
+MIN_SPAN_LONG_M = 25.0
 CONFIRM_S = 1.0
 DROP_S = 2.0
 CONFIRM_GAP_S = 0.25
 CLEARANCE_M = 1.0
-WOULD_STEER_CAP_M = 0.40
+# Oct 13 cone shift (steers through controlsd, NAPConeLineHold toggle).
+# Pass E: Justin held ~1.0 m away with the drums ~2.2 m from path centre.
+SHIFT_TRIGGER_M = 2.6     # line within this of the path centre
+SHIFT_INSIDE_M = 1.2      # closer than this is our own footprint (overpass, queue)
+SHIFT_TARGET_LAT_M = 3.2  # aim for the line this far from the path centre
+SHIFT_MIN_MPS = 8.94      # 20 mph
+WOULD_STEER_CAP_M = 1.0
+WOULD_STEER_RATE_MPS = 0.20  # slow ramp: 0 -> 1 m takes ~5 s
+CAR_HALF_M = 0.95
+LANE_MARGIN_M = 0.10
+# Overhead structure: stationary returns on both sides at one range.
+OVERHEAD_DEPTH_M = 3.0
+OVERHEAD_MIN_COUNT = 4
+OVERHEAD_SIDE_M = 1.0
+OVERHEAD_HOLD_S = 2.0
 LOOKAHEADS_M = (15.0, 30.0, 45.0)
 BARRIER_MIN_COUNT = 8
 BARRIER_MIN_SPAN_M = 12.0
@@ -77,6 +106,11 @@ PARKED_MIN_WIDTH_M = 1.0
 ROAD_EDGE_MARGIN_M = 0.40
 MIN_VEGO_CONFIRM_MPS = 3.0
 POST_TTL_PRE_S = 1.2
+# Highway: sparse returns. Remember a stationary post (carried by ego motion)
+# for up to this long, and tolerate this long between fresh hits while confirming.
+POST_TTL_PRE_FAST_S = 2.5
+CONFIRM_GAP_FAST_S = 0.6
+FAST_MPS = 20.0
 POST_TTL_ACTIVE_S = 2.2
 ASSOC_GATE_M = 2.2
 FIT_TOL_M = 1.05
@@ -96,10 +130,18 @@ class ConeLineSample:
   lat_mid: float = 0.0
   lat_far: float = 0.0
   would_limit: float = 0.0  # path shift, +right, to keep ~1 m clearance
-  would_steer: float = 0.0  # same shift, |v| <= 0.4 m. Not an actuator command.
+  would_steer: float = 0.0  # Oct 13 cone shift, +right, |v| <= 1.0 m, ramped. controlsd applies it.
   barrier: bool = False
   parked: bool = False
   span_m: float = 0.0
+  # Oct 14 corridor (route 194 seg 25): both sides tracked at once.
+  left_active: bool = False
+  left_clear: float = 0.0   # m from path centre to the nearest left post (>0), 0 when none
+  right_active: bool = False
+  right_clear: float = 0.0  # m from path centre to the nearest right post (>0), 0 when none
+  corridor: bool = False    # both sides active: steer to the midpoint
+  margin: float = 0.0       # smallest clearance to a tracked line after wouldSteer, m
+  releasing: bool = False   # corridor ended; wouldSteer is easing back to 0
 
 
 @dataclass
@@ -218,7 +260,7 @@ def _fit_curve(xs: list[float], ys: list[float]) -> tuple | None:
   sy = sum(ys)
   su = sum(us)
   su2 = sum(u * u for u in us)
-  suy = sum(u * y for u, y in zip(us, ys))
+  suy = sum(u * y for u, y in zip(us, ys, strict=False))
   det = n * su2 - su * su
   if abs(det) < 1e-6:
     return (sy / n, 0.0, 0.0, x0)
@@ -229,7 +271,7 @@ def _fit_curve(xs: list[float], ys: list[float]) -> tuple | None:
     return linear
   p = [0.0, 0.0, 0.0, 0.0, 0.0]
   rhs = [0.0, 0.0, 0.0]
-  for u, y in zip(us, ys):
+  for u, y in zip(us, ys, strict=False):
     up = 1.0
     for k in range(5):
       p[k] += up
@@ -326,6 +368,85 @@ def _would_shift(side: int, clearance: float) -> float:
   return float(side) * need
 
 
+def cone_shift_target(sample: ConeLineSample, *, v_ego: float, clearance: float,
+                      lead_in_span: bool, overhead: bool, lane_room: float | None) -> float:
+  """Signed in-lane path shift, +right, away from an active cone line. 0 = none.
+
+  Never for a line inside SHIFT_INSIDE_M (our own footprint: overpass deck,
+  a queue), below 20 mph, with a lead in the cone span, or under an overpass.
+  lane_room is how far the car can move away before its edge reaches the
+  far lane line; None means unknown and caps the shift at the full 1.0 m.
+  """
+  if not sample.active or sample.side not in (-1, 1):
+    return 0.0
+  if not math.isfinite(clearance) or clearance < SHIFT_INSIDE_M or clearance > SHIFT_TRIGGER_M:
+    return 0.0
+  if not math.isfinite(v_ego) or v_ego < SHIFT_MIN_MPS or lead_in_span or overhead:
+    return 0.0
+  mag = min(WOULD_STEER_CAP_M, SHIFT_TARGET_LAT_M - clearance)
+  if lane_room is not None and math.isfinite(lane_room):
+    mag = min(mag, max(0.0, lane_room))
+  if mag <= 0.0:
+    return 0.0
+  # Left line (side +1): move right, +y.
+  return float(sample.side) * mag
+
+
+def lane_room_m(model, side: int, x: float = 15.0) -> float | None:
+  """Room to move away from a cone line on `side` before the car edge meets the far lane line.
+
+  side +1 (left line) moves right, toward the right lane line. Device y is +right.
+  """
+  try:
+    lines = list(model.laneLines)
+    probs = list(model.laneLineProbs)
+  except (TypeError, AttributeError):
+    return None
+  if len(lines) < 3 or len(probs) < 3:
+    return None
+  idx = 2 if side == 1 else 1
+  if float(probs[idx]) < 0.3:
+    return None
+  try:
+    ly = path_y_at_x([float(v) for v in lines[idx].x], [float(v) for v in lines[idx].y], x)
+  except (TypeError, ValueError, AttributeError):
+    return None
+  if ly is None or not math.isfinite(ly):
+    return None
+  room = abs(ly) - CAR_HALF_M - LANE_MARGIN_M
+  return max(0.0, room)
+
+
+def overhead_ranges(points, v_ego: float, path_x, path_y) -> list[float]:
+  """Ranges (camera x) where stationary returns sit on both sides of the path.
+
+  An overpass deck or a sign gantry spans the road at one range.
+  """
+  rows = []
+  try:
+    iterator = list(points) if points is not None else []
+  except TypeError:
+    return []
+  for raw in iterator[:MAX_POINTS * 2]:
+    fields = _read_point(raw)
+    if fields is None:
+      continue
+    d_rel, y_rel, v_rel = fields
+    if abs(v_rel + v_ego) >= STATIONARY_MPS:
+      continue
+    x = d_rel + RADAR_TO_CAMERA_M
+    if x < X_MIN_M or x > X_MAX_M + 30.0:
+      continue
+    rows.append((x, _path_lat(device_y_right(y_rel), x, path_x, path_y)))
+  rows.sort()
+  out = []
+  for i, (x0, _l) in enumerate(rows):
+    band = [lat for x, lat in rows[i:] if x - x0 <= OVERHEAD_DEPTH_M]
+    if len(band) >= OVERHEAD_MIN_COUNT and min(band) < -OVERHEAD_SIDE_M and max(band) > OVERHEAD_SIDE_M:
+      out.append(x0)
+  return out
+
+
 def _cap_steer(shift: float) -> float:
   if not math.isfinite(shift) or shift == 0.0:
     return 0.0
@@ -348,7 +469,25 @@ def _dedupe(posts: list[_Post]) -> list[_Post]:
   return out
 
 
-def _classify(side: int, posts: list[_Post], path_x, path_y) -> _Group | None:
+def _speed(v_ego) -> float:
+  try:
+    v = abs(float(v_ego))
+  except (TypeError, ValueError):
+    return 0.0
+  return v if math.isfinite(v) else 0.0
+
+
+def lat_max_m(v_ego: float) -> float:
+  """Outer start band. Town keeps 2.5 m (parked cars, poles at 3 m); highway reaches 4 m."""
+  return LAT_MAX_FAST_M if _speed(v_ego) >= FAST_MPS else LAT_MAX_M
+
+
+def max_gap_m(v_ego: float) -> float:
+  """Allowed median post gap. 18 m in town, ~1 s of travel at speed, capped at 35 m."""
+  return min(MAX_GAP_CAP_M, max(MAX_GAP_M, _speed(v_ego) * MAX_GAP_S))
+
+
+def _classify(side: int, posts: list[_Post], path_x, path_y, v_ego: float = 0.0) -> _Group | None:
   if len(posts) < 2:
     return None
   posts = sorted(posts, key=lambda p: p.x)
@@ -373,12 +512,13 @@ def _classify(side: int, posts: list[_Post], path_x, path_y) -> _Group | None:
   if wide_short:
     group.kind = "parked"
     return group
+  enough = len(posts) >= MIN_COUNT and span >= MIN_SPAN_M
+  enough_long = _speed(v_ego) >= FAST_MPS and len(posts) >= MIN_COUNT_LONG and span >= MIN_SPAN_LONG_M
   if (
-    len(posts) >= MIN_COUNT
-    and span >= MIN_SPAN_M
+    (enough or enough_long)
     and resid <= MAX_LAT_STD_M
     and med_gap >= MIN_GAP_M
-    and med_gap <= MAX_GAP_M
+    and med_gap <= max_gap_m(v_ego)
   ):
     group.kind = "cones"
     return group
@@ -497,7 +637,7 @@ def _sample_from_group(group: _Group | None, *, active: bool, confidence: float,
     lat_mid=lats[1],
     lat_far=lats[2],
     would_limit=shift,
-    would_steer=_cap_steer(shift) if group.kind == "cones" else 0.0,
+    would_steer=0.0,
     barrier=barrier or group.kind == "barrier",
     parked=parked,
     span_m=group.span,
@@ -523,8 +663,16 @@ def _read_point(raw):
 class ConeLineDetector:
   """Temporal cone line. State is the post buffer plus the confirm timer."""
 
-  def __init__(self) -> None:
+  @property
+  def group(self) -> _Group | None:
+    return self._last_group if self._active else None
+
+  def __init__(self, side_filter: int = 0) -> None:
+    # side_filter: 0 = both sides (legacy, one line), +1 left only, -1 right only.
+    self._side_filter = int(side_filter)
     self._last_out = ConeLineSample()
+    self._ws = 0.0
+    self._overhead_s = 0.0
     self.reset()
 
   def reset(self) -> None:
@@ -537,16 +685,74 @@ class ConeLineDetector:
     self._last_group: _Group | None = None
 
   def update(self, points, v_ego: float, path_x, path_y, road_edges, dt: float,
-             yaw_rate: float = 0.0) -> ConeLineSample:
-    """yaw_rate is device-frame rad/s, positive to the right. Optional."""
+             yaw_rate: float = 0.0, *, lead_xs=(), lane_room=None) -> ConeLineSample:
+    """yaw_rate is device-frame rad/s, positive to the right. Optional.
+
+    lead_xs: ranges (camera x) of leads in our lane. lane_room: see lane_room_m.
+    """
     t0 = time.monotonic()
     try:
       sample = self._step(points, v_ego, path_x, path_y, road_edges, dt, yaw_rate, t0)
+      if sample is not self._last_out:
+        sample = self._with_shift(sample, points, v_ego, path_x, path_y, dt, lead_xs, lane_room)
+      sample = self._ramp(sample, dt)
     except Exception:
       self.reset()
+      self._ws = 0.0
       sample = ConeLineSample()
     self._last_out = sample
     return sample
+
+  def _with_shift(self, sample, points, v_ego, path_x, path_y, dt, lead_xs, lane_room):
+    try:
+      v = float(v_ego)
+    except (TypeError, ValueError):
+      v = 0.0
+    try:
+      d = max(0.0, min(0.5, float(dt)))
+    except (TypeError, ValueError):
+      d = 0.0
+    group = self._last_group
+    if not sample.active or group is None or group.kind != "cones":
+      return sample
+    xs = [p.x for p in group.posts]
+    x_lo, x_hi = min(xs), max(xs)
+    over = overhead_ranges(points, v, path_x, path_y)
+    if any(x_lo - OVERHEAD_DEPTH_M <= x <= x_hi + OVERHEAD_DEPTH_M for x in over):
+      self._overhead_s = OVERHEAD_HOLD_S
+    else:
+      self._overhead_s = max(0.0, self._overhead_s - d)
+    leads = []
+    for lx in lead_xs or ():
+      try:
+        leads.append(float(lx))
+      except (TypeError, ValueError):
+        continue
+    lead_in_span = any(x_lo - 5.0 <= lx <= x_hi + 5.0 for lx in leads)
+    point_lats = [_path_lat(p.y, p.x, path_x, path_y) for p in group.posts]
+    clearance = min(abs(v_) for v_ in point_lats) if point_lats else float("nan")
+    target = cone_shift_target(sample, v_ego=v, clearance=clearance, lead_in_span=lead_in_span,
+                               overhead=self._overhead_s > 0.0, lane_room=lane_room)
+    return replace(sample, would_steer=target)
+
+  def _ramp(self, sample: ConeLineSample, dt) -> ConeLineSample:
+    """Rate-limit wouldSteer so the shift ramps in and out slowly (0.2 m/s)."""
+    if sample is self._last_out:
+      return sample
+    try:
+      step = WOULD_STEER_RATE_MPS * max(0.0, min(0.5, float(dt)))
+    except (TypeError, ValueError):
+      step = 0.0
+    if not math.isfinite(step):
+      step = 0.0
+    target = sample.would_steer if sample.active else 0.0
+    if self._ws * target < 0.0:
+      self._ws = 0.0
+    delta = target - self._ws
+    self._ws += max(-step, min(step, delta))
+    if abs(self._ws) < 1e-4:
+      self._ws = 0.0
+    return replace(sample, would_steer=self._ws)
 
   def _step(self, points, v_ego, path_x, path_y, road_edges, dt, yaw_rate, t0) -> ConeLineSample:
     dt = 0.0 if dt is None else float(dt)
@@ -572,7 +778,8 @@ class ConeLineDetector:
     meas = self._measurements(points, v_ego_f, path_x, path_y, road_edges or [], t0)
     self._posts = _choose_motion(self._posts, meas, v_ego_f, yaw, dt)
     self._posts = _associate(self._posts, meas)
-    ttl = POST_TTL_ACTIVE_S if self._active else POST_TTL_PRE_S
+    fast = v_ego_f >= FAST_MPS
+    ttl = POST_TTL_ACTIVE_S if self._active else (POST_TTL_PRE_FAST_S if fast else POST_TTL_PRE_S)
     self._posts = [
       p for p in self._posts
       if p.age <= ttl and X_KEEP_MIN_M <= p.x <= X_MAX_M + 2.0
@@ -584,9 +791,9 @@ class ConeLineDetector:
     if time.monotonic() - t0 > CONE_BUDGET_S:
       return self._last_out
 
-    left, right = self._split(path_x, path_y)
-    left_g = _classify(1, left, path_x, path_y)
-    right_g = _classify(-1, right, path_x, path_y)
+    left, right = self._split(path_x, path_y, v_ego_f)
+    left_g = _classify(1, left, path_x, path_y, v_ego_f)
+    right_g = _classify(-1, right, path_x, path_y, v_ego_f)
     parked = (left_g is not None and left_g.kind == "parked") or (right_g is not None and right_g.kind == "parked")
     barrier_group = None
     cones = None
@@ -625,7 +832,7 @@ class ConeLineDetector:
 
     if not supported:
       self._miss_s += dt
-      if not self._active and self._miss_s > CONFIRM_GAP_S:
+      if not self._active and self._miss_s > (CONFIRM_GAP_FAST_S if fast else CONFIRM_GAP_S):
         self._seen_s = 0.0
         self._side = 0
         self._fit = None
@@ -695,7 +902,9 @@ class ConeLineDetector:
       if _outside_road(edges, x, y):
         continue
       lat = _path_lat(y, x, path_x, path_y)
-      if abs(lat) > LAT_MAX_M:
+      if abs(lat) > lat_max_m(v_ego):
+        continue
+      if self._side_filter and _side_of_lat(lat) == -self._side_filter:
         continue
       if abs(lat) < LAT_MIN_M:
         if not (self._active and self._fit is not None and self._side in (-1, 1)
@@ -704,24 +913,216 @@ class ConeLineDetector:
       meas.append((x, y))
     return meas
 
-  def _split(self, path_x, path_y):
+  def _split(self, path_x, path_y, v_ego: float = 0.0):
     left: list[_Post] = []
     right: list[_Post] = []
     for p in self._posts:
       if p.x < X_MIN_M or p.x > X_MAX_M:
         continue
       lat = _path_lat(p.y, p.x, path_x, path_y)
-      if abs(lat) > LAT_MAX_M + 0.4:
+      if abs(lat) > lat_max_m(v_ego) + 0.4:
         continue
       side = self._side if (
         self._active and self._fit is not None and abs(lat) < LAT_MIN_M
         and abs(p.y - _eval(self._fit, p.x)) <= FIT_TOL_M
       ) else _side_of_lat(lat)
+      if self._side_filter and side != self._side_filter:
+        continue
       if side == 1:
         left.append(p)
       elif side == -1:
         right.append(p)
     return left, right
+
+
+# ---- Oct 14 cone corridor ------------------------------------------------
+# Route 194 seg 25 (Ridgewood Rd, 08:28:47-08:29:14 CT): cones on the
+# centreline AND barrels on the right. The one-line detector tracked only the
+# right barrels, shifted left (wouldSteer -0.25) and drifted into the
+# untracked left cones. Now each side has its own tracker:
+#   both sides      steer to the corridor midpoint
+#   one side        firm offset away from it (cap 1.0 m, lane room)
+#   hard rule       never shift to within CORRIDOR_MARGIN_M of a tracked line;
+#                   a line already inside it pushes the path away
+#   release         after both sides drop (detector DROP_S ~2 s), wouldSteer
+#                   eases to 0 over RELEASE_S with a smoothstep, no snap
+CORRIDOR_MARGIN_M = 1.5
+CORRIDOR_SHIFT_MIN_MPS = 6.7   # 15 mph; the Oct 14 zone ramped up from ~19 mph
+CORRIDOR_INSIDE_M = 0.6        # closer than this is our own footprint
+CORRIDOR_RATE_MPS = 0.5        # normal ramp-in
+CORRIDOR_RATE_URGENT_MPS = 1.0 # ramp when a line is already inside the margin
+CORRIDOR_RELEASE_S = 3.0
+
+
+def _group_clear(group: _Group | None, path_x, path_y) -> float | None:
+  if group is None or group.kind != "cones" or not group.posts:
+    return None
+  lats = [abs(_path_lat(p.y, p.x, path_x, path_y)) for p in group.posts]
+  c = min(lats)
+  return c if math.isfinite(c) else None
+
+
+def corridor_bounds(left_clear: float | None, right_clear: float | None) -> tuple[float, float]:
+  """Allowed path shift (+right) that keeps CORRIDOR_MARGIN_M to each tracked line."""
+  lo = -math.inf if left_clear is None else CORRIDOR_MARGIN_M - left_clear
+  hi = math.inf if right_clear is None else right_clear - CORRIDOR_MARGIN_M
+  return lo, hi
+
+
+def corridor_target(left_clear: float | None, right_clear: float | None, *, v_ego: float,
+                    lead_in_span: bool = False, overhead: bool = False,
+                    room_right: float | None = None, room_left: float | None = None) -> float:
+  """In-lane path shift, +right. left_clear / right_clear: distance from path centre (>0) or None.
+
+  room_right: room to move right (away from a left line); room_left the same to the left.
+  """
+  if left_clear is not None and (not math.isfinite(left_clear) or left_clear < CORRIDOR_INSIDE_M):
+    left_clear = None
+  if right_clear is not None and (not math.isfinite(right_clear) or right_clear < CORRIDOR_INSIDE_M):
+    right_clear = None
+  if left_clear is None and right_clear is None:
+    return 0.0
+  if not math.isfinite(v_ego) or v_ego < CORRIDOR_SHIFT_MIN_MPS or lead_in_span or overhead:
+    return 0.0
+  lo, hi = corridor_bounds(left_clear, right_clear)
+  if left_clear is not None and right_clear is not None:
+    s = 0.5 * (right_clear - left_clear)          # midpoint of the corridor
+  elif left_clear is not None:
+    s = 0.0 if left_clear > SHIFT_TRIGGER_M else min(WOULD_STEER_CAP_M, SHIFT_TARGET_LAT_M - left_clear)
+    if room_right is not None and math.isfinite(room_right):
+      s = min(s, max(0.0, room_right))
+    s = max(s, lo)                                 # margin wins over lane room
+  else:
+    s = 0.0 if right_clear > SHIFT_TRIGGER_M else -min(WOULD_STEER_CAP_M, SHIFT_TARGET_LAT_M - right_clear)
+    if room_left is not None and math.isfinite(room_left):
+      s = max(s, -max(0.0, room_left))
+    s = min(s, hi)
+  if lo <= hi:
+    s = min(hi, max(lo, s))
+  return max(-WOULD_STEER_CAP_M, min(WOULD_STEER_CAP_M, s))
+
+
+def corridor_margin(shift: float, left_clear: float | None, right_clear: float | None) -> float:
+  vals = []
+  if left_clear is not None:
+    vals.append(left_clear + shift)
+  if right_clear is not None:
+    vals.append(right_clear - shift)
+  return min(vals) if vals else 0.0
+
+
+class ConeCorridorDetector:
+  """Left and right cone lines tracked at once, fused into one wouldSteer."""
+
+  def __init__(self) -> None:
+    self.left = ConeLineDetector(side_filter=1)
+    self.right = ConeLineDetector(side_filter=-1)
+    self._ws = 0.0
+    self._release_from = 0.0
+    self._release_s = 0.0
+    self._releasing = False
+    self._side = 0
+    self._overhead_s = 0.0
+    self._last_out = ConeLineSample()
+
+  def reset(self) -> None:
+    self.left.reset()
+    self.right.reset()
+    self._ws = 0.0
+    self._releasing = False
+    self._release_s = 0.0
+    self._side = 0
+
+  def update(self, points, v_ego: float, path_x, path_y, road_edges, dt: float,
+             yaw_rate: float = 0.0, *, lead_xs=(), lane_room=None,
+             room_right: float | None = None, room_left: float | None = None) -> ConeLineSample:
+    try:
+      try:
+        pts = list(points) if points is not None else []
+      except TypeError:
+        pts = []
+      sl = self.left.update(pts, v_ego, path_x, path_y, road_edges, dt, yaw_rate)
+      sr = self.right.update(pts, v_ego, path_x, path_y, road_edges, dt, yaw_rate)
+      out = self._fuse(sl, sr, pts, v_ego, path_x, path_y, dt, lead_xs, room_right, room_left)
+    except Exception:
+      self.reset()
+      out = ConeLineSample()
+    self._last_out = out
+    return out
+
+  def _fuse(self, sl, sr, pts, v_ego, path_x, path_y, dt, lead_xs, room_right, room_left):
+    v = _speed(v_ego)
+    d = max(0.0, min(0.5, _num(dt) or 0.0))
+    gl = self.left.group if sl.active else None
+    gr = self.right.group if sr.active else None
+    lc = _group_clear(gl, path_x, path_y)
+    rc = _group_clear(gr, path_x, path_y)
+    active = lc is not None or rc is not None
+    target = 0.0
+    lo, hi = -math.inf, math.inf
+    if active:
+      xs = [p.x for g in (gl, gr) if g is not None for p in g.posts]
+      x_lo, x_hi = min(xs), max(xs)
+      over = overhead_ranges(pts, v, path_x, path_y)
+      # Both sides at one range is how an overpass looks; a corridor is long.
+      if gl is None or gr is None:
+        if any(x_lo - OVERHEAD_DEPTH_M <= x <= x_hi + OVERHEAD_DEPTH_M for x in over):
+          self._overhead_s = OVERHEAD_HOLD_S
+        else:
+          self._overhead_s = max(0.0, self._overhead_s - d)
+      else:
+        self._overhead_s = 0.0
+      leads = [_num(lx) for lx in (lead_xs or ())]
+      lead_in_span = any(lx is not None and x_lo - 5.0 <= lx <= x_hi + 5.0 for lx in leads)
+      target = corridor_target(lc, rc, v_ego=v, lead_in_span=lead_in_span, overhead=self._overhead_s > 0.0,
+                               room_right=room_right, room_left=room_left)
+      lo, hi = corridor_bounds(lc if lc and lc >= CORRIDOR_INSIDE_M else None,
+                               rc if rc and rc >= CORRIDOR_INSIDE_M else None)
+      self._releasing = False
+      self._release_s = 0.0
+      urgent = not (lo <= self._ws <= hi)
+      step = (CORRIDOR_RATE_URGENT_MPS if urgent else CORRIDOR_RATE_MPS) * d
+      self._ws += max(-step, min(step, target - self._ws))
+    else:
+      if abs(self._ws) > 1e-4 and not self._releasing:
+        self._releasing = True
+        self._release_from = self._ws
+        self._release_s = 0.0
+      if self._releasing:
+        self._release_s += d
+        t = min(1.0, self._release_s / CORRIDOR_RELEASE_S)
+        self._ws = self._release_from * (1.0 - t * t * (3.0 - 2.0 * t))
+        if t >= 1.0:
+          self._releasing = False
+          self._ws = 0.0
+    if abs(self._ws) < 1e-4:
+      self._ws = 0.0
+    # Primary line for the legacy fields: the nearer one.
+    if lc is not None and (rc is None or lc <= rc):
+      base, side = sl, 1
+    elif rc is not None:
+      base, side = sr, -1
+    else:
+      base = sl if sl.confidence >= sr.confidence else sr
+      side = 0
+    if side:
+      self._side = side
+    releasing = self._releasing and self._ws != 0.0
+    return replace(
+      base,
+      active=active,
+      side=side if active else (self._side if releasing else base.side),
+      would_steer=self._ws,
+      barrier=sl.barrier or sr.barrier,
+      parked=sl.parked or sr.parked,
+      left_active=lc is not None,
+      left_clear=lc or 0.0,
+      right_active=rc is not None,
+      right_clear=rc or 0.0,
+      corridor=lc is not None and rc is not None,
+      margin=corridor_margin(self._ws, lc, rc),
+      releasing=releasing,
+    )
 
 
 def publish_cone_line(pm, sample: ConeLineSample | None) -> None:
@@ -749,4 +1150,11 @@ def publish_cone_line(pm, sample: ConeLineSample | None) -> None:
   dest.barrier = bool(sample.barrier)
   dest.parked = bool(sample.parked)
   dest.spanM = float(sample.span_m)
+  dest.leftActive = bool(sample.left_active)
+  dest.leftClear = float(sample.left_clear)
+  dest.rightActive = bool(sample.right_active)
+  dest.rightClear = float(sample.right_clear)
+  dest.corridor = bool(sample.corridor)
+  dest.marginM = float(sample.margin)
+  dest.releasing = bool(sample.releasing)
   pm.send("coneLineNAP", msg)

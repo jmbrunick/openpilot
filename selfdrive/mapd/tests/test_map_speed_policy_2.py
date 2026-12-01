@@ -7,6 +7,7 @@ from openpilot.selfdrive.mapd.map_speed_policy import (
   is_cruise_stalk_step, is_cruise_stalk_tip_step,
   should_write_preap_pedal, slew_map_speed_ms,
 )
+from openpilot.common.nap_params import params_keys_text
 
 
 def _follow_hud(dec, map_kph: float) -> float:
@@ -529,9 +530,9 @@ def test_map_speed_submenu_wires_params():
   assert tici.index("_all_items.append(self._refresh_btn)") < tici.index("_all_items.append(self._download_btn)")
   mici_widgets = mici.split("self._scroller.add_widgets", 1)[1]
   assert mici_widgets.index("refresh_maps_btn") < mici_widgets.index("download_maps_btn")
-  assert "NAPMapSpeedAccel" in (root / "common/params_keys.h").read_text()
-  assert "NAPMapSpeedDbRevision" in (root / "common/params_keys.h").read_text()
-  assert "NAPMapSpeedDbSha256" in (root / "common/params_keys.h").read_text()
+  assert "NAPMapSpeedAccel" in params_keys_text(root)
+  assert "NAPMapSpeedDbRevision" in params_keys_text(root)
+  assert "NAPMapSpeedDbSha256" in params_keys_text(root)
 
 
 def test_driving_mannerisms_submenu_wires_params():
@@ -543,7 +544,8 @@ def test_driving_mannerisms_submenu_wires_params():
   nap = (root / "selfdrive/ui/layouts/settings/nap.py").read_text()
   nap_mici = (root / "selfdrive/ui/mici/layouts/settings/nap.py").read_text()
   for src in (tici, mici):
-    for key in ("ADAPTIVE_ACCEL", "FOLLOW_DISTANCE", "NAP_DRIVER_LAT_HANDOFF", "NAP_ONE_PEDAL_LONG", "NAP_HYPERMILE", "NAP_HYPERMILE_STEP_DOWN", "NAPMapSpeedAccel"):
+    for key in ("ADAPTIVE_ACCEL", "FOLLOW_DISTANCE", "NAP_DRIVER_LAT_HANDOFF", "NAP_ONE_PEDAL_LONG",
+                "NAP_HYPERMILE", "NAP_HYPERMILE_STEP_DOWN", "NAPMapSpeedAccel"):
       assert key in src
   content = (root / "selfdrive/ui/layouts/settings/nap_content.py").read_text()
   assert "Hypermile" in tici
@@ -601,11 +603,12 @@ def test_driving_mannerisms_submenu_wires_params():
   assert "_close_driving_mannerisms" in nap
   assert 'self._page = "driving_mannerisms"' in nap
   assert "self._driving_mannerisms_page.render" in nap
-  assert "NAP_DM_SIMULATE_LOOKING" in nap
-  assert "put_bool(NAP_DM_SIMULATE_LOOKING, True)" in nap
-  assert "NAP_DM_FALSE_ALERT_IGNORE" in nap
-  assert "put_bool(NAP_DM_FALSE_ALERT_IGNORE, False)" in nap
-  keys = (root / "common/params_keys.h").read_text()
+  defaults = (root / "selfdrive/ui/layouts/settings/nap_content.py").read_text()
+  assert "def apply_nap_factory_defaults" in defaults
+  assert "apply_nap_factory_defaults(self._params)" in nap
+  assert "put_bool(NAP_DM_SIMULATE_LOOKING, True)" in defaults
+  assert "put_bool(NAP_DM_FALSE_ALERT_IGNORE, False)" in defaults
+  keys = params_keys_text(root)
   assert "NAPDmSimulateLooking" in keys
   assert "NAPDmFalseAlertIgnore" in keys
   assert "DrivingMannerismsLayoutMici" in nap_mici
@@ -843,3 +846,65 @@ def test_valid_to_invalid_posted_leaves_max_unchanged():
   assert dec.seed_kph is None
   assert abs(hold.held_max_kph - posted) < 1e-6
   assert abs(_follow_hud(dec, None) - posted) < 1e-6
+
+
+# --- Oct 13: untagged state defaults --------------------------------------------------------------------------
+from openpilot.selfdrive.mapd.map_speed_policy import (
+  DEFAULT_DROP_A_MS2, RURAL_KEEP_MS, default_drop_cap_ms, keep_rural_default_ms, map_source_for,
+)
+
+_MPH = 0.44704
+
+
+def test_source_tagged_vs_default():
+  assert map_source_for(False) == "osm"
+  assert map_source_for(True) == "osm_default"
+  assert map_source_for(True, sign=True) == "sign"
+
+
+def test_ridgewood_untagged_tertiary_keeps_55():
+  prev = ("Ridgewood Road", "tertiary", 55 * _MPH)
+  assert keep_rural_default_ms(30 * _MPH, estimated=True, highway="tertiary",
+                               road_name="Ridgewood Road", prev=prev) == RURAL_KEEP_MS
+
+
+def test_tagged_or_other_road_not_kept():
+  prev = ("Ridgewood Road", "tertiary", 55 * _MPH)
+  assert keep_rural_default_ms(30 * _MPH, estimated=False, highway="tertiary",
+                               road_name="Ridgewood Road", prev=prev) == 30 * _MPH
+  assert keep_rural_default_ms(30 * _MPH, estimated=True, highway="tertiary",
+                               road_name="Main St", prev=prev) == 30 * _MPH
+  assert keep_rural_default_ms(30 * _MPH, estimated=True, highway="residential",
+                               road_name="Ridgewood Road", prev=prev) == 30 * _MPH
+
+
+def test_default_drop_no_harder_than_half():
+  cap = None
+  v = 45 * _MPH
+  for _ in range(100):
+    new = default_drop_cap_ms(30 * _MPH, cap, v, 0.05)
+    if cap is not None:
+      assert (cap - new) / 0.05 <= DEFAULT_DROP_A_MS2 + 1e-9
+    cap = new
+  assert cap > 30 * _MPH
+
+
+def test_follow_posted_5mph_drop_is_not_a_stalk_step():
+  """Oct 23 US 59: confirmed 60 -> map 55. The decrease writes no pedal, so
+  pedal_speed still reads 60 next frame. That 5 mph gap must not arm sticky."""
+  from openpilot.common.constants import CV
+  from openpilot.selfdrive.mapd.map_speed_policy import MapCruiseHold, decide_map_cruise, MODE_FOLLOW
+  h = MapCruiseHold()
+  k60, k55 = 60 * CV.MPH_TO_KPH, 55 * CV.MPH_TO_KPH
+  kw = dict(engaged=True, mode=MODE_FOLLOW, raw_kph=k60, now=0.0, traveled_kph=k60, long_active=True)
+  decide_map_cruise(h, posted_kph=k60, engage_rising=True, **kw)
+  decide_map_cruise(h, posted_kph=k60, engage_rising=False, **kw)
+  d = decide_map_cruise(h, posted_kph=k55, engage_rising=False, **kw)
+  assert not d.sticky and d.seed_kph is None
+  for _ in range(5):
+    d = decide_map_cruise(h, posted_kph=k55, engage_rising=False, **kw)
+    assert not d.sticky and d.seed_kph is None
+  assert h.sticky_set_kph is None
+  # A real stalk press afterwards still counts.
+  d = decide_map_cruise(h, posted_kph=k55, engage_rising=False, **{**kw, "raw_kph": k60 - 5 * CV.MPH_TO_KPH})
+  assert d.seed_kph is not None

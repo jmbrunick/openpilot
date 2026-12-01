@@ -6,6 +6,7 @@ import numpy as np
 
 import cereal.messaging as messaging
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
+from openpilot.common import nap_release
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
@@ -38,13 +39,21 @@ from openpilot.selfdrive.controls.lib.curve_follow import (
   read_curve_follow_mode,
 )
 from openpilot.selfdrive.controls.lib.radar_path_gate import model_path_xy, path_lateral_m
+from openpilot.selfdrive.controls.lib.model_sight import model_sight
+from openpilot.selfdrive.controls.lib.sight_cap import (
+  MODE_OFF as SIGHT_MODE_OFF, SightCap, classify_lead, crest_ahead, read_sight_cap_mode,
+)
+from openpilot.selfdrive.controls.lib.sight_cap import LOG_PERIOD_S as SIGHT_LOG_PERIOD_S
+from openpilot.selfdrive.controls.lib.sight_cap import format_log_line as sight_log_line
 from openpilot.selfdrive.controls.lib.lead_leaving import LeadLeavingEstimator
 from openpilot.selfdrive.controls.lib.unified_lead import UnifiedLeadController, unified_follow_desired
+from openpilot.selfdrive.controls.lib.approach_accel_trim import ApproachAccelTrim
 from openpilot.selfdrive.controls.lib.gap_lock import (
   GapLockLatch,
   gap_lock_param_enabled,
   stalk_follow_exit,
 )
+from openpilot.selfdrive.controls.lib.gap_lock_bump import GapLockBumpRouter, planner_gap_lock_step
 from openpilot.selfdrive.controls.lib.lead_approach import (
   lead_approach_track_ok,
   lead_close_should_cap,
@@ -56,10 +65,12 @@ from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.selfdrive.mapd.constants import MODE_CAP, MODE_FOLLOW, map_accel_a_ms2, map_brake_a_ms2
 from openpilot.selfdrive.mapd.map_speed_policy import (
+  MAP_SOURCE_DEFAULT, default_drop_cap_ms,
   cap_planner_v_cruise_ms, map_climb_replaces_mpc, map_in_track_deadband, map_track_accel_ms2,
   map_track_decel_ms2, read_map_speed_params,
 )
-from openpilot.selfdrive.mapd.roundabout import apply_roundabout_plan, live_map_roundabout_hint
+from openpilot.selfdrive.mapd.roundabout import RB_DECEL_JERK_MS3, RingExitGate, apply_roundabout_plan, live_map_roundabout_hint
+from openpilot.selfdrive.nap.roundabout.ring_exit import RingExitHold
 from openpilot.selfdrive.controls.lib.hill_climb import (
   apply_hill_climb, read_hypermile_hill_climb,
 )
@@ -210,6 +221,12 @@ class LongitudinalPlanner:
     self._cf_trusted = False
     self._cf_faulted = False
     self._cf_cycle = 0
+    # Sight-distance cap (NAPSightCap 0 off / 1 shadow). LOG ONLY: nothing reads it.
+    self._sc_mode = read_sight_cap_mode(self._params) if self._is_preap else SIGHT_MODE_OFF
+    self._sight_cap = SightCap()
+    self._sc_faulted = False
+    self._sc_last_log = -1e9
+    self._sc_clock = 0.0
     self._turn_a_max = None
 
     self.a_desired = init_a
@@ -220,7 +237,10 @@ class LongitudinalPlanner:
     # Continuous lead follow: the one longitudinal controller for a lead on Pre-AP.
     self.unified_a_target = 0.0
     self._unified = UnifiedLeadController()
+    self._approach_trim = ApproachAccelTrim(dt)
+    self.approach_trim_a = 0.0
     self._gap_lock = GapLockLatch()
+    self._gap_bump = GapLockBumpRouter()
     self._gap_lock_enabled = False
     self._lead_leave = LeadLeavingEstimator()
     self.lead_leave_w = 0.0
@@ -309,6 +329,7 @@ class LongitudinalPlanner:
       )
       self._follow_blend.read_setpoints(self._params)
       self._cf_mode = read_curve_follow_mode(self._params)
+      self._sc_mode = read_sight_cap_mode(self._params)
       self._gap_lock_enabled = gap_lock_param_enabled(self._params)
 
     if len(sm['carControl'].orientationNED) == 3:
@@ -393,6 +414,21 @@ class LongitudinalPlanner:
       except Exception:
         md = None
       rb_hint = live_map_roundabout_hint(md)
+      try:
+        self._map_default = str(getattr(md, "source", "") or "") == MAP_SOURCE_DEFAULT
+      except Exception:
+        self._map_default = False
+      # Oct 13: right blinker on the ring + leaving it ends the ring clamp
+      # (same gate as card's MAX). The blinker alone does nothing.
+      if not hasattr(self, "_rb_exit_gate"):
+        self._rb_exit_gate = RingExitGate()
+      try:
+        rb_curv = float(getattr(sm['controlsState'], "curvature", 0.0))
+        rb_right = bool(getattr(sm['carState'], "rightBlinker", False))
+      except Exception:
+        rb_curv, rb_right = 0.0, False
+      if self._rb_exit_gate.update(rb_hint, rb_right, rb_curv, self.dt):
+        rb_hint = None
     if (not force_slow_decel) and self._is_preap and self._map_speed_mode in (MODE_CAP, MODE_FOLLOW):
       v_cruise = cap_planner_v_cruise_ms(v_hud_ms, None, mode=self._map_speed_mode)
     if not force_slow_decel:
@@ -401,6 +437,16 @@ class LongitudinalPlanner:
       )
     else:
       rb_v = None
+    if self._is_preap:
+      # NAP: once the car is driving out of the ring the ring never brakes (ring_exit.py).
+      if not hasattr(self, "_rb_exit_hold"):
+        self._rb_exit_hold = RingExitHold()
+      try:
+        rb_steer = float(getattr(sm['carState'], "steeringAngleDeg", 0.0))
+      except Exception:
+        rb_steer = 0.0
+      if self._rb_exit_hold.update(rb_hint is not None and rb_hint.on_roundabout, rb_hint is not None, rb_steer, self.dt):
+        v_cruise, v_hud_ms, a_rb_plan = max(v_cruise, v_ego), max(v_hud_ms, v_ego), max(a_rb_plan, 0.0)
     self._unified_v_cap_ms = float(v_hud_ms)
 
     self.active_nap_follow_dist = effective_nap_follow_dist(self._is_preap, self.nap_follow_dist)
@@ -540,8 +586,16 @@ class LongitudinalPlanner:
 
     # Maps-off / display still eases into an RB (card may not have dropped MAX).
     # Kinematic a from apply_roundabout_plan — not map_track_decel comfort.
+    # Oct 11: jerk-limit the onset of the ring −a (no brick-wall step).
     if rb_v is not None:
-      output_a_target = min(float(output_a_target), float(a_rb_plan))
+      a_jl_prev = float(getattr(self, "_rb_a_jl", 0.0))
+      a_rb_jl = max(float(a_rb_plan), a_jl_prev - RB_DECEL_JERK_MS3 * self.dt)
+      if not nap_release.RING_SPEED_ONSET_ENABLED:
+        a_rb_jl = float(a_rb_plan)  # nap-release: no onset jerk limit
+      self._rb_a_jl = a_rb_jl
+      output_a_target = min(float(output_a_target), a_rb_jl)
+    else:
+      self._rb_a_jl = 0.0
 
     # Curve preview: accel ceiling from the model path (0–5 s) that slows
     # ahead of a bend, finished ~1.5 s before the tight point, and holds
@@ -561,6 +615,7 @@ class LongitudinalPlanner:
       old_preview_a = float(self.curve_preview_a)
       self._update_curve_follow(sm, float(v_ego), curve_path, old_preview_a, rb_v is not None,
                                 float(output_a_target))
+      self._update_sight_cap(sm, float(v_ego), curve_path, rb_v is not None, rb_hint)
       output_a_target = min(float(output_a_target), self.curve_preview_a)
 
     for idx in range(2):
@@ -605,6 +660,106 @@ class LongitudinalPlanner:
       self._cf_trusted = False
       self.curve_follow_a = PREVIEW_FREE_A_MS2
       cloudlog.exception("curve_follow fault: old preview stays in force")
+
+  def _update_sight_cap(self, sm, v_ego: float, curve_path, rb_live: bool, rb_hint) -> None:
+    """Sight-distance cap in shadow: compute and log. Never touches the command."""
+    if self._sc_mode == SIGHT_MODE_OFF or self._sc_faulted:
+      return
+    try:
+      model = sm['modelV2']
+      self._sc_clock += self.dt
+      t_s = self._sc_clock
+      sight = model_sight(model)
+      radar_state = sm['radarState']
+      lead_one = radar_state.leadOne
+      live = bool(lead_one.status)
+      path_x = path_y = None
+      lat = None
+      if live:
+        try:
+          path_x, path_y = model_path_xy(model)
+          lat = path_lateral_m(lead_one, path_x, path_y)
+        except Exception:
+          lat = None
+      lead = classify_lead(live, lat, float(lead_one.vLead) if live else None, float(lead_one.dRel) if live else None)
+      others = []
+      lead_two = radar_state.leadTwo
+      if bool(lead_two.status):
+        try:
+          lat2 = path_lateral_m(lead_two, *model_path_xy(model))
+        except Exception:
+          lat2 = None
+        others.append(classify_lead(True, lat2, float(lead_two.vLead), float(lead_two.dRel)))
+      ks = curve_path[2] if curve_path is not None else None
+      sc = self._sight_cap
+      sc.update(t=t_s, dt=self.dt, v_ego=v_ego, sight_m=sight, ks=ks,
+                conf_red=str(model.confidence) == "red", lead=lead, rb_live=rb_live,
+                rb_ahead=bool(rb_hint is not None and getattr(rb_hint, "approaching", False)), others=others)
+      if sc.fired_edge or sc.suppressed_edge or (sc.would_fire and t_s - self._sc_last_log >= SIGHT_LOG_PERIOD_S):
+        self._sc_last_log = t_s
+        self._log_sight_cap(sm, model, t_s, v_ego, lead, live, others)
+    except Exception:
+      self._sc_faulted = True
+      cloudlog.exception("sight_cap fault: shadow logging stopped")
+
+  def _log_sight_cap(self, sm, model, t_s: float, v_ego: float, lead, live: bool, others) -> None:
+    """Would-fire record through errorLogMessage (qlog), like curvefollow. No capnp fields."""
+    try:
+      sc = self._sight_cap
+      cs = sm['carState']
+      two = sm['radarState'].leadTwo
+      two_info = None
+      if bool(two.status):
+        try:
+          lat2 = path_lateral_m(two, *model_path_xy(model))
+        except Exception:
+          lat2 = None
+        t2 = classify_lead(True, lat2, float(two.vLead), float(two.dRel))
+        two_info = [t2.lane, round(float(t2.v), 1), round(float(t2.d), 1)]
+      crest, z2 = crest_ahead(list(model.position.x), list(model.position.z))
+      pitch = None
+      try:
+        if len(sm['carControl'].orientationNED) == 3:
+          pitch = round(float(sm['carControl'].orientationNED[1]), 4)
+      except Exception:
+        pitch = None
+      night = None
+      sun_el = None
+      try:
+        md = sm['liveMapDataNAP']
+        lat_deg, lon_deg = float(md.latitude), float(md.longitude)
+        if lat_deg != 0.0 or lon_deg != 0.0:
+          from openpilot.selfdrive.controls.lib.lat_low_visibility import solar_position
+          # Wall clock for the sun position only (log field; never control).
+          sun_el, _az = solar_position(lat_deg, lon_deg, time.time())  # noqa: TID251
+          night = bool(sun_el < -6.0)
+          sun_el = round(float(sun_el), 1)
+      except Exception:
+        night = None
+      cf_a = float(self.curve_follow_a)
+      try:
+        t_log = float(sm.logMonoTime['modelV2']) * 1e-9
+      except Exception:
+        t_log = t_s
+      rec = {
+        "t": round(t_log, 2), "edge": int(sc.fired_edge), "fire": int(sc.would_fire), "why": sc.reason, "cue": sc.cue,
+        "v": round(v_ego, 2), "sd": None if sc.sight is None else round(sc.sight, 1),
+        "sb": None if sc.base is None else round(sc.base, 1),
+        "vc": None if sc.v_cap is None else round(sc.v_cap, 2), "ac": round(sc.a_cap, 3),
+        "cf": round(cf_a, 3), "cmb": round(min(cf_a, sc.a_cap), 3),
+        "lead": [int(live), lead.lane, None if lead.v is None else round(lead.v, 1),
+                 None if lead.d is None else round(lead.d, 1), None if lead.lat is None else round(lead.lat, 2)],
+        "lead2": two_info, "veh": next((k for k in (lead.kind, *(o.kind for o in others)) if k), ""),
+        "pitch": pitch, "crest": int(crest), "z2": z2,
+        "night": night, "sun": sun_el,
+        "llp": [round(float(p), 2) for p in list(model.laneLineProbs)[:4]],
+        "bl": int(bool(cs.leftBlinker)) + 2 * int(bool(cs.rightBlinker)),
+        "cn": str(model.confidence),
+        "lv": int(bool(getattr(sm['controlsState'], 'lowVisibility', False))),
+      }
+      cloudlog.error(sight_log_line(rec))
+    except Exception:
+      pass  # a sight-cap log failure must never reach the plan
 
   def _log_curve_follow(self, sm, model, v_ego, a_target, old_preview_a, ts, ds, ks, y_std, blinker,
                         lane_change, frame_drop, rb_active, arrays) -> None:
@@ -720,19 +875,25 @@ class LongitudinalPlanner:
         y_rel = float(lead.yRel)
       except (TypeError, ValueError, AttributeError):
         y_rel = None
-    self._gap_lock.update(
-      self.dt,
-      enabled=self._gap_lock_enabled is True,
-      long_on=long_on,
-      seq=seq,
-      status=status,
-      radar=radar,
-      track_id=track_id,
-      d_rel=d_rel,
-      stalk_exit=stalk_follow_exit(cs),
-      holding=holding,
-      y_rel=y_rel,
-    )
+    def _latch(stalk_exit):
+      self._gap_lock.update(
+        self.dt,
+        enabled=self._gap_lock_enabled is True,
+        long_on=long_on,
+        seq=seq,
+        status=status,
+        radar=radar,
+        track_id=track_id,
+        d_rel=d_rel,
+        stalk_exit=stalk_exit,
+        holding=holding,
+        y_rel=y_rel,
+      )
+    # Locked: an up/down tip steps the meters 1 m; a full press still clears.
+    new_m = planner_gap_lock_step(self._gap_bump, self._gap_lock, self._params, self.dt,
+                                  stalk_press=stalk_follow_exit(cs), update_latch=_latch)
+    if new_m is not None:
+      cloudlog.info("gap lock bump: %.0f m", new_m)
 
   def _gap_set_override(self, lead, live: bool, held: bool):
     """Locked meters, or the in-hold median, for this radar id.
@@ -816,7 +977,14 @@ class LongitudinalPlanner:
       long_on = (cs.enableLongControl is True) and (cs.cruiseState.enabled is True)
     except Exception:
       long_on = True
-    v_cap = float(self._unified_v_cap_ms)
+    map_cap = float(self._unified_v_cap_ms)
+    # Oct 13: a drop to an untagged state default follows down at <= 0.5 m/s².
+    if getattr(self, "_map_default", False) and map_cap > 0.0:
+      self._default_cap_ms = default_drop_cap_ms(map_cap, getattr(self, "_default_cap_ms", None), v_ego, self.dt)
+      map_cap = float(self._default_cap_ms)
+    else:
+      self._default_cap_ms = None
+    v_cap = map_cap
     # True cornering (vehicle-model curvature) with the speed-dependent
     # lateral target, not the steer model (which reads ~12% high at speed).
     v_curve = curve_speed_for_curvature(float(self._corner_curvature))
@@ -834,7 +1002,7 @@ class LongitudinalPlanner:
     a_map = None
     if override is None and self._map_speed_mode in (MODE_CAP, MODE_FOLLOW):
       a_map = map_track_decel_ms2(
-        v_ego, float(self._unified_v_cap_ms), map_brake_a_ms2(self._map_speed_lookahead),
+        v_ego, map_cap, map_brake_a_ms2(self._map_speed_lookahead),
       )
     if self.curve_preview_a < PREVIEW_FREE_A_MS2:
       a_map = self.curve_preview_a if a_map is None else min(float(a_map), self.curve_preview_a)
@@ -909,14 +1077,58 @@ class LongitudinalPlanner:
     if self._unified_faulted or command is None:
       self.unified_a_target = 0.0
       self._unified_following = False
+      self._approach_trim.reset(0.0)
+      self.approach_trim_a = 0.0
       return
     self._unified_following = gap is not None
+    # Oct 23: closed-loop trim on accel the car carries over the command
+    # (grade, pedal map) while approaching a lead. Bounded, slewed, <= 0.
+    try:
+      cs = sm["carState"]
+      trim_on = long_on and not bool(cs.gasPressed) and not bool(cs.brakePressed)
+      self.approach_trim_a = float(self._approach_trim.update(
+        a_ego=float(cs.aEgo), a_cmd=command, v_ego=v_ego, v_lead=v_lead,
+        gap=gap, long_on=trim_on, a_floor=float(self.prev_accel_clip[0]),
+      ))
+    except Exception:
+      self._approach_trim.reset(0.0)
+      self.approach_trim_a = 0.0
+    command = command + self.approach_trim_a
     self.unified_a_target = command
     if gap is None:
       return
     if self.fcw or self.output_should_stop or bool(sm["controlsState"].forceDecel):
       command = min(command, existing)
     self.output_a_target = float(command)
+
+  def _obstacle_brake_log(self, sm) -> tuple[bool, float, int]:
+    """Oct 14 path-object brake, LOG-ONLY. Never touches the plan or accel.
+
+    Radar AND vision confirmed object within ~1 ft of our path edge (or in
+    it), >= 15 mph, gas not pressed -> strong decel up to ACCEL_MIN, logged.
+    """
+    from openpilot.selfdrive.controls.lib.path_object_response import brake_decel, confirmed_from_msg, gates_ok
+    from openpilot.common import nap_release
+    if not nap_release.LOG_ONLY_EXTRAS:
+      return False, 0.0, 0  # nap-release: log-only extras are off
+    if self._frame % 20 == 0 or not hasattr(self, "_obstacle_brake_mode"):
+      try:
+        self._obstacle_brake_mode = 1 if self._params.get_bool("NAPObstacleBrake") else 0
+      except Exception:
+        self._obstacle_brake_mode = 0
+    try:
+      if not sm.seen.get('pathObstacleVisionNAP', False):
+        return False, 0.0, self._obstacle_brake_mode
+      cs = sm['carState']
+      age = (sm.logMonoTime['carState'] - sm.logMonoTime['pathObstacleVisionNAP']) * 1e-9
+      obj = confirmed_from_msg(sm['pathObstacleVisionNAP'], float(age))
+      v = float(cs.vEgo)
+      if obj is None or not gates_ok(v, bool(cs.gasPressed)):
+        return False, 0.0, self._obstacle_brake_mode
+      decel = brake_decel(obj, v, ACCEL_MIN)
+      return decel < 0.0, float(decel), self._obstacle_brake_mode
+    except Exception:
+      return False, 0.0, getattr(self, "_obstacle_brake_mode", 0)
 
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')
@@ -957,5 +1169,9 @@ class LongitudinalPlanner:
     longitudinalPlan.tFollow = self.t_follow
     longitudinalPlan.gapLockM = float(self._gap_lock.gap_m or 0.0)
     longitudinalPlan.gapLockEvent = int(self._gap_lock.hud) & 0xFF
+    would, decel, mode = self._obstacle_brake_log(sm)
+    longitudinalPlan.obstacleWouldBrake = bool(would)
+    longitudinalPlan.obstacleBrakeDecel = float(decel)
+    longitudinalPlan.obstacleBrakeMode = int(mode)
 
     pm.send('longitudinalPlan', plan_send)

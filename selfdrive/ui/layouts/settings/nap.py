@@ -24,25 +24,23 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   FLASH_EPAS_INSTRUCTIONS,
   INSTALL_SPEED_SIGN_WEIGHTS_INSTRUCTIONS, PEDAL_CAN_BUS_VALUES,
   HIGH_LOW_BEAM_DESCRIPTION, HIGH_LOW_BEAM_LABELS, HIGH_LOW_BEAM_VALUES,
-  MAP_SPEED_ACCEL_DEFAULT,
-  NAP_DM_FALSE_ALERT_IGNORE,
-  NAP_DM_SIMULATE_LOOKING,
-  NAP_CONE_LINE_HOLD,
-  NAP_CONE_LINE_LOG,
-  NAP_OBSTACLE_CHIME,
-  NAP_OBSTACLE_LOG,
-  NAP_DRIVER_LAT_HANDOFF,
-  NAP_LOW_VIS_BACKOFF,
-  NAP_FORCE_OFFROAD,
-  NAP_HYPERMILE,
-  NAP_HYPERMILE_HILL_CLIMB,
-  NAP_HYPERMILE_STEP_DOWN,
-  NAP_ONE_PEDAL_LONG,
+  NAP_SIGN_AUTO_CONFIRM,
+  NAP_SIGN_OTHERS,
   NAP_SPEED_SIGN_LOG,
+  NAP_TESLA_LIMIT_ENABLE,
+  NAP_TESLA_LIMIT_PRIMARY,
+  NAP_SPEED_LIMIT_PREFER_OSM,
+  NAP_SPEED_LIMIT_OSM_FALLBACK,
+  SPEED_LIMIT_PREFER_OSM_DESCRIPTION,
+  SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION,
   RADAR_OFFSET_MAX, RADAR_OFFSET_MIN,
   REFRESH_MAPS_INSTRUCTIONS,
   RESTORE_EPAS_INSTRUCTIONS,
+  SIGN_AUTO_CONFIRM_DESCRIPTION,
+  SIGN_OTHERS_DESCRIPTION,
   SPEED_SIGN_LOG_DESCRIPTION,
+  TESLA_LIMIT_DESCRIPTION,
+  TESLA_LIMIT_PRIMARY_DESCRIPTION,
   WIPER_SPEED_DESCRIPTION, WIPER_SPEED_LABELS, WIPER_SPEED_VALUES,
   WIPER_SENSITIVITY_DEFAULT, WIPER_SENSITIVITY_DESCRIPTION,
   WIPER_SENSITIVITY_LABELS, WIPER_SENSITIVITY_VALUES,
@@ -51,9 +49,11 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
 )
 from openpilot.selfdrive.ui.layouts.settings.driving_mannerisms import DrivingMannerismsLayout
 from openpilot.selfdrive.ui.layouts.settings.map_speed import MapSpeedLimitLayout
-from openpilot.selfdrive.speedsignd.install import weights_status_summary
+# Row text is install_status_summary (weights plus "runtime missing").
+# weights_status_summary remains the weights-only label ("Installed" / "Out of date" / "Missing").
+from openpilot.selfdrive.speedsignd.install import install_status_summary
 from openpilot.selfdrive.car.tesla.preap_body_controls import register_nap_body_params
-from opendbc.car.tesla.preap.nap_params import NAPParamKeys, DEFAULTS
+from opendbc.car.tesla.preap.nap_params import NAPParamKeys
 
 register_nap_body_params()
 from openpilot.selfdrive.ui.radar.radar_view import RadarMonitorDialog
@@ -130,12 +130,28 @@ class NAPLayout(Widget):
     self._radar_scroller = Scroller(self._radar_items, line_separator=True, spacing=0)
     self._radar_back_btn = Button("Back", click_callback=self._close_radar)
     self._radar_back_btn.set_rect(rl.Rectangle(0, 0, 220, 90))
+    self._speed_sign_scroller = Scroller(self._speed_sign_items, line_separator=True, spacing=0)
+    self._speed_sign_back_btn = Button("Back", click_callback=self._close_speed_sign)
+    self._speed_sign_back_btn.set_rect(rl.Rectangle(0, 0, 220, 90))
 
   def _build_items(self):
     """Build all list items organized into sections."""
     self._main_items = []
     self._radar_items = []
+    self._speed_sign_items = []
     self._toggle_map = {}  # param_key -> ListItem (for refresh)
+
+    # ── Section 0: Speed Sign (submenu; top — flip Logger while testing) ──
+    self._main_items.append(section_header_item("Speed Sign"))
+    self._speed_sign_btn = button_item(
+      "Speed Sign Reader" if SPEED_SIGN_ENABLED else "Speed Limit Source",
+      "Open",
+      description=("Speed Sign Logger, Speed Sign Weights, and Install weights." if SPEED_SIGN_ENABLED
+                   else "Tesla map limit and OSM speed-limit source."),
+      callback=self._open_speed_sign,
+    )
+    self._main_items.append(self._speed_sign_btn)
+    self._build_speed_sign_items()
 
     # ── Section 1: Longitudinal Control ──
     # Force Offroad / Simulate Look / False Alert Ignore live in the NAP triple-tap popup.
@@ -282,34 +298,6 @@ class NAPLayout(Widget):
     # ── Section 6: Advanced ──
     self._main_items.append(section_header_item("Advanced"))
 
-    _speed_sign_start = len(self._main_items)
-    self._add_toggle(
-      NAP_SPEED_SIGN_LOG,
-      "Speed Sign Logger",
-      SPEED_SIGN_LOG_DESCRIPTION,
-    )
-
-    self._weights_status = text_item(
-      "Speed Sign Weights",
-      weights_status_summary,
-      description="YOLO ONNX at /data/media/0/nap/speed_sign.onnx. "
-      "Missing → onroad SIGN shows NO WT and will not read roadside signs. "
-      "Installed → blank plate until a confirmed mph.",
-    )
-    self._main_items.append(self._weights_status)
-
-    self._install_weights_btn = button_item(
-      "Install weights",
-      "Start",
-      description=INSTALL_SPEED_SIGN_WEIGHTS_INSTRUCTIONS.split("\n", 1)[0],
-      callback=self._on_install_speed_sign_weights,
-    )
-    self._install_weights_btn.action_item.set_enabled(ui_state.is_offroad)
-    self._main_items.append(self._install_weights_btn)
-    if not SPEED_SIGN_ENABLED:
-      # nap-release: the speed sign reader is not shipped; hide its rows.
-      del self._main_items[_speed_sign_start:]
-
     # Force Pre-AP is always on for now — grayed out in the ON position
     self._params.put_bool(NAPParamKeys.FORCE_PRE_AP, True)
     self._add_toggle(
@@ -370,15 +358,95 @@ class NAPLayout(Widget):
     self._main_items.append(section_header_item("Acknowledgments"))
     self._main_items.append(CreditsBlock(acknowledgments_html()))
 
+  def _build_speed_sign_items(self):
+    self._speed_sign_items.append(section_header_item("Speed Sign Reader"))
+
+    self._add_toggle(
+      NAP_SPEED_SIGN_LOG,
+      "Speed Sign Logger",
+      SPEED_SIGN_LOG_DESCRIPTION,
+      dest=self._speed_sign_items,
+    )
+
+    self._add_toggle(
+      NAP_SIGN_OTHERS,
+      "Other Signs (display only)",
+      SIGN_OTHERS_DESCRIPTION,
+      dest=self._speed_sign_items,
+    )
+
+    self._add_toggle(
+      NAP_TESLA_LIMIT_PRIMARY,
+      "Tesla Map Limit First",
+      TESLA_LIMIT_PRIMARY_DESCRIPTION,
+      dest=self._speed_sign_items,
+    )
+
+    self._add_toggle(
+      NAP_SPEED_LIMIT_PREFER_OSM,
+      "Speed Limit Source: OSM",
+      SPEED_LIMIT_PREFER_OSM_DESCRIPTION,
+      dest=self._speed_sign_items,
+    )
+
+    self._add_toggle(
+      NAP_SPEED_LIMIT_OSM_FALLBACK,
+      "OSM When Maps Differ > 20 mph",
+      SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION,
+      dest=self._speed_sign_items,
+    )
+
+    self._add_toggle(
+      NAP_TESLA_LIMIT_ENABLE,
+      "Tesla Map Limit",
+      TESLA_LIMIT_DESCRIPTION,
+      dest=self._speed_sign_items,
+    )
+
+    self._add_toggle(
+      NAP_SIGN_AUTO_CONFIRM,
+      "Auto-Confirm Signs",
+      SIGN_AUTO_CONFIRM_DESCRIPTION,
+      dest=self._speed_sign_items,
+    )
+
+    self._weights_status = text_item(
+      "Speed Sign Weights",
+      install_status_summary,
+      description=(
+        "YOLO ONNX at /data/media/0/nap/speed_sign.onnx. "
+        + "Missing → onroad SIGN shows NO WT and will not read roadside signs. "
+        + "runtime missing — tap Install weights means the plate shows NO RT. "
+        + "Install weights unpacks onnxruntime into /data/media/0/nap/pylib. "
+        + "Installed → blank plate until a confirmed mph."
+      ),
+    )
+    self._speed_sign_items.append(self._weights_status)
+
+    self._install_weights_btn = button_item(
+      "Install weights",
+      "Start",
+      description=INSTALL_SPEED_SIGN_WEIGHTS_INSTRUCTIONS.split("\n", 1)[0],
+      callback=self._on_install_speed_sign_weights,
+    )
+    self._install_weights_btn.action_item.set_enabled(ui_state.is_offroad)
+    self._speed_sign_items.append(self._install_weights_btn)
+    if not SPEED_SIGN_ENABLED:
+      # nap-release: the speed sign reader is not shipped. Hide its rows; the
+      # Tesla/OSM speed-limit source rows in this submenu stay.
+      hidden = {id(self._weights_status), id(self._install_weights_btn)}
+      hidden |= {id(self._toggle_map[k]) for k in (NAP_SPEED_SIGN_LOG, NAP_SIGN_OTHERS, NAP_SIGN_AUTO_CONFIRM) if k in self._toggle_map}
+      self._speed_sign_items[:] = [it for it in self._speed_sign_items if id(it) not in hidden]
+
   def _build_radar_items(self):
     self._radar_items.append(section_header_item("Radar"))
 
     self._add_toggle(
       NAPParamKeys.RADAR_ENABLED,
       "Radar Enabled",
-      "Enable the stock Bosch radar for lead car detection. When on, "
-      "path-synced radar is preferred for long lead if the track is on "
-      "the model path and radar is healthy. Off or unhealthy falls back "
+      "Enable the stock Bosch radar for lead car detection. When on, " +
+      "path-synced radar is preferred for long lead if the track is on " +
+      "the model path and radar is healthy. Off or unhealthy falls back " +
       "to stock fusion. Requires reboot.",
       enabled=ui_state.is_offroad,
       needs_reboot=True,
@@ -554,6 +622,14 @@ class NAPLayout(Widget):
     if status:
       return status[:18]
     return "Read"
+
+  def _open_speed_sign(self):
+    self._page = "speed_sign"
+    self._speed_sign_scroller.show_event()
+
+  def _close_speed_sign(self):
+    self._page = "main"
+    self._scroller.show_event()
 
   def _open_radar(self):
     self._page = "radar"
@@ -769,38 +845,9 @@ class NAPLayout(Widget):
 
   def _reset_all_to_defaults(self):
     """Write default value for each NAP param."""
-    for key, default in DEFAULTS.items():
-      if isinstance(default, bool):
-        self._params.put_bool(key, default)
-      elif isinstance(default, (int, float)):
-        self._params.put(key, default)
-    self._params.put("NAPMapSpeedMode", 0)
-    self._params.put("NAPMapSpeedOffsetMph", 0)
-    self._params.put("NAPMapSpeedLookahead", 2)
-    self._params.put("NAPMapSpeedAccel", MAP_SPEED_ACCEL_DEFAULT)
-    self._params.remove("NAPMapSpeedDbPath")
-    self._params.put_bool(NAP_SPEED_SIGN_LOG, False)
-    self._params.put_bool(NAP_DRIVER_LAT_HANDOFF, True)
-    self._params.put_bool(NAP_LOW_VIS_BACKOFF, True)
-    self._params.put_bool(NAP_CONE_LINE_HOLD, True)
-    self._params.put_bool(NAP_CONE_LINE_LOG, True)
-    self._params.put_bool(NAP_OBSTACLE_CHIME, True)
-    self._params.put_bool(NAP_OBSTACLE_LOG, True)
-    self._params.put_bool(NAP_DM_SIMULATE_LOOKING, True)
-    self._params.put_bool(NAP_DM_FALSE_ALERT_IGNORE, False)
-    self._params.put_bool(NAP_HYPERMILE, False)
-    self._params.put_bool(NAP_HYPERMILE_STEP_DOWN, False)
-    self._params.put_bool(NAP_HYPERMILE_HILL_CLIMB, True)
-    self._params.put_bool(NAP_ONE_PEDAL_LONG, False)
-    self._params.remove("NAPHypermileSaved")
-    self._params.put_bool(NAP_FORCE_OFFROAD, False)
-    self._params.put_bool("NAPForceOffroadConfirmed", False)
-    self._params.put_bool("NAPForceOffroadHandoffReady", False)
+    from openpilot.selfdrive.ui.layouts.settings.nap_content import apply_nap_factory_defaults
+    apply_nap_factory_defaults(self._params)
     self._page = "main"
-    # Force Pre-AP is locked on in the panel but DEFAULTS keeps it off
-    # for non-UI consumers. Re-apply the lock after the wholesale loop
-    # so reset doesn't silently flip the invariant.
-    self._params.put_bool(NAPParamKeys.FORCE_PRE_AP, True)
 
   # ── Render / lifecycle ──
 
@@ -809,6 +856,14 @@ class NAPLayout(Widget):
       self._map_speed_page.render(rect)
     elif self._page == "driving_mannerisms":
       self._driving_mannerisms_page.render(rect)
+    elif self._page == "speed_sign":
+      self._speed_sign_back_btn.set_position(rect.x, rect.y + 10)
+      self._speed_sign_back_btn.render()
+      content = rl.Rectangle(
+        rect.x, rect.y + self._speed_sign_back_btn.rect.height + 20,
+        rect.width, rect.height - self._speed_sign_back_btn.rect.height - 20,
+      )
+      self._speed_sign_scroller.render(content)
     elif self._page == "radar":
       self._radar_back_btn.set_position(rect.x, rect.y + 10)
       self._radar_back_btn.render()

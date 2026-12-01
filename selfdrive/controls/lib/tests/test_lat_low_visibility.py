@@ -40,6 +40,7 @@ from openpilot.selfdrive.controls.lib.lat_low_visibility import (
   sun_ahead_from_fix,
   sun_low_and_ahead,
 )
+from openpilot.common.nap_params import params_keys_text
 
 DT = 0.05  # one model frame
 
@@ -250,12 +251,12 @@ def test_sun_gate_and_morning_geometry():
   # Oct 7 2026 12:33 UTC, ~45.3N 93.2W, heading due east: sun is low and
   # a few degrees south of east (right of ahead). Qualitative, not a survey.
   import datetime
-  ts = datetime.datetime(2026, 10, 7, 12, 33, tzinfo=datetime.timezone.utc).timestamp()
+  ts = datetime.datetime(2026, 10, 7, 12, 33, tzinfo=datetime.UTC).timestamp()
   elev, az = solar_position(45.3, -93.2, ts)
   assert -1.0 < elev < 8.0
   assert sun_low_and_ahead(elevation_deg=elev, heading_deg=90.0, azimuth_deg=az)
   # Summer noon is high and not "ahead" of an east heading.
-  noon = datetime.datetime(2026, 6, 21, 18, 0, tzinfo=datetime.timezone.utc).timestamp()
+  noon = datetime.datetime(2026, 6, 21, 18, 0, tzinfo=datetime.UTC).timestamp()
   elev_n, az_n = solar_position(45.3, -93.2, noon)
   assert elev_n > 50.0
   assert not sun_low_and_ahead(elevation_deg=elev_n, heading_deg=90.0, azimuth_deg=az_n)
@@ -282,7 +283,7 @@ def test_alert_text_and_toggle_are_wired():
   assert "ET.SOFT_DISABLE" not in block
   assert "ET.IMMEDIATE_DISABLE" not in block
   assert "ET.USER_DISABLE" not in block
-  keys = (root / "common/params_keys.h").read_text()
+  keys = params_keys_text(root)
   line = next(ln for ln in keys.splitlines() if f'"{PARAM_LOW_VIS_BACKOFF}"' in ln)
   assert "BOOL" in line and '"1"' in line
   content = (root / "selfdrive/ui/layouts/settings/nap_content.py").read_text()

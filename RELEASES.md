@@ -1,3 +1,19 @@
+nap-release sync to nap-alpha d94c48860 (2026-12-01)
+========================
+nap-release takes the nap-dev Dec 1 sync tree (nap-alpha without curve glide and cone_avoid) plus the release switches in `common/nap_release.py`.
+* **AGNOS 19.9** (from nap-alpha #408): installing this offers the AGNOS update.
+* New since the Oct 14 release: everything nap-dev gained from #302 to #405 and nap-alpha up to #412, except the items below.
+* **Still not on release** (code kept, switched off in `common/nap_release.py`):
+  * speed sign reader: speedsignd isn't started; Logger, Other Signs, Auto-Confirm, weights and Install weights are hidden (tici and mici); no SIGN plate. The Tesla/OSM speed-limit source rows stay.
+  * Roundabout Steering Assist: forced off, toggle hidden (tici and mici)
+  * curve follow: forced off (NAPCurveFollow ignored)
+  * newer roundabout work (each its own switch, all off): trunk-road ring detection (#346), no braking once leaving the ring (#347), speed-based slow-down start and its softer profile (#314), the blinker exit gate with the 1.75 mph/s MAX restore and ring-latched lane-change block (the roundabout part of #323), and the v5 map pack's mini rings and ring advisory speeds (#307). There are no toggles for these.
+  * log-only extras: cone-line wouldSteer logged as 0, sight-distance cap (#306) off, camera cone confirm (#303) off, obstacle brake log (#330) off
+* **Kept on release as before:** roundabout yield (#290), MAX restore once the ring hint clears (#289), the map ring speed ease at a fixed 140 m start, NAP Dash, Force Offroad, and #323's curve and map-limit fixes.
+* **New on release:** cone and obstacle steering (#322, #327, #328, #329).
+* **Map pack caveat (#307):** release's Download US Maps reads nap-dev's v5 index, so ring advisory speeds and mini-ring rows are baked into the downloaded pack. Release code ignores them, but the pack data isn't different.
+* **Not on nap-dev or release at all:** curve glide (#409/#411/#413) and cone_avoid (#359) stay nap-alpha only.
+
 nap-release promotion from nap-dev 112907e9 (2026-10-10)
 ========================
 nap-release is the drivable backup: this promotes nap-dev through #301 (the low-visibility glare fix driven Oct 10, route 0000017c). #302 (cone widen) and #303 (camera cone log) are not included. Neither has been driven.
@@ -19,7 +35,7 @@ nap-release is the drivable backup: this promotes nap-dev through #301 (the low-
 * **Cones:** Hold my line, armed by a wheel push only (#282, #292).
 * **Obstacles:** the obstacle chime for animals, people and solid debris (#283, #285, #291, #294, #298).
 * **Comm fixes:** the obstacle scan folded into radard (#285) and a 10 s deviceState silence window (#295).
-* **Curve follow:** forced off on release (`common/nap_release.py`, ignores NAPCurveFollow even if set; there is no toggle). Bends use CurveMaxHold exactly as before. Curve follow stays shadow on nap-dev while it is retuned.
+* **Curve follow:** forced off on release (`common/nap_release.py`, ignores NAPCurveFollow even if set; there is no toggle). Bends use CurveMaxHold exactly as before. Curve follow stays shadow on nap-dev while it is re-tuned.
 * **nap_dash:** the phone dashboard (:7070, Params and Software).
 * **Hotspot:** comma settings on the Tesla hotspot (#297) with the 100.99.9.x MCU subnet. Software tab Check / Download / Install & reboot (#300).
 * **Force Offroad:** the confirm screen asks Yes/No only while the car is in Drive and moving (vEgo > 0). Parked, in another gear, or stopped, it goes offroad at once with no prompt.

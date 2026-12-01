@@ -19,16 +19,19 @@ from openpilot.selfdrive.controls.lib.path_obstacle import (
   vehicle_exclusion_points,
 )
 from openpilot.selfdrive.controls.lib.cone_line import (
-  ConeLineDetector,
+  ConeCorridorDetector,
   ConeLineSample,
+  lane_room_m,
   model_yaw_rate_right,
   publish_cone_line,
   road_edges_xy,
 )
 from openpilot.selfdrive.controls.lib.crossing_vehicle import GroundLateral
 from openpilot.selfdrive.controls.lib.cone_line_hold import PARAM_CONE_LINE_LOG
+from openpilot.selfdrive.controls.lib.early_radar_lead import EarlyRadarLead, vision_disagree_match
 from openpilot.selfdrive.controls.lib.radar_path_gate import (
   PATH_INCUMBENT_HALF_WIDTH_M,
+  RADAR_TO_CAMERA_M,
   collapse_blocks_new_lead,
   model_path_xy,
   path_lateral_m,
@@ -257,15 +260,18 @@ def get_RadarState_from_vision(lead_msg: capnp._DynamicStructReader, v_ego: floa
 
 
 class LeadTrackAssociation:
-  def __init__(self, low_speed_override: bool):
+  def __init__(self, low_speed_override: bool, early: bool = False):
     self.low_speed_override = low_speed_override
+    # Oct 23 17:28 US 212: lead one may take a fast-closing in-path radar
+    # track before the camera matches it (early_radar_lead.py).
+    self.early = EarlyRadarLead() if early else None
     self.incumbent_track_id: int | None = None
     self._rain_lost_frames = 0
     self._held_radar_lead: dict[str, Any] | None = None
 
   def update(self, v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capnp._DynamicStructReader,
              model_v_ego: float, rain_hold: bool = False, radar_prefer: bool | None = None,
-             path_x=None, path_y=None, collapsed=False) -> dict[str, Any]:
+             path_x=None, path_y=None, collapsed=False, t: float | None = None) -> dict[str, Any]:
     if radar_prefer is None:
       radar_prefer = rain_hold
     if tracks and ready and lead_msg.prob > .5:
@@ -273,6 +279,17 @@ class LeadTrackAssociation:
                                     path_x=path_x, path_y=path_y, collapsed=collapsed)
     else:
       track = None
+
+    early = []
+    if self.early is not None:
+      if t is not None and ready and tracks and not collapsed:
+        early = self.early.update(t, tracks, v_ego, path_x, path_y)
+      else:
+        self.early.reset()
+    if track is None and early and len(lead_msg.x) and len(lead_msg.y) and len(lead_msg.v):
+      # Far vision lead that agrees with the track except for a faster speed.
+      track = vision_disagree_match(early, v_ego, float(lead_msg.x[0] - RADAR_TO_CAMERA),
+                                    float(-lead_msg.y[0]), float(lead_msg.v[0]), float(lead_msg.prob))
 
     if radar_prefer:
       track = pick_rain_radar_track(track, tracks, self.incumbent_track_id, v_ego,
@@ -316,6 +333,13 @@ class LeadTrackAssociation:
       # while the path model is collapsed (right-side construction blip).
       if collapse_blocks_new_lead(lead_dict.get("yRel"), collapsed, incumbent=False):
         lead_dict = {'status': False}
+
+    if not lead_dict['status'] and early:
+      # Lone fast-closing in-path track, nothing else to follow.
+      lead_dict = early[0].get_RadarState(float(lead_msg.prob))
+    if self.early is not None:
+      taken = lead_dict.get('radarTrackId') if lead_dict.get('radar', False) else None
+      self.early.hold(taken if any(tr.identifier == taken for tr in early) else None)
 
     if self.low_speed_override:
       low_speed_tracks = [candidate for candidate in tracks.values() if candidate.potential_low_speed_lead(v_ego)]
@@ -441,6 +465,22 @@ def _path_y_std_3s(model):
   return stds[idx]
 
 
+# SensorDirty escalation gate: a confident camera lead within radar range.
+VISION_LEAD_PROB = 0.6
+VISION_LEAD_MAX_M = 80.0
+
+
+def _vision_lead_present(model) -> bool:
+  try:
+    leads = model.leadsV3
+    if not len(leads):
+      return False
+    l0 = leads[0]
+    return float(l0.prob) >= VISION_LEAD_PROB and len(l0.x) > 0 and float(l0.x[0]) <= VISION_LEAD_MAX_M
+  except Exception:
+    return True  # unknown -> conservative (old behavior: clock runs)
+
+
 class RadarD:
   def __init__(self, delay: float = 0.0, rain_gate: RainRadarGate | None = None):
     self.current_time = 0.0
@@ -457,7 +497,7 @@ class RadarD:
     self.radar_state_valid = False
 
     self.ready = False
-    self.lead_one_association = LeadTrackAssociation(low_speed_override=True)
+    self.lead_one_association = LeadTrackAssociation(low_speed_override=True, early=True)
     self.lead_two_association = LeadTrackAssociation(low_speed_override=False)
     self.rain_gate = rain_gate if rain_gate is not None else RainRadarGate()
     self.reliability = RadarReliability()
@@ -467,7 +507,7 @@ class RadarD:
     self._sensor_dirty_ignore_override: bool | None = None
     self._live_measured = False
     # Cone line is log-only. It does not select a lead or touch longitudinal.
-    self._cone = ConeLineDetector()
+    self._cone = ConeCorridorDetector()
     self._cone_sample = None
     self._cone_dirty = False
     self._cone_log_on = True
@@ -559,6 +599,7 @@ class RadarD:
     sensor_dirty_flag = bool(getattr(rr.errors, 'radarUnavailableTemporary', False))
     sensor_dirty_mask = self.sensor_dirty.update(
       sensor_dirty_flag, self._live_measured and not radar_timed_out, DT_MDL,
+      vision_lead=None if radar_timed_out else _vision_lead_present(sm['modelV2']),
       ignore=self.read_sensor_dirty_ignore())
     if sensor_dirty_mask:
       self.radar_state.radarErrors.radarUnavailableTemporary = False
@@ -590,7 +631,7 @@ class RadarD:
       lead_one = self.lead_one_association.update(
         self.v_ego, self.ready, self.tracks, leads_v3[0], model_v_ego,
         rain_hold=radar_prefer, radar_prefer=radar_prefer,
-        path_x=path_x, path_y=path_y, collapsed=collapsed)
+        path_x=path_x, path_y=path_y, collapsed=collapsed, t=self.current_time)
       self.radar_state.leadOne = lead_one
       self.radar_state.leadTwo = self.lead_two_association.update(
         self.v_ego, self.ready, self.tracks, leads_v3[1], model_v_ego,
@@ -646,9 +687,12 @@ class RadarD:
       return
     try:
       path_x, path_y = model_path_xy(sm['modelV2'])
+      model = sm['modelV2']
       self._cone_sample = self._cone.update(
         points, self.v_ego, path_x, path_y, road_edges_xy(sm['modelV2']), dt,
-        model_yaw_rate_right(sm['modelV2']))
+        model_yaw_rate_right(sm['modelV2']),
+        lead_xs=_cone_lead_xs(sm['modelV2'], self.radar_state),
+        room_right=lane_room_m(model, 1), room_left=lane_room_m(model, -1))
       self._cone_dirty = True
     except Exception:
       cloudlog.exception("cone line detector failed")
@@ -744,6 +788,25 @@ class RadarD:
         publish_cone_line(pm, self._cone_sample)
       except Exception:
         cloudlog.exception("coneLineNAP publish failed")
+
+
+def _cone_lead_xs(model, radar_state) -> list[float]:
+  """Camera-x ranges of leads in our lane, for the cone-shift lead-in-span gate."""
+  out: list[float] = []
+  try:
+    for lead in list(model.leadsV3)[:2]:
+      if float(lead.prob) >= 0.5 and len(lead.x):
+        out.append(float(lead.x[0]))
+  except Exception:
+    pass
+  for name in ("leadOne", "leadTwo"):
+    try:
+      lead = getattr(radar_state, name)
+      if bool(lead.status) and abs(float(lead.yRel)) < 1.8:
+        out.append(float(lead.dRel) + RADAR_TO_CAMERA_M)
+    except Exception:
+      continue
+  return out
 
 
 # fuses camera and radar data for best lead detection

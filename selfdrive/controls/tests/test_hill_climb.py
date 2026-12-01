@@ -32,6 +32,7 @@ from openpilot.selfdrive.mapd.constants import (
   map_accel_a_ms2,
 )
 from openpilot.selfdrive.mapd.map_speed_policy import map_track_accel_ms2
+from openpilot.common.nap_params import params_keys_text
 
 
 UPHILL_RAD = math.radians(4.0)  # existing full-loop fixture; clearly above 2°
@@ -513,9 +514,8 @@ def test_settings_and_docs_wire_hill_climb():
   root = Path(__file__).resolve().parents[3]
   tici = (root / "selfdrive/ui/layouts/settings/driving_mannerisms.py").read_text()
   mici = (root / "selfdrive/ui/mici/layouts/settings/driving_mannerisms.py").read_text()
-  nap = (root / "selfdrive/ui/layouts/settings/nap.py").read_text()
   content = (root / "selfdrive/ui/layouts/settings/nap_content.py").read_text()
-  keys = (root / "common/params_keys.h").read_text()
+  keys = params_keys_text(root)
   planner = (root / "selfdrive/controls/lib/longitudinal_planner.py").read_text()
   docs = (root / "docs-nap/hypermile.md").read_text()
   readme = (root / "docs-nap/README.md").read_text()
@@ -526,7 +526,7 @@ def test_settings_and_docs_wire_hill_climb():
   assert "NAP_HYPERMILE_HILL_CLIMB" in tici
   assert "hill climb" in mici
   assert "NAP_HYPERMILE_HILL_CLIMB" in mici
-  assert "put_bool(NAP_HYPERMILE_HILL_CLIMB, True)" in nap
+  assert "put_bool(NAP_HYPERMILE_HILL_CLIMB, True)" in content
   assert "NAPHypermileHillClimb" in keys
   assert 'BOOL, "1"' in next(ln for ln in keys.splitlines() if '"NAPHypermileHillClimb"' in ln)
   assert "apply_hill_climb" in planner

@@ -157,7 +157,7 @@ MUTATIONS = (
   ),
   HistoricalMutation(
     name="rb-assist-default-on",
-    source_path="common/params_keys.h",
+    source_path="common/nap_params_keys.h",
     original=b'{"NAPRoundaboutAssist", {PERSISTENT, BOOL, "0"}}',
     replacement=b'{"NAPRoundaboutAssist", {PERSISTENT, BOOL, "1"}}',
     test_nodes=(
@@ -793,7 +793,7 @@ MUTATIONS += (
   ),
   HistoricalMutation(
     name="rb-latched-param-persists-across-drives",
-    source_path='common/params_keys.h',
+    source_path='common/nap_params_keys.h',
     original=b'{"NAPRoundaboutLatched", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}}',
     replacement=b'{"NAPRoundaboutLatched", {PERSISTENT, BOOL}}',
     test_nodes=(
@@ -1045,8 +1045,8 @@ MUTATIONS += (
   HistoricalMutation(
     name="rb-hold-decel-onset-back-to-200m",
     source_path="selfdrive/mapd/roundabout.py",
-    original=b'RB_DECEL_ONSET_M = 140.0\n',
-    replacement=b'RB_DECEL_ONSET_M = 200.0\n',
+    original=b'RB_ONSET_MIN_M = 140.0\n',
+    replacement=b'RB_ONSET_MIN_M = 200.0\n',
     test_nodes=(
       f"{RB_MAPD_TEST_PATH}::test_funnel_eases_speed",
       f"{RB_HOLD_TEST_PATH}::test_decel_onset_is_a_named_constant_near_the_ring",

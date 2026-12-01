@@ -10,6 +10,7 @@ import ast
 import re
 from pathlib import Path
 from typing import Any
+from openpilot.common.nap_params import params_keys_text
 
 MISSING = object()
 
@@ -658,6 +659,12 @@ class _Builder:
       if isinstance(title, str):
         self.section = title
       return
+    if name == "_build_speed_sign_items":
+      # Tici Speed Sign Reader submenu: keep its rows on the phone dash NAP panel.
+      fn = self.methods.get("_build_speed_sign_items")
+      if fn is not None:
+        self.build(fn)
+      return
     if name == "_build_radar_items":
       fn = self.methods.get("_build_radar_items")
       if fn is not None:
@@ -1022,11 +1029,10 @@ def _hotspot(root: Path) -> dict[str, Any]:
 
 
 def _param_types(root: Path) -> dict[str, str]:
-  path = root / "common" / "params_keys.h"
-  if not path.is_file():
+  if not (root / "common" / "params_keys.h").is_file():
     return {}
   types = {}
-  for name, body in re.findall(r'\{\s*"([A-Za-z0-9_]+)"\s*,\s*\{([^}]*)\}\s*\}', path.read_text(encoding="utf-8")):
+  for name, body in re.findall(r'\{\s*"([A-Za-z0-9_]+)"\s*,\s*\{([^}]*)\}\s*\}', params_keys_text(root)):
     if re.search(r"\bFLOAT\b", body):
       types[name] = "float"
     elif re.search(r"\bBOOL\b", body):

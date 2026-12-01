@@ -24,6 +24,7 @@ from openpilot.selfdrive.mapd.roundabout import (
   RoundaboutHint, roundabout_lateral_curvature_bias, roundabout_outer_curvature_bias,
   roundabout_outer_path_offset_m,
 )
+from openpilot.common.nap_params import params_keys_text
 
 ROOT = Path(__file__).resolve().parents[4]
 DT_MDL = 0.05
@@ -39,7 +40,7 @@ class _CP:
 # ---------- params / toggle ----------
 
 def test_params_default_on_and_offset_035():
-  keys = (ROOT / "common/params_keys.h").read_text()
+  keys = params_keys_text(ROOT)
   assert '{"NAPLatTurnGeom", {PERSISTENT, BOOL, "1"}}' in keys
   assert '{"NAPLatRefOffset", {PERSISTENT, FLOAT, "0.35"}}' in keys
   assert tg.REF_OFFSET_DEFAULT_M == 0.35
@@ -153,7 +154,7 @@ def test_rate_limit_holds_stock_then_slews_back():
   # slewed, not stepped
   assert np.max(np.abs(np.diff(outs))) <= tg.REDUCTION_SLEW_S_PER_S * DT_MDL + 1e-9
   # limiter releases: held 0.5 s, then back to full correction
-  for i in range(int(tg.RATE_LIMIT_HOLD_S / DT_MDL) - 1):
+  for _ in range(int(tg.RATE_LIMIT_HOLD_S / DT_MDL) - 1):
     c.update(enabled=True, stock_lookahead_s=STOCK, v_ego=6.0, ref_offset_m=0.35,
              lat_active=True, cmd_angle_deg=out_angle, out_angle_deg=out_angle)
     assert c.reduction_s == 0.0
@@ -270,7 +271,7 @@ def test_modeld_applies_only_to_model_action_lookahead():
 
 def test_lateral_maneuver_plan_bypasses_correction():
   src = (ROOT / "selfdrive/controls/controlsd.py").read_text()
-  assert ("    if self.sm.valid['lateralManeuverPlan']:\n"
+  assert ("    if self.sm.valid['lateralManeuverPlan']:\n" +
           "      model_or_plan_curvature = self.sm['lateralManeuverPlan'].desiredCurvature\n") in src
   assert "turn_geom.update" not in src
   assert "napLat" not in src
@@ -485,7 +486,7 @@ def _la(step, v, stock=STOCK, n=80, enabled=True):
 
 
 def test_turn_in_param_defaults_to_zero_int():
-  keys = (ROOT / "common/params_keys.h").read_text()
+  keys = params_keys_text(ROOT)
   assert '{"NAPTurnInDelay", {PERSISTENT, INT, "0"}}' in keys
   assert tg.PARAM_TURN_IN_DELAY == "NAPTurnInDelay"
   assert (tg.TURN_IN_STEP_MIN, tg.TURN_IN_STEP_MAX) == (-2, 3)

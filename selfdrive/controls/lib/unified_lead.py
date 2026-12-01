@@ -68,7 +68,12 @@ from __future__ import annotations
 
 import math
 
-from openpilot.selfdrive.controls.lib.crossing_vehicle import X2_ROOM_FRAC, X2_V_LEAD_MS, CrossingFollow
+from openpilot.selfdrive.controls.lib.crossing_vehicle import (
+  X2_ROOM_FRAC,
+  X2_V_LEAD_MS,
+  CrossingFollow,
+  crossing_stop_guard_active,
+)
 from openpilot.selfdrive.controls.lib.lead_leaving import CLEAR_MARGIN_M, EGO_HALF_WIDTH_M, LEAD_HALF_WIDTH_M
 
 # Same standstill gap long_mpc uses for the follow obstacle.
@@ -176,11 +181,29 @@ K_CATCH = 0.14                  # 1/s
 GAP_CATCH_A_ON = 0.15           # classic a_pd at which the rewrite is full
 GAP_CATCH_A_BOUND_LO = -0.10    # at or below this the bound is a real brake
 GAP_CATCH_A_BOUND_RAMP = 0.10
+# The bound handed to the soft law for the planned-approach ceiling: at or
+# above 0 the bound weight is 1, so that law applies in full. The ceiling
+# only lowers a positive command, so a real-brake bound still owns braking.
+CATCHUP_PLAN_A_BOUND = 0.0
 
 # Short headway: pull firmer below ~0.6 s even at small closing.
 SHORT_HW_S = 0.60
 SHORT_HW_BAND_S = 0.30
 SHORT_HW_A = 0.60
+# Minimum-headway floor. Setting 1 (0.70 s plus 6 m) sat inside the gap on a
+# -0.2 m/s² command while a slow close walked headway down to 0.47 s
+# (Oct 23 16:52 CR 31). Under the floor the command firms up gently while
+# still closing. The floor sits under the setpoint headway by a margin so
+# settled following at any setting is untouched. The kinematic intrusion
+# room is not shrunk: that turned fast deep closes into -3.5 m/s² stabs.
+HW_FLOOR_S = 0.90
+HW_FLOOR_MARGIN_S = 0.08
+HW_FLOOR_BAND_S = 0.20
+HW_FLOOR_A = 0.60
+HW_FLOOR_MIN_V = 5.0
+# Slow closes only. A fast close is the kinematic bound's job.
+HW_FLOOR_CLOSE_FADE_LO_MS = 2.0
+HW_FLOOR_CLOSE_FADE_HI_MS = 3.5
 
 # Pulling away near the gap: positive command compresses to a trickle.
 # The compression fades out once the slack is large (real catch-up).
@@ -523,6 +546,28 @@ def _short_headway(gap: float, v_ego: float, v_close: float) -> float:
   return -SHORT_HW_A * w * closing_w
 
 
+def headway_floor_s(v_ego: float, gap_set: float) -> float:
+  """Minimum time headway to hold: HW_FLOOR_S, never above the setpoint
+  headway less a margin."""
+  hw_set = float(gap_set) / max(float(v_ego), 1.0)
+  return max(0.0, min(HW_FLOOR_S, hw_set - HW_FLOOR_MARGIN_S))
+
+
+def _headway_floor_pull(gap: float, v_ego: float, v_close: float, gap_set: float) -> float:
+  """Gentle extra pull once headway is under the floor while still closing."""
+  v_e = float(v_ego)
+  if v_e < HW_FLOOR_MIN_V:
+    return 0.0
+  hw = float(gap) / v_e
+  w = _smooth01((headway_floor_s(v_e, gap_set) - hw) / HW_FLOOR_BAND_S)
+  if w <= 0.0:
+    return 0.0
+  closing_w = _smooth01((float(v_close) + 0.3) / 0.8)
+  closing_w *= 1.0 - _smooth01((float(v_close) - HW_FLOOR_CLOSE_FADE_LO_MS)
+                               / (HW_FLOOR_CLOSE_FADE_HI_MS - HW_FLOOR_CLOSE_FADE_LO_MS))
+  return -HW_FLOOR_A * w * closing_w
+
+
 def _depart_fade(y_rel: float, curvature: float, gap: float,
                  path_lat: float | None = None) -> float:
   """0 on the travel path, 1 when the lead has left it.
@@ -728,7 +773,8 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
   glide_keep = GLIDE_KEEP + (GLIDE_KEEP_INSIDE - GLIDE_KEEP) * _smooth01(-slack / GLIDE_GAP_M)
   keep = 1.0 - glide_keep * glide
   a_gv = (k_g * slack + k_v * v_err) * keep
-  a_gv += _short_headway(gap_f, v_e, v_close)
+  a_gv += min(_short_headway(gap_f, v_e, v_close),
+              _headway_floor_pull(gap_f, v_e, v_close, gap_set))
   a_pd = a_gv + k_a * a_l
 
   a_kin = _a_kin(slack, v_close, gap_f, v_e, t_follow, v_l)
@@ -756,13 +802,26 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
     a_bound_cmd = a_bound
   # Swap only the command's gap piece. The gate below still reads a_pd.
   a_gap_classic = (k_g * slack) * keep
+  a_pd_far = a_pd_cmd
   if not locked:
     a_gap = _far_gap_catchup_gap(a_gap_classic, slack, v_err, keep, a_pd, a_bound)
     a_pd_cmd = a_pd_cmd + (a_gap - a_gap_classic)
+    # The same soft closing law with no bound weight: the far approach the
+    # catch-up plans whatever the lead's accel reads (Nov 17 13:14:13 CST,
+    # aLeadK -0.06…-0.2 at 75 m handed the command back to k_g·slack).
+    a_gap_far = _far_gap_catchup_gap(a_gap_classic, slack, v_err, keep, a_pd, CATCHUP_PLAN_A_BOUND)
+    a_pd_far = a_pd_far + (a_gap_far - a_gap_classic)
   gate_w = KIN_GATE_MS + _kin_gate_widen(slack, a_pd, a_bound)
   gate = _smooth01(v_close / gate_w) if v_close > 0.0 else 0.0
   limited = min(a_pd_cmd, a_bound_cmd)
   a_cmd = ((1.0 - gate) * a_pd_cmd) + (gate * limited)
+  if a_cmd > 0.0 and a_pd_far < a_pd_cmd:
+    # Far catch-up is the planned approach, not a push: a positive command
+    # may not exceed the soft closing law's own command. It only ever
+    # removes catch-up accel, never below 0, and a braking command (a
+    # real-brake bound included) is left exactly as it is.
+    a_far = ((1.0 - gate) * a_pd_far) + (gate * min(a_pd_far, a_bound_cmd))
+    a_cmd = min(a_cmd, max(a_far, 0.0))
 
   # Pulling away near the gap: trickle, not a catch-up lunge.
   # A locked setpoint is the distance the driver asked to hold, so a
@@ -970,6 +1029,7 @@ class UnifiedLeadController:
     self._approach = ApproachInputs()
     self._cross = CrossingFollow()
     self.crossing_classified = False
+    self.crossing_stop_guard = False
     self._track_age = 0.0
     self._vrel_f: float | None = None  # v_lead - v_ego, positive opens
     self._pullaway = False
@@ -1110,6 +1170,17 @@ class UnifiedLeadController:
     if resume_w > 0.0:
       free = lead_free_accel(float(v_ego), v_ceiling, a_map, v_curve_cap)
       desired = (1.0 - resume_w) * float(desired) + resume_w * free
+    # Stop guard (Nov 17 13:14:54 CST, +1.08 m/s² toward a stopped car at
+    # 70→55 m). When a stop is physically needed and the crosser is not
+    # verified clearing, the crossing path may not brake less than that
+    # stop, nor command any positive accel. Acts on this frame, ahead of
+    # the filtered ease / handover weights.
+    self.crossing_stop_guard = False
+    if scale < 0.999 or resume_w > 0.0:
+      need = approach_physics_need(gap, v_ego, self._v_f, t_follow)
+      if crossing_stop_guard_active(need, model_prob, resume_w > 0.0, v_lat, self._cross.direction):
+        self.crossing_stop_guard = True
+        desired = min(float(desired), float(need), 0.0)
     if a_max is not None:
       desired = min(desired, float(a_max))
     if self._pullaway:

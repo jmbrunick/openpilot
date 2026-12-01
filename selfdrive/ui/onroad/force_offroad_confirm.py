@@ -90,11 +90,43 @@ class ForceOffroadConfirmDialog(ConfirmDialog):
 
 
 _dialog_open = False
+_dialog: "ForceOffroadConfirmDialog | None" = None
+_watch_installed = False
+
+
+def _watch_force_offroad_confirm() -> None:
+  """Close the comma dialog after an MCU answer.
+
+  C3X big_ui renders only the top nav widget. Once this dialog is pushed,
+  MainLayout._render stops, so the maybe_show call there never sees the
+  MCU's params. This tick still runs. It does not remove itself from the
+  tick list: that list is being iterated by the frame loop.
+  """
+  try:
+    maybe_show_force_offroad_confirm()
+  except Exception:
+    try:
+      from openpilot.common.swaglog import cloudlog
+      cloudlog.exception("force_offroad_confirm: nav tick failed")
+    except Exception:
+      pass
+
+
+def _start_watch() -> None:
+  global _watch_installed
+  if _watch_installed:
+    return
+  add = getattr(gui_app, "add_nav_stack_tick", None)
+  if add is None:
+    return
+  add(_watch_force_offroad_confirm)
+  _watch_installed = True
 
 
 def _on_result(result: DialogResult):
-  global _dialog_open
+  global _dialog_open, _dialog
   _dialog_open = False
+  _dialog = None
   params = Params()
   if result == DialogResult.CONFIRM:
     confirm_force_offroad(params)
@@ -104,11 +136,31 @@ def _on_result(result: DialogResult):
 
 def show_force_offroad_confirm() -> bool:
   """Push the dialog once. Returns True if it was shown this call."""
-  global _dialog_open
+  global _dialog_open, _dialog
   if _dialog_open:
     return False
   _dialog_open = True
-  gui_app.push_widget(ForceOffroadConfirmDialog(callback=_on_result))
+  _dialog = ForceOffroadConfirmDialog(callback=_on_result)
+  gui_app.push_widget(_dialog)
+  _start_watch()
+  return True
+
+
+def dismiss_force_offroad_confirm() -> bool:
+  """Close the dialog without answering: it was answered elsewhere (MCU / nap_dash).
+
+  The params already hold the answer; running the callback again would
+  re-write them (or, for No, cancel a Yes). Returns True if it was closed.
+  """
+  global _dialog_open, _dialog
+  if not _dialog_open:
+    return False
+  dlg = _dialog
+  _dialog_open = False
+  _dialog = None
+  stack = getattr(gui_app, "_nav_stack", None)
+  if dlg is not None and stack is not None and dlg in stack:
+    gui_app.pop_widget(stack.index(dlg))
   return True
 
 
@@ -145,10 +197,14 @@ def maybe_show_force_offroad_confirm(params=None, started: bool | None = None, c
   force = bool(params.get_bool(PARAM))
   confirmed = bool(params.get_bool(CONFIRMED_PARAM))
   if not force:
+    # No on the MCU (or toggle off) while the comma dialog is still up.
+    dismiss_force_offroad_confirm()
     if confirmed or params.get_bool(HANDOFF_READY_PARAM):
       apply_force_offroad_toggle(params, False, started=False)
     return False
   if not needs_driver_confirm(force, confirmed, started):
+    # Yes on the MCU already wrote NAPForceOffroadConfirmed: one prompt per action.
+    dismiss_force_offroad_confirm()
     return False
   if not _drive_and_moving(car_state):
     confirm_force_offroad(params)

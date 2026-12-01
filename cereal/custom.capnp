@@ -22,7 +22,7 @@ struct LiveMapDataNAP @0x81c2f05a394cf4af {
   roadName @7 :Text;
   highway @8 :Text;
   wayId @9 :UInt64;
-  source @10 :Text;                  # "osm"
+  source @10 :Text;                  # "sign" | "tesla" | "tesla_learned" | "osm" | "osm_default"
   dbLoaded @11 :Bool;
   matchDistance @12 :Float32;        # m, distance to matched way
   onRoundabout @13 :Bool;
@@ -30,6 +30,23 @@ struct LiveMapDataNAP @0x81c2f05a394cf4af {
   roundaboutDistance @15 :Float32;   # m to circulating way; 0 if on
   roundaboutSpeedLimit @16 :Float32; # m/s, OSM maxspeed on the RB way
   roundaboutWayId @17 :UInt64;
+  # Tesla Pre-AP map limit (NAPTeslaLimitEnable or NAPTeslaLimitPrimary). CAN bus 0. Raw values:
+  # speedLimit / source carry the Tesla-first choice; these stay the plain debounced reads.
+  teslaBaseMph @18 :Int16;           # 0x238 mux 3 base map limit, debounced (3 s, conf >= 90); 0 = unknown
+  teslaMppMph @19 :Int16;            # 0x2F8 MPP limit, display only, never confirms; 0 = unknown
+  teslaConf @20 :Int16;              # 0x238 UI_splineLocConfidence (latest)
+  teslaValid @21 :Bool;              # teslaBaseMph is debounced and fresh
+  osmRawMph @22 :Int16;              # tagged OSM limit before any sign override; 0 = unknown / estimated
+  autoConfirmSeq @23 :UInt32;        # +1 per auto-confirmed sign override mapd stored
+  reviewFlag @24 :Bool;              # true only on the tick a review flag line was written
+  reviewReason @25 :Text;            # reason of that flag ("" otherwise)
+  # Speed-sign Temp (mapd/temp_limit.py): this drive only, never saved.
+  # While tempActive, speedLimit = tempMph and source = "temp".
+  tempActive @26 :Bool;
+  tempMph @27 :Int16;
+  tempEndReason @28 :Text;           # why the last Temp ended: sign / map / road / clear ("" = none yet)
+  tempEndSeq @29 :UInt32;            # +1 each time a Temp ends (UI shows the reason briefly)
+  tempNoCueM @30 :Float32;           # m driven since the last construction cue (ends at 5000)
 }
 
 # NAP on-drive MUTCD camera speed-sign sample. Display/log only. mph in the field name.
@@ -38,7 +55,26 @@ struct LiveSpeedSignNAP @0xaedffd8f31e7b55d {
   conf @1 :Float32;
   valid @2 :Bool;         # live detection including HUD hold
   weightsMissing @3 :Bool; # ONNX failed to load; HUD shows NO WT, never a fake mph
-  detectPaused @4 :Bool;   # OP commanding actuators — YOLO skipped; HUD shows WAIT (not cereal-unknown)
+  detectPaused @4 :Bool;   # HUD WAIT if set. Engaged detect leaves this false.
+  # Where the last confirmed sign stands (GPS at the photo + box geometry).
+  # Log only; signSeq increments per new placement, 0 = none yet.
+  signSeq @5 :UInt32;
+  signLat @6 :Float64;
+  signLon @7 :Float64;
+  signHeading @8 :Float32;  # deg, vehicle GPS bearing at the photo
+  signSigmaM @9 :Float32;   # 1-sigma position uncertainty, m
+  signRangeM @10 :Float32;  # forward range at the read, m
+  signPx @11 :Float32;      # read box height, px
+  signMph @12 :Int16;
+  # v2.3 confirm prompt. mph above is the last Yes-confirmed plate; an agreed
+  # read only proposes. The plate changes when the driver taps Yes.
+  proposedMph @13 :Int16;      # 0 = no prompt
+  proposedConf @14 :Float32;
+  proposedSeq @15 :UInt32;
+  proposedWayId @16 :UInt64;   # mapd way matched when the sign was READ
+  proposedHeading @17 :Float32; # GPS bearing at the read, deg
+  proposedLat @18 :Float64;    # car GPS at the read
+  proposedLon @19 :Float64;
 }
 
 # NAP radar cone-line sample. Log only. Does not steer.
@@ -60,7 +96,15 @@ struct ConeLineNAP @0xf35cc4560bbf6ec2 {
   barrier @8 :Bool;          # continuous guardrail / barrier, not a cone line
   parked @9 :Bool;           # short wide cluster rejected as a parked car
   spanM @10 :Float32;
-  wouldSteer @11 :Float32;   # m, +right; proposed offset away from the line, |v| <= 0.4. Not applied.
+  wouldSteer @11 :Float32;   # m, +right; in-lane cone shift (corridor midpoint / away from one line), |v| <= 1.0
+  # Oct 14 corridor: both sides tracked at once.
+  leftActive @12 :Bool;
+  leftClear @13 :Float32;    # m from path centre to the nearest left post, 0 when none
+  rightActive @14 :Bool;
+  rightClear @15 :Float32;   # m from path centre to the nearest right post, 0 when none
+  corridor @16 :Bool;        # both sides active; wouldSteer aims at the midpoint
+  marginM @17 :Float32;      # smallest clearance to a tracked line after wouldSteer
+  releasing @18 :Bool;       # corridor ended; wouldSteer easing to 0 (applied while easing)
 }
 
 # NAP in-path / roadside obstacle sample. Log only, plus an animal/person
@@ -159,12 +203,50 @@ struct PathObstacleVisionNAP @0x80ae746ee2596b11 {
   # light: crop is headlights or taillights. no_solid: nothing solid in
   # the crop and no model lead. beyond_60: farther than low-beam range.
   driveOverReason @19 :Text;
+  # Oct 14 path-object response: geometry of the same track, so consumers
+  # (controlsd avoid, planner brake log) need only this vision-confirmed message.
+  rangeM @20 :Float32;       # m, camera frame
+  lateral @21 :Float32;      # m, path-relative centre, +right
+  spanM @22 :Float32;        # m, lateral span of the cluster
+  vRel @23 :Float32;         # m/s, radar longitudinal relative
 }
 
-struct CustomReserved5 @0xa5cd762cd951a455 {
+# NAP other-sign reader (NAPSignOthers). Display / log only: nothing here
+# feeds planning or longitudinal control. Stop confirmations are cross-checked
+# against the driving model's own stop plan (modelV2 velocity), never sent on.
+struct OtherSignsNAP @0xa5cd762cd951a455 {
+  enabled @0 :Bool;          # NAPSignOthers on
+  readerMissing @1 :Bool;    # no other_signs.onnx installed; family reads are no-ops
+  family @2 :Text;           # stop, yield, do_not_enter, school, railroad, curve, or ""
+  conf @3 :Float32;
+  trackId @4 :UInt32;
+  hud @5 :Bool;              # passes the per-family HUD rule
+  confirmed @6 :Bool;        # passes the per-family confirmation (log) rule
+  reads @7 :UInt8;           # agreeing reads on this track
+  modelStopPlan @8 :Bool;    # modelV2 plan slows to a stop (stop cross-check)
+  detail @9 :Text;           # e.g. curve direction "left"/"right"
 }
 
-struct CustomReserved6 @0xf98d843bfd7004a3 {
+# NAP stoplight-green chime (selfdrive/stoplightd). Camera only, never
+# brakes, steers, or changes engagement. Published at ~4 Hz while stopped
+# in Drive, 1 Hz otherwise. soundd plays the ding on chime; the HUD shows
+# the red flag and a short green flash. Same type id as the old empty
+# CustomReserved6.
+struct StoplightNAP @0xf98d843bfd7004a3 {
+  enabled @0 :Bool;          # NAPStoplightChime
+  gated @1 :Bool;            # stopped in Drive; the camera is only read while true
+  redLight @2 :Bool;         # a confirmed red signal lamp is lit ahead
+  green @3 :Bool;            # red -> green seen at this stop (cleared when the car moves)
+  chime @4 :Bool;            # true on the one message where the ding fires
+  chimeCount @5 :UInt32;     # +1 per ding this drive
+  redCount @6 :UInt8;        # red lamps that passed the lamp test this frame
+  greenCount @7 :UInt8;
+  redX @8 :Float32;          # full-res px of the lit red (-1 when none)
+  redY @9 :Float32;
+  reason @10 :Text;          # chime pairing, e.g. "red(1406,233)->green(1404,306)"
+  frameReason @11 :Text;     # "" when a frame was scored; no_connection / no_frame / stale_frame / budget
+  scanMs @12 :Float32;       # detector time for this frame
+  speed @13 :Float32;        # m/s, livePose speed the gate used
 }
 
 struct CustomReserved7 @0xb86e6369214c01c8 {
