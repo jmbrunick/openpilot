@@ -67,6 +67,7 @@ jobs:
           selfdrive/controls/tests/test_unified_lead.py \
           selfdrive/controls/tests/test_farm_cutin_follow.py \
           selfdrive/controls/tests/test_crossing_vehicle.py \
+          selfdrive/controls/tests/test_crossing_stopped_guard.py \
           selfdrive/controls/tests/test_gap_lock_gesture.py \
           selfdrive/controls/tests/test_gap_lock_latch.py \
           selfdrive/controls/tests/test_unified_far_gap_gate.py \
@@ -75,6 +76,7 @@ jobs:
           selfdrive/controls/tests/test_curve_preview.py \
           selfdrive/controls/tests/test_curve_follow.py \
           selfdrive/controls/tests/test_curve_follow_planner.py \
+          selfdrive/controls/tests/test_curve_follow_replay.py \
           selfdrive/controls/tests/test_sight_cap_planner.py \
           selfdrive/controls/tests/test_sight_cap_replay.py \
           selfdrive/controls/tests/test_model_sight.py \

@@ -544,7 +544,8 @@ def test_driving_mannerisms_submenu_wires_params():
   nap = (root / "selfdrive/ui/layouts/settings/nap.py").read_text()
   nap_mici = (root / "selfdrive/ui/mici/layouts/settings/nap.py").read_text()
   for src in (tici, mici):
-    for key in ("ADAPTIVE_ACCEL", "FOLLOW_DISTANCE", "NAP_DRIVER_LAT_HANDOFF", "NAP_ONE_PEDAL_LONG", "NAP_HYPERMILE", "NAP_HYPERMILE_STEP_DOWN", "NAPMapSpeedAccel"):
+    for key in ("ADAPTIVE_ACCEL", "FOLLOW_DISTANCE", "NAP_DRIVER_LAT_HANDOFF", "NAP_ONE_PEDAL_LONG",
+                "NAP_HYPERMILE", "NAP_HYPERMILE_STEP_DOWN", "NAPMapSpeedAccel"):
       assert key in src
   content = (root / "selfdrive/ui/layouts/settings/nap_content.py").read_text()
   assert "Hypermile" in tici
@@ -602,10 +603,11 @@ def test_driving_mannerisms_submenu_wires_params():
   assert "_close_driving_mannerisms" in nap
   assert 'self._page = "driving_mannerisms"' in nap
   assert "self._driving_mannerisms_page.render" in nap
-  assert "NAP_DM_SIMULATE_LOOKING" in nap
-  assert "put_bool(NAP_DM_SIMULATE_LOOKING, True)" in nap
-  assert "NAP_DM_FALSE_ALERT_IGNORE" in nap
-  assert "put_bool(NAP_DM_FALSE_ALERT_IGNORE, False)" in nap
+  defaults = (root / "selfdrive/ui/layouts/settings/nap_content.py").read_text()
+  assert "def apply_nap_factory_defaults" in defaults
+  assert "apply_nap_factory_defaults(self._params)" in nap
+  assert "put_bool(NAP_DM_SIMULATE_LOOKING, True)" in defaults
+  assert "put_bool(NAP_DM_FALSE_ALERT_IGNORE, False)" in defaults
   keys = params_keys_text(root)
   assert "NAPDmSimulateLooking" in keys
   assert "NAPDmFalseAlertIgnore" in keys
@@ -885,3 +887,24 @@ def test_default_drop_no_harder_than_half():
       assert (cap - new) / 0.05 <= DEFAULT_DROP_A_MS2 + 1e-9
     cap = new
   assert cap > 30 * _MPH
+
+
+def test_follow_posted_5mph_drop_is_not_a_stalk_step():
+  """Oct 23 US 59: confirmed 60 -> map 55. The decrease writes no pedal, so
+  pedal_speed still reads 60 next frame. That 5 mph gap must not arm sticky."""
+  from openpilot.common.constants import CV
+  from openpilot.selfdrive.mapd.map_speed_policy import MapCruiseHold, decide_map_cruise, MODE_FOLLOW
+  h = MapCruiseHold()
+  k60, k55 = 60 * CV.MPH_TO_KPH, 55 * CV.MPH_TO_KPH
+  kw = dict(engaged=True, mode=MODE_FOLLOW, raw_kph=k60, now=0.0, traveled_kph=k60, long_active=True)
+  decide_map_cruise(h, posted_kph=k60, engage_rising=True, **kw)
+  decide_map_cruise(h, posted_kph=k60, engage_rising=False, **kw)
+  d = decide_map_cruise(h, posted_kph=k55, engage_rising=False, **kw)
+  assert not d.sticky and d.seed_kph is None
+  for _ in range(5):
+    d = decide_map_cruise(h, posted_kph=k55, engage_rising=False, **kw)
+    assert not d.sticky and d.seed_kph is None
+  assert h.sticky_set_kph is None
+  # A real stalk press afterwards still counts.
+  d = decide_map_cruise(h, posted_kph=k55, engage_rising=False, **{**kw, "raw_kph": k60 - 5 * CV.MPH_TO_KPH})
+  assert d.seed_kph is not None
