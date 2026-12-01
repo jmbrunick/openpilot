@@ -22,6 +22,7 @@ import math
 from collections import deque
 from dataclasses import dataclass
 
+from openpilot.common import nap_release
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib import roundabout_ring_hold as RH
 from openpilot.selfdrive.controls.lib.roundabout_ring_log import LOG_RAW_X, _interp_xy, raw_ring_summary  # noqa: F401
@@ -821,7 +822,7 @@ class RoundaboutAssist:
     Oct 13: also set whenever the map says we are on a roundabout, assist on
     or off, so the exit blinker in a ring never arms an automatic lane change.
     """
-    latched = bool(self.latched or on_ring)
+    latched = bool(self.latched or (on_ring and nap_release.RING_EXIT_GATE_ENABLED))
     if latched == self._latched_param:
       return
     self._latched_param = latched

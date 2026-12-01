@@ -88,3 +88,22 @@ def pytest_collection_modifyitems(config, items):
       class_property_name = item.get_closest_marker('xdist_group_class_property').args[0]
       class_property_value = getattr(item.cls, class_property_name)
       item.add_marker(pytest.mark.xdist_group(class_property_value))
+
+# nap-release keeps the newer roundabout work (#346, #347, #314, #323, #307) switched off
+# in common/nap_release.py. The tests for that code exercise it with the switches lifted;
+# selfdrive/test/test_nap_release.py is the one place that sees the release (off) state.
+NAP_RELEASE_ROUNDABOUT_FLAGS = (
+  "TRUNK_RING_ENABLED", "RING_EXIT_HOLD_ENABLED", "RING_SPEED_ONSET_ENABLED",
+  "RING_EXIT_GATE_ENABLED", "RING_MAP_V4_ENABLED",
+)
+
+
+@pytest.fixture(scope="function", autouse=True)
+def nap_release_roundabout_switches_lifted(request, monkeypatch):
+  if request.module.__name__.rsplit(".", 1)[-1] == "test_nap_release":
+    yield
+    return
+  from openpilot.common import nap_release
+  for flag in NAP_RELEASE_ROUNDABOUT_FLAGS:
+    monkeypatch.setattr(nap_release, flag, True)
+  yield

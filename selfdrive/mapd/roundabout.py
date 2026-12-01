@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from openpilot.common import nap_release
 from openpilot.common.constants import CV
 from openpilot.selfdrive.mapd.constants import LOOKAHEAD_NORMAL
 
@@ -105,8 +106,8 @@ class RoundaboutHint:
 
 def rb_decel_onset_m(v_ego_ms: float | None, v_ring_ms: float | None = None) -> float:
   """Distance before the ring to start easing: (v² − v_ring²)/(2·0.7) + RB_ONSET_MARGIN_M, 140–450 m."""
-  if v_ego_ms is None:
-    return RB_ONSET_MIN_M
+  if v_ego_ms is None or not nap_release.RING_SPEED_ONSET_ENABLED:
+    return RB_ONSET_MIN_M  # nap-release: fixed onset (the speed-based onset is off)
   vr = RB_V_MIN_MS if v_ring_ms is None else float(v_ring_ms)
   v = max(float(v_ego_ms), 0.0)
   d = max(0.0, v * v - vr * vr) / (2.0 * RB_ONSET_A_MS2) + RB_ONSET_MARGIN_M
@@ -209,8 +210,8 @@ def roundabout_ease_v_ms(
   if not roundabout_hint_active(hint):
     return None
   target = roundabout_target_ms(hint.speed_limit_ms)
-  if hint.on_roundabout or float(hint.distance_m) <= 0.0:
-    return target
+  if hint.on_roundabout or float(hint.distance_m) <= 0.0 or not nap_release.RING_SPEED_ONSET_ENABLED:
+    return target  # nap-release: flat ring target, no speed-based MAX ramp
   # Oct 11: smooth MAX ramp down the 0.7 m/s² profile (no 35->18 step).
   return rb_profile_v_ms(hint.distance_m, target)
 
@@ -232,6 +233,13 @@ def roundabout_decel_ms2(hint: RoundaboutHint | None, v_ego_ms: float) -> float 
     d = max(float(hint.distance_m), RB_DECEL_D_MIN_M)
   if v0 <= target + RB_NEAR_SPEED_MS:
     return 0.0
+  if not nap_release.RING_SPEED_ONSET_ENABLED:
+    # nap-release: the pre-#314 law (-2.0 floor, no profile buffer, Willmar floor from 40 mph).
+    a_kin = (target * target - v0 * v0) / (2.0 * d)
+    a = max(-2.0, min(0.0, a_kin))
+    if v0 >= RB_A_FLOOR_V_MS:
+      a = min(a, RB_A_FLOOR_MS2)
+    return a
   if not hint.on_roundabout and float(hint.distance_m) > 0.0:
     d = max(d - RB_PROFILE_BUFFER_M, RB_DECEL_D_MIN_M)
   a_kin = (target * target - v0 * v0) / (2.0 * d)
@@ -300,8 +308,8 @@ class RingExitGate:
 
   def update(self, hint: RoundaboutHint | None, right_blinker: bool, curvature: float | None,
              dt: float) -> bool:
-    if hint is None or not (hint.on_roundabout or hint.approaching):
-      self.reset()
+    if hint is None or not (hint.on_roundabout or hint.approaching) or not nap_release.RING_EXIT_GATE_ENABLED:
+      self.reset()  # nap-release: no blinker exit gate; MAX restores once the ring hint clears
       return False
     way = int(getattr(hint, "way_id", 0) or 0)
     if way and self._way and way != self._way:

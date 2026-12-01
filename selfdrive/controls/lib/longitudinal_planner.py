@@ -6,6 +6,7 @@ import numpy as np
 
 import cereal.messaging as messaging
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
+from openpilot.common import nap_release
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
@@ -589,6 +590,8 @@ class LongitudinalPlanner:
     if rb_v is not None:
       a_jl_prev = float(getattr(self, "_rb_a_jl", 0.0))
       a_rb_jl = max(float(a_rb_plan), a_jl_prev - RB_DECEL_JERK_MS3 * self.dt)
+      if not nap_release.RING_SPEED_ONSET_ENABLED:
+        a_rb_jl = float(a_rb_plan)  # nap-release: no onset jerk limit
       self._rb_a_jl = a_rb_jl
       output_a_target = min(float(output_a_target), a_rb_jl)
     else:

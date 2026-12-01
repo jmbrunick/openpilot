@@ -18,6 +18,7 @@ import struct
 import time
 from dataclasses import dataclass, replace
 
+from openpilot.common import nap_release
 from openpilot.common.constants import CV
 from openpilot.selfdrive.mapd.constants import (
   HEADING_ALIGN_DEG,
@@ -1053,7 +1054,9 @@ class OsmSpeedLimitDB:
         continue
       east_m, north_m, dist = _closest_xy_on_polyline(float(lat), float(lon), coords)
       way_id = int(row["way_id"])
-      latched = way_id == getattr(self, "_rb_latch_way", 0)
+      if way_id < 0 and not nap_release.RING_MAP_V4_ENABLED:
+        continue  # nap-release: synthetic mini-roundabout rings (#307) are ignored
+      latched = way_id == getattr(self, "_rb_latch_way", 0) and nap_release.RING_SPEED_ONSET_ENABLED
       if dist > (RB_FUNNEL_M if latched else rb_decel_onset_m(v_ego_ms)):
         continue
       if bearing_deg is not None and dist > RB_ON_WAY_M:

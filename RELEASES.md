@@ -7,7 +7,11 @@ nap-release takes the nap-dev Dec 1 sync tree (nap-alpha without curve glide and
   * speed sign reader: speedsignd isn't started; Logger, Other Signs, Auto-Confirm, weights and Install weights are hidden (tici and mici); no SIGN plate. The Tesla/OSM speed-limit source rows stay.
   * Roundabout Steering Assist: forced off, toggle hidden (tici and mici)
   * curve follow: forced off (NAPCurveFollow ignored)
+  * newer roundabout work (each its own switch, all off): trunk-road ring detection (#346), no braking once leaving the ring (#347), speed-based slow-down start and its softer profile (#314), the blinker exit gate with the 1.75 mph/s MAX restore and ring-latched lane-change block (the roundabout part of #323), and the v5 map pack's mini rings and ring advisory speeds (#307). There are no toggles for these.
   * log-only extras: cone-line wouldSteer logged as 0, sight-distance cap (#306) off, camera cone confirm (#303) off, obstacle brake log (#330) off
+* **Kept on release as before:** roundabout yield (#290), MAX restore once the ring hint clears (#289), the map ring speed ease at a fixed 140 m start, NAP Dash, Force Offroad, and #323's curve and map-limit fixes.
+* **New on release:** cone and obstacle steering (#322, #327, #328, #329).
+* **Map pack caveat (#307):** release's Download US Maps reads nap-dev's v5 index, so ring advisory speeds and mini-ring rows are baked into the downloaded pack. Release code ignores them, but the pack data isn't different.
 * **Not on nap-dev or release at all:** curve glide (#409/#411/#413) and cone_avoid (#359) stay nap-alpha only.
 
 nap-release promotion from nap-dev 112907e9 (2026-10-10)

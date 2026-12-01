@@ -20,6 +20,7 @@ import json
 import math
 from dataclasses import dataclass, field
 
+from openpilot.common import nap_release
 from openpilot.selfdrive.mapd.speed_limit import parse_maxspeed
 
 EARTH_R = 6371000.0
@@ -138,7 +139,7 @@ def roundabout_rows(ways: list[dict], keep_m: float = APPROACH_KEEP_M) -> list[d
 def _row(w: dict, role: str, coords: list[tuple[float, float]]) -> dict:
   tags = w.get("tags") or {}
   ms = parse_maxspeed(tags.get("maxspeed")) or parse_maxspeed(tags.get("maxspeed:forward")) or 0.0
-  if role == ROLE_RING:
+  if role == ROLE_RING and nap_release.RING_MAP_V4_ENABLED:
     # Advisory ring speed (yellow plate) wins when it is lower than the posted limit.
     adv = parse_maxspeed(tags.get("maxspeed:advisory")) or 0.0
     if adv > 0.5:

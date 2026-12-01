@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import math
 
+from openpilot.common import nap_release
+
 EXIT_OUT_M = 3.0
 EXIT_MAX_ANGLE_DEG = 50.0
 _EARTH_R = 6371000.0
@@ -34,7 +36,7 @@ def ring_center_radius(coords) -> tuple[float, float, float] | None:
 
 
 def leaving_ring(lat: float, lon: float, bearing_deg: float | None, coords) -> bool:
-  if bearing_deg is None:
+  if bearing_deg is None or not nap_release.RING_EXIT_HOLD_ENABLED:
     return False
   c = ring_center_radius(coords)
   if c is None:
@@ -84,8 +86,8 @@ class RingExitHold:
 
     True = the car is leaving the ring: do not brake for it.
     """
-    if not ring_active:
-      self.reset()
+    if not ring_active or not nap_release.RING_EXIT_HOLD_ENABLED:
+      self.reset()  # nap-release: off
       return False
     if self.holding:
       return True

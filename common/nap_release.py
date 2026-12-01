@@ -24,3 +24,24 @@ LOG_ONLY_EXTRAS = not NAP_RELEASE
 # It is untuned for active use (see curve_follow_eval). CurveMaxHold in card
 # keeps handling bends exactly as before (it only steps aside in active mode).
 CURVE_FOLLOW_ENABLED = not NAP_RELEASE
+
+# Newer roundabout work (Dec 1: not on release until Justin says). Release keeps
+# what it had before the Dec 1 sync: roundabout yield (#290), MAX restore when
+# the ring hint clears (#289) and the map ring speed ease at the fixed 140 m
+# onset. Each flag turns one piece off in code, with the old behavior in place.
+#  #346 trunk-road ring detection: motorway AND trunk rings stay suppressed.
+TRUNK_RING_ENABLED = not NAP_RELEASE
+#  #347 stop braking once the car is leaving the ring (RingExitHold, leaving_ring).
+RING_EXIT_HOLD_ENABLED = not NAP_RELEASE
+#  #314 speed-based slow-down start + #323's retune of it: fixed 140 m onset, flat
+#  ring target, -2.0 decel floor, no jerk limit, old exit-restore target.
+RING_SPEED_ONSET_ENABLED = not NAP_RELEASE
+#  #323 roundabout parts: right-blinker exit gate, 1.75 mph/s restore rate, and the
+#  ring-latched flag that blocks ALC tips on the ring. Release restores MAX only
+#  once the ring hint clears (#289).
+RING_EXIT_GATE_ENABLED = not NAP_RELEASE
+#  #307 roundabout map pack parts: synthetic mini-roundabout rings are ignored and
+#  ring advisory speeds are not merged on Refresh maps. (The v5 pack itself still
+#  carries them; see RELEASES.md.)
+RING_MAP_V4_ENABLED = not NAP_RELEASE
+

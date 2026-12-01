@@ -9,6 +9,7 @@ import cereal.messaging as messaging
 from cereal import car, log
 
 from opendbc.car.common.conversions import Conversions as CV
+from openpilot.common import nap_release
 from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper
 from openpilot.common.swaglog import cloudlog, ForwardingHandler
@@ -121,6 +122,12 @@ def _ring_exit_target_ms(hold, lim, posted_kph, detect_v_ms: float | None = None
   """
   if hold.sticky_set_kph is None and lim is not None and float(lim) > 0.0:
     return float(lim)
+  if not nap_release.RING_SPEED_ONSET_ENABLED:
+    # nap-release: the pre-#314 target (posted limit, else the pre-ring set).
+    for val in (hold.sticky_set_kph, hold.held_max_kph, hold.policy_kph, posted_kph):
+      if val is not None and float(val) > 0.0:
+        return float(val) * CV.KPH_TO_MS
+    return None
   for val in (hold.sticky_set_kph, hold.held_max_kph):
     if val is not None and float(val) > 0.0:
       return float(val) * CV.KPH_TO_MS
@@ -648,6 +655,8 @@ class Car:
         target_ms, floor_ms, self._map_speed_lookahead, self._map_speed_accel,
       )
       self._rb_restoring = True
+      if not nap_release.RING_EXIT_GATE_ENABLED:
+        self._rb_restoring = False  # nap-release: no 1.75 mph/s ring-exit restore rate
     # Write engage/posted/stalk seed, or when HUD MAX rose. Never write
     # the same sticky MAX every frame. Pause still writes a rebase /
     # resume seed onto pedal_speed so one SET keeps the held MAX.

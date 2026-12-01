@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import math
 
+from openpilot.common import nap_release
+
 MOTORWAY = frozenset({"motorway", "motorway_link"})
 TRUNK = frozenset({"trunk", "trunk_link"})
 RING_TOUCH_M = 20.0
@@ -34,6 +36,10 @@ GATE_BLOCK = 2
 
 def trunk_ring_gate(current_highway: str | None) -> int:
   hw = (current_highway or "").strip().lower()
+  if not nap_release.TRUNK_RING_ENABLED:
+    # nap-release: the pre-#346 rule, every motorway and trunk match drops ring hints.
+    from openpilot.selfdrive.mapd.roundabout import roundabout_suppressed_for_highway
+    return GATE_BLOCK if roundabout_suppressed_for_highway(hw) else GATE_OPEN
   if hw in MOTORWAY:
     return GATE_BLOCK
   if hw in TRUNK:
