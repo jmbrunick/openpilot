@@ -94,6 +94,10 @@ LOG_PREFIX = "sightcap "
 
 
 def read_sight_cap_mode(params) -> int:
+  # nap-release: log-only extras are off, so the sight cap never runs there.
+  from openpilot.common import nap_release
+  if not nap_release.LOG_ONLY_EXTRAS:
+    return MODE_OFF
   try:
     mode = int(params.get(PARAM_KEY, return_default=True))
   except Exception:

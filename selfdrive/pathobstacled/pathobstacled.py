@@ -12,6 +12,7 @@ import math
 import os
 import time
 from dataclasses import replace
+from openpilot.common import nap_release
 
 from openpilot.selfdrive.pathobstacled.cone_cam import (
   BUDGET_S as CONE_BUDGET_S,
@@ -892,8 +893,8 @@ def _run() -> None:
       except Exception:
         continue
     cone = _latest_body(messaging, cone_sock)
-    if cone is None:
-      continue
+    if cone is None or not nap_release.LOG_ONLY_EXTRAS:
+      continue  # nap-release: the log-only camera cone confirm (#303) is off
     try:
       event = on_cone(helper, cone, time.monotonic(), driving_model)
       if event is not None:

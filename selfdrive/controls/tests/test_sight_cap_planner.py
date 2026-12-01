@@ -7,6 +7,15 @@ from openpilot.selfdrive.controls.lib import longitudinal_planner as lp
 from openpilot.selfdrive.controls.tests.test_curve_preview import _set_model_path
 from openpilot.selfdrive.controls.tests.test_unified_lead_planner import _own_lead, _planner
 
+
+@pytest.fixture(autouse=True)
+def _log_only_extras_enabled(monkeypatch):
+  """These tests exercise the log-only code itself; nap-release turns it off
+  (common/nap_release.LOG_ONLY_EXTRAS, covered by test_nap_release)."""
+  from openpilot.common import nap_release
+  monkeypatch.setattr(nap_release, "LOG_ONLY_EXTRAS", True)
+
+
 DT = 0.05
 BEND = (120.0, 60.0, 1.0 / 45.0)
 

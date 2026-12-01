@@ -1,4 +1,5 @@
 """mici NAP submenu: Driving Mannerisms controls."""
+from openpilot.common.nap_release import ROUNDABOUT_ASSIST_ENABLED
 from openpilot.common.params import Params
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets.scroller import NavScroller
@@ -93,6 +94,8 @@ class DrivingMannerismsLayoutMici(NavScroller):
 
     roundabout = BigParamControl("roundabout steering", NAP_ROUNDABOUT_ASSIST)
     roundabout.set_value("Off — GPS blend on a mapped ring")
+    # nap-release: Roundabout Steering Assist is forced off and not offered.
+    roundabout.set_visible(lambda: ROUNDABOUT_ASSIST_ENABLED)
 
     lat_handoff = BigParamControl("soft lateral handoff", NAP_DRIVER_LAT_HANDOFF)
     lat_handoff.set_value("On — free-wheel yield; Off if false-yield")

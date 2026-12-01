@@ -4,6 +4,15 @@ from types import SimpleNamespace
 
 import pytest
 
+
+@pytest.fixture(autouse=True)
+def _log_only_extras_enabled(monkeypatch):
+  """These tests exercise the log-only code itself; nap-release turns it off
+  (common/nap_release.LOG_ONLY_EXTRAS, covered by test_nap_release)."""
+  from openpilot.common import nap_release
+  monkeypatch.setattr(nap_release, "LOG_ONLY_EXTRAS", True)
+
+
 ROOT = Path(__file__).resolve().parents[4]
 
 

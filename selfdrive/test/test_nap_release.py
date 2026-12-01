@@ -42,8 +42,16 @@ def test_speedsignd_never_starts_even_with_the_param_on():
 def test_speed_sign_ui_is_hidden_but_schema_and_package_stay():
   tici = (ROOT / "selfdrive/ui/layouts/settings/nap.py").read_text()
   mici = (ROOT / "selfdrive/ui/mici/layouts/settings/nap.py").read_text()
-  assert "if not SPEED_SIGN_ENABLED:" in tici and "del self._main_items[_speed_sign_start:]" in tici
+  assert "if not SPEED_SIGN_ENABLED:" in tici
+  assert "(NAP_SPEED_SIGN_LOG, NAP_SIGN_OTHERS, NAP_SIGN_AUTO_CONFIRM)" in tici
+  assert "self._speed_sign_items[:] = [it for it in self._speed_sign_items if id(it) not in hidden]" in tici
   assert "if SPEED_SIGN_ENABLED else []" in mici
+  mici_rows = mici.split("speed_sign_rows = [", 1)[1].split("]", 1)[0]
+  for row in ("speed_sign_log", "sign_others", "sign_auto_confirm", "self._weights_status", "install_weights_btn"):
+    assert row in mici_rows
+  widgets = mici.split("self._scroller.add_widgets([\n      *speed_sign_rows[:2]", 1)[1].split("])", 1)[0]
+  for row in ("speed_sign_log,", "sign_others,", "sign_auto_confirm,", "install_weights_btn,"):
+    assert "\n      " + row not in widgets
   for hud in ("selfdrive/ui/onroad/hud_renderer.py", "selfdrive/ui/mici/onroad/hud_renderer.py"):
     assert "if SPEED_SIGN_ENABLED:" in (ROOT / hud).read_text()
   ui_state = (ROOT / "selfdrive/ui/ui_state.py").read_text()
@@ -62,6 +70,8 @@ def test_roundabout_assist_stays_off_with_the_param_on():
   assert rb.enabled is False
   ui = (ROOT / "selfdrive/ui/layouts/settings/driving_mannerisms.py").read_text()
   assert "if ROUNDABOUT_ASSIST_ENABLED:\n      self._all_items.append(self._rb_assist)" in ui
+  mici = (ROOT / "selfdrive/ui/mici/layouts/settings/driving_mannerisms.py").read_text()
+  assert "roundabout.set_visible(lambda: ROUNDABOUT_ASSIST_ENABLED)" in mici
 
 
 def test_cone_line_would_steer_is_not_logged_on_release():
@@ -118,3 +128,19 @@ def test_curve_follow_forced_off_even_with_the_param_active():
     def get(self, key, return_default=False):
       return 2
   assert cf.read_curve_follow_mode(_P()) == cf.MODE_OFF
+
+
+def test_sight_cap_log_is_off_on_release():
+  from openpilot.selfdrive.controls.lib.sight_cap import MODE_OFF, read_sight_cap_mode
+  assert read_sight_cap_mode(_Params(NAPSightCap=1)) == MODE_OFF
+
+
+def test_obstacle_brake_log_is_off_on_release():
+  from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
+  planner = SimpleNamespace(_frame=0, _params=_Params(NAPObstacleBrake=True))
+  assert LongitudinalPlanner._obstacle_brake_log(planner, SimpleNamespace()) == (False, 0.0, 0)
+
+
+def test_camera_cone_confirm_log_is_off_on_release():
+  text = (ROOT / "selfdrive/pathobstacled/pathobstacled.py").read_text()
+  assert "if cone is None or not nap_release.LOG_ONLY_EXTRAS:" in text

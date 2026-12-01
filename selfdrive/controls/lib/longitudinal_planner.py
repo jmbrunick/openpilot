@@ -1105,6 +1105,9 @@ class LongitudinalPlanner:
     it), >= 15 mph, gas not pressed -> strong decel up to ACCEL_MIN, logged.
     """
     from openpilot.selfdrive.controls.lib.path_object_response import brake_decel, confirmed_from_msg, gates_ok
+    from openpilot.common import nap_release
+    if not nap_release.LOG_ONLY_EXTRAS:
+      return False, 0.0, 0  # nap-release: log-only extras are off
     if self._frame % 20 == 0 or not hasattr(self, "_obstacle_brake_mode"):
       try:
         self._obstacle_brake_mode = 1 if self._params.get_bool("NAPObstacleBrake") else 0
