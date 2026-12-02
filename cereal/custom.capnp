@@ -249,7 +249,45 @@ struct StoplightNAP @0xf98d843bfd7004a3 {
   speed @13 :Float32;        # m/s, livePose speed the gate used
 }
 
-struct CustomReserved7 @0xb86e6369214c01c8 {
+# NAP red-light-in-path experiment (selfdrive/redlightpathd). Observe and log
+# only: never brakes, steers, alerts, or changes engagement. Published at
+# 1 Hz while NAPRedLightPathExp is On, one message per tick whatever the gate
+# says. Same type id as the old empty CustomReserved7 (log.capnp @114).
+struct RedLightPathNAP @0xb86e6369214c01c8 {
+  enum GateState {
+    checked @0;              # the camera was read and scored this tick
+    skippedSpeed @1;         # above NAPRedLightPathMaxMph
+    skippedNoMapSignal @2;   # map data has signals, none ahead within range
+    noData @3;               # no speed, path, calibration, or frame; see frameReason
+  }
+
+  enum MapState {
+    unknown @0;              # no signal data, or none near here (checking continues)
+    signalAhead @1;          # an OSM traffic_signals node lies ahead within mapRangeM
+    none @2;                 # signal data covers here and none lies ahead within mapRangeM
+  }
+
+  enabled @0 :Bool;          # NAPRedLightPathExp
+  gate @1 :GateState;
+  speed @2 :Float32;         # m/s, livePose speed the gate used
+  maxSpeed @3 :Float32;      # m/s, NAPRedLightPathMaxMph
+  mapState @4 :MapState;
+  mapSignalM @5 :Float32;    # nearest mapped signal ahead along the heading (-1 none)
+  mapRangeM @6 :Float32;     # max(150 m, 10 s of travel)
+  redInPath @7 :Bool;        # a lit red head sits in our path region this tick
+  confidence @8 :Float32;    # 0..1 heuristic, not a probability
+  streak @9 :UInt8;          # consecutive ticks with redInPath
+  distM @10 :Float32;        # estimated distance to the picked head (-1 none)
+  pathM @11 :Float32;        # path distance the head matched at (-1 none)
+  lateralM @12 :Float32;     # head lateral minus path lateral, + right
+  pickX @13 :Float32;        # full-res px of the picked head (-1 none)
+  pickY @14 :Float32;
+  pickSize @15 :Float32;     # lamp diameter, px
+  headsInPath @16 :UInt8;    # red heads inside the region this tick
+  redTotal @17 :UInt8;       # red lamps that passed the lamp test in the scanned area
+  frameReason @18 :Text;     # why noData: no_connection / no_frame / stale_frame / no_path / budget_pause
+  scanMs @19 :Float32;       # detector time
+  reason @20 :Text;          # e.g. "head(1012,310) d=87m lat=+0.4m size_ratio=1.10"
 }
 
 struct CustomReserved8 @0xf416ec09499d9d19 {

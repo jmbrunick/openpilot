@@ -61,6 +61,7 @@ class UIState:
         "liveMapDataNAP",
         "liveSpeedSignNAP",
         "stoplightNAP",
+        "redLightPathNAP",
         "testJoystick",
         "rawAudioData",
         "liveTracks",
