@@ -332,7 +332,10 @@ def main():
         except Exception:
           cloudlog.exception("mapd: fallback review flag failed")
       fallback_key = fkey
-      learned_fn = learned.limit_ms if learned is not None and learned.has_active() else None
+      # One arbiter for current and next: learned sections go through choose_current's rules.
+      learned_fn = limit_source.arbitrated_learned(
+        learned.limit_ms if learned is not None and learned.has_active() else None, db.way_tagged_mph,
+        prefer_osm=prefer_osm, fallback_on=osm_fallback_on)
       prof, prof_walked = [], 0.0
       try:
         prof, prof_walked = limit_profile(overrides.entries, db, int(match.way_id),
@@ -372,7 +375,7 @@ def main():
         nxt = effective_next(overrides.entries, db, int(match.way_id),
                              match.coords or db.way_coords(int(match.way_id)), lat, lon, bearing,
                              walk_ms, sign_ms is not None, osm_next, osm_sign_lead_m(v_ego_ms),
-                             learned=learned.limit_ms if learned is not None and learned.has_active() else None)
+                             learned=learned_fn)
       except Exception:
         cloudlog.exception("mapd: effective next limit failed")
         nxt = osm_next

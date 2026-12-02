@@ -13,6 +13,11 @@ Optional rule: NAPSpeedLimitOsmFallback (default On). When the Tesla value
    that would win (learned or live) and the tagged OSM limit differ by more
    than FALLBACK_DIFF_MPH, OSM is used and the spot goes on the sign review
    list. Estimated (road-type default) OSM never triggers it.
+One arbiter for current AND next: the lookahead (speed_overrides.effective_next)
+   reads Tesla-learned sections through arbitrated_learned(), so a learned value
+   choose_current would reject (fallback rule, or PreferOsm) never becomes a
+   "next limit" event either. Before that the lookahead braked toward a phantom
+   30 that the current limit refused to adopt (Dec 1 2026, County Road 31).
 """
 from __future__ import annotations
 
@@ -25,6 +30,15 @@ PARAM_OSM_FALLBACK = "NAPSpeedLimitOsmFallback"
 PARAM_MANUAL = "NAPSpeedLimitManual"
 FALLBACK_DIFF_MPH = 20
 SOURCE_OSM_FALLBACK = "osm_fallback"
+
+
+def over_fallback_diff(tesla_mph: int, osm_tagged_mph: int, fallback_on: bool = True) -> bool:
+  """True when a Tesla (live or learned) value is more than FALLBACK_DIFF_MPH off a
+  tagged OSM limit and OSM must be used. Shared by choose_current and the lookahead.
+  osm_tagged_mph 0 (estimated / untagged / unknown OSM) never triggers it."""
+  if not fallback_on or int(osm_tagged_mph) <= 0:
+    return False
+  return abs(int(tesla_mph) - int(osm_tagged_mph)) > FALLBACK_DIFF_MPH
 
 
 def choose_current(sign_ms: float | None, tesla_mph: int, osm_ms: float, learned_ms: float | None = None, *,
@@ -43,11 +57,35 @@ def choose_current(sign_ms: float | None, tesla_mph: int, osm_ms: float, learned
   if prefer_osm:
     return float(osm_ms), None, False
   cur_ms, src = select_current(None, tesla_mph, osm_ms, learned_ms, osm_estimated=osm_estimated)
-  if fallback_on and src in (SOURCE_TESLA, SOURCE_LEARNED) and int(osm_tagged_mph) > 0:
-    cur_mph = int(round(cur_ms / MPH_TO_MS))
-    if abs(cur_mph - int(osm_tagged_mph)) > FALLBACK_DIFF_MPH:
-      return float(osm_ms), SOURCE_OSM_FALLBACK, True
+  if src in (SOURCE_TESLA, SOURCE_LEARNED) and over_fallback_diff(int(round(cur_ms / MPH_TO_MS)), osm_tagged_mph, fallback_on):
+    return float(osm_ms), SOURCE_OSM_FALLBACK, True
   return cur_ms, src, False
+
+
+def arbitrated_learned(learned_fn, tagged_mph_fn, *, prefer_osm: bool = False, fallback_on: bool = True):
+  """The Tesla-learned lookup the lookahead may use: learned_fn(way_id, s) -> m/s | None,
+  filtered by the same rules choose_current applies to the current limit.
+
+  PreferOsm: choose_current ignores learned entirely, so None. Otherwise a learned
+  value more than FALLBACK_DIFF_MPH off that way's tagged OSM limit (tagged_mph_fn(way_id),
+  0 when estimated / unknown) is dropped, exactly as the current limit would fall back
+  to OSM. Learned rows themselves are never touched. None when there is no learned_fn."""
+  if learned_fn is None or prefer_osm:
+    return None
+  tagged: dict[int, int] = {}
+
+  def fn(way_id: int, s: float | None):
+    ms = learned_fn(way_id, s)
+    if ms is None:
+      return None
+    wid = int(way_id)
+    if wid not in tagged:
+      tagged[wid] = int(tagged_mph_fn(wid) or 0)
+    if over_fallback_diff(int(round(float(ms) / MPH_TO_MS)), tagged[wid], fallback_on):
+      return None
+    return ms
+
+  return fn
 
 
 def parse_manual(raw) -> dict | None:

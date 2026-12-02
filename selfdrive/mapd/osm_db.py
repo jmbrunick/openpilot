@@ -468,6 +468,19 @@ class OsmSpeedLimitDB:
             "maxspeed_ms": float(row["maxspeed_ms"] or 0.0), "coords": _unpack_coords(row["coords"]),
             "ref": _row_ref(row)}
 
+  def way_tagged_mph(self, way_id: int) -> int:
+    """Tagged OSM limit of one way in mph; 0 when estimated (state default), untagged or
+    unknown. The osm_tagged_mph input of limit_source.choose_current, per way."""
+    if self._con is None:
+      return 0
+    try:
+      row = self._con.execute("SELECT * FROM ways WHERE way_id = ?", (int(way_id),)).fetchone()
+    except sqlite3.Error:
+      return 0
+    if row is None or _row_estimated(row):
+      return 0
+    return int(round(float(row["maxspeed_ms"] or 0.0) / 0.44704))
+
   def ways_at(self, lat: float, lon: float, tol_m: float = 5.0) -> list[dict]:
     """Ways with an end node within tol_m of (lat, lon): the possible continuations at a way end."""
     out = []
