@@ -962,6 +962,7 @@ struct DrivingModelData {
   frameIdExtra @1 :UInt32;
   frameDropPerc @6 :Float32;
   modelExecutionTime @7 :Float32;
+  big @8 :Bool;  # comma master
 
   action @2 :ModelDataV2.Action;
 
@@ -1008,6 +1009,7 @@ struct ModelDataV2 {
   timestampEof @3 :UInt64;
   modelExecutionTime @15 :Float32;
   rawPredictions @16 :Data;
+  big @27 :Bool;  # comma master: chestnut big model (always false on NAP)
 
   # predicted future position, orientation, etc..
   position @4 :XYZTData;
