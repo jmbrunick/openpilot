@@ -20,7 +20,7 @@ from openpilot.selfdrive.redlightpathd import signal_layer as sl
 K = 111194.9266
 
 
-def offset(lat, lon, m_north, m_east=0.0):
+def offset(lat: float, lon: float, m_north: float, m_east: float = 0.0) -> tuple[float, float]:
   return lat + m_north / K, lon + m_east / (K * math.cos(math.radians(lat)))
 
 
@@ -51,16 +51,16 @@ def seed_point():
 def test_pack_without_signals_cannot_resolve(device):
   """The root cause, pinned: the pack alone is always unknown."""
   la, lo = seed_point()
-  start = offset(la, lo, -100.0)
+  slat, slon = offset(la, lo, -100.0)
   sm = g.SignalMap(lambda: [str(device / "speed_limits_us.sqlite")])
-  assert sm.lookup(0.0, *start, 0.0, 15.0).state == g.MAP_UNKNOWN
+  assert sm.lookup(0.0, slat, slon, 0.0, 15.0).state == g.MAP_UNKNOWN
 
 
 def test_default_wiring_resolves_a_known_signal(device):
   """This is the test that fails on nap-dev before the fix."""
   la, lo = seed_point()
-  start = offset(la, lo, -100.0)
-  res = g.SignalMap().lookup(0.0, *start, 0.0, 15.0)   # default paths, default pack, heading north
+  slat, slon = offset(la, lo, -100.0)
+  res = g.SignalMap().lookup(0.0, slat, slon, 0.0, 15.0)   # default paths, default pack, heading north
   assert res.state == g.MAP_SIGNAL_AHEAD
   assert res.signal_m == pytest.approx(100.0, abs=3.0)
 
@@ -68,8 +68,8 @@ def test_default_wiring_resolves_a_known_signal(device):
 def test_default_wiring_says_none_between_signals_and_unknown_outside_coverage(device):
   la, lo = seed_point()
   # Driving away from the signal inside covered area: data exists, nothing ahead.
-  away = offset(la, lo, -30.0)
-  assert g.SignalMap().lookup(0.0, *away, 180.0, 15.0).state in (g.MAP_NONE, g.MAP_SIGNAL_AHEAD)
+  alat, alon = offset(la, lo, -30.0)
+  assert g.SignalMap().lookup(0.0, alat, alon, 180.0, 15.0).state in (g.MAP_NONE, g.MAP_SIGNAL_AHEAD)
   # Far outside every seeded state: no coverage, the camera keeps running.
   assert g.SignalMap().lookup(0.0, 34.05, -118.25, 0.0, 15.0).state == g.MAP_UNKNOWN
 
