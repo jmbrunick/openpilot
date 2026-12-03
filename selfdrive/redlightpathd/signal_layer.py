@@ -6,7 +6,7 @@ from the NAP overhead layer or the map pack. Neither nap-dev's map pack (tables
 unmerged branch) was ever on the car, so every tick read mapState = unknown and
 the camera ran everywhere under the speed gate. This module supplies the data:
 
-  * seed    signals_seed.csv.gz, shipped in git (MN, SD, ND, IA, WI, IL, IN, KY),
+  * seed    signals_seed.bin, shipped in git (MN, SD, ND, IA, WI, IL, IN, KY),
             written to <osm dir>/signals_seed.sqlite once per process when the
             file is missing or the seed changed. Works offline, no setup.
   * fetched <osm dir>/signals_fetched.sqlite, optional. Signals for any other
@@ -28,10 +28,7 @@ https://www.openstreetmap.org/copyright
 from __future__ import annotations
 
 import argparse
-import csv
-import gzip
 import hashlib
-import io
 import json
 import math
 import os
@@ -39,10 +36,11 @@ import sqlite3
 import sys
 import urllib.parse
 import urllib.request
+import zlib
 
 SEED_FILE = "signals_seed.sqlite"
 FETCHED_FILE = "signals_fetched.sqlite"
-SEED_DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "signals_seed.csv.gz")
+SEED_DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "signals_seed.bin")
 USER_AGENT = "NotAutopilot-redlightpathd/1.0 (OSM ODbL; https://github.com/jmbrunick/openpilot)"
 OVERPASS_URLS = (
   "https://overpass-api.de/api/interpreter",
@@ -63,35 +61,82 @@ def seed_sha(path: str = SEED_DATA) -> str:
     return ""
 
 
-def read_seed(path: str = SEED_DATA) -> list[tuple[float, float]]:
-  """(lat, lon) pairs from the gzipped csv. Bad lines are skipped."""
-  out: list[tuple[float, float]] = []
+# Seed file: zlib of zigzag-varint deltas of (lat, lon) in 1e-4 degree steps (about 8 to 11 m),
+# sorted by 0.02 degree latitude band, then lon, then lat. 61,000 signals in about 105 KB
+# (the repo's large-file check is 120 KB). 1e-4 degrees is far finer than the gate's 45 m
+# lateral and 15 m behind tolerances.
+SEED_SCALE = 1e4
+SEED_BAND = int(0.02 * SEED_SCALE)
+
+
+def _varint(out: bytearray, n: int) -> None:
+  n = (n << 1) ^ (n >> 63)
+  while True:
+    b = n & 0x7F
+    n >>= 7
+    if n:
+      out.append(b | 0x80)
+    else:
+      out.append(b)
+      return
+
+
+def encode_seed(points) -> bytes:
+  q = sorted({(round(la * SEED_SCALE), round(lo * SEED_SCALE)) for la, lo in points},
+             key=lambda p: (p[0] // SEED_BAND, p[1], p[0]))
+  out = bytearray()
+  pa = pb = 0
+  for a, b in q:
+    _varint(out, a - pa)
+    _varint(out, b - pb)
+    pa, pb = a, b
+  return zlib.compress(bytes(out), 9)
+
+
+def decode_seed(blob: bytes) -> list[tuple[float, float]]:
+  """Inverse of encode_seed. Raises ValueError on a corrupt blob."""
   try:
-    with gzip.open(path, "rt", encoding="utf-8") as f:
-      for row in csv.reader(f):
-        if len(row) < 2:
-          continue
-        try:
-          la, lo = float(row[0]), float(row[1])
-        except ValueError:
-          continue
-        if math.isfinite(la) and math.isfinite(lo) and -90 <= la <= 90 and -180 <= lo <= 180:
-          out.append((la, lo))
-  except (OSError, EOFError, gzip.BadGzipFile):
-    return []
+    raw = zlib.decompress(blob)
+  except zlib.error as e:
+    raise ValueError(str(e)) from e
+  vals: list[int] = []
+  n = shift = 0
+  for byte in raw:
+    n |= (byte & 0x7F) << shift
+    if byte & 0x80:
+      shift += 7
+      continue
+    vals.append((n >> 1) ^ -(n & 1))
+    n = shift = 0
+  if shift or len(vals) % 2:
+    raise ValueError("truncated seed")
+  out = []
+  a = b = 0
+  for i in range(0, len(vals), 2):
+    a += vals[i]
+    b += vals[i + 1]
+    la, lo = a / SEED_SCALE, b / SEED_SCALE
+    if -90 <= la <= 90 and -180 <= lo <= 180:
+      out.append((la, lo))
   return out
 
 
-def write_seed_csv(points, path: str = SEED_DATA) -> int:
-  """Dev tool: sorted, de-duplicated 5-decimal (about 1 m) lat,lon lines, gzipped deterministically."""
-  uniq = sorted({(round(la, 5), round(lo, 5)) for la, lo in points})
-  buf = io.StringIO()
-  for la, lo in uniq:
-    buf.write(f"{la:.5f},{lo:.5f}\n")
+def read_seed(path: str = SEED_DATA) -> list[tuple[float, float]]:
+  """(lat, lon) pairs from the shipped seed. A missing or corrupt file gives []."""
+  try:
+    with open(path, "rb") as f:
+      return decode_seed(f.read())
+  except (OSError, ValueError):
+    return []
+
+
+def write_seed_file(points, path: str = SEED_DATA) -> int:
+  """Dev tool: write the seed deterministically. Returns the unique point count."""
+  blob = encode_seed(points)
   os.makedirs(os.path.dirname(path), exist_ok=True)
-  with open(path, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0, compresslevel=9) as gz:
-    gz.write(buf.getvalue().encode())
-  return len(uniq)
+  with open(path, "wb") as f:
+    f.write(blob)
+  return len(decode_seed(blob))
 
 
 def write_layer(path: str, points, *, source: str, sha: str = "", extra: dict | None = None) -> int:

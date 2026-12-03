@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-"""Rebuild selfdrive/redlightpathd/data/signals_seed.csv.gz from OSM state extracts.
+"""Rebuild selfdrive/redlightpathd/data/signals_seed.bin from OSM state extracts.
 
 Dev tool, not run on the car (needs pyosmium). highway=traffic_signals nodes only;
 crossing=traffic_signals (pedestrian crossings) are not intersections and are left out.
@@ -10,7 +9,7 @@ OpenStreetMap data is ODbL: (c) OpenStreetMap contributors.
 """
 import sys
 
-from openpilot.selfdrive.redlightpathd.signal_layer import write_seed_csv
+from openpilot.selfdrive.redlightpathd.signal_layer import write_seed_file
 
 
 def signals_from_pbf(path: str) -> list[tuple[float, float]]:
@@ -39,7 +38,7 @@ def main(paths: list[str]) -> int:
     got = signals_from_pbf(p)
     print(f"{p}: {len(got)} signals")
     pts.extend(got)
-  print(f"wrote {write_seed_csv(pts)} unique signals")
+  print(f"wrote {write_seed_file(pts)} unique signals")
   return 0
 
 

@@ -46,9 +46,9 @@ Signal data is read only, from whichever of these exists: `overhead_us.sqlite`
 or the map pack (`overhead` table, kind `signal`), a plain `traffic_signals(lat, lon)`
 table, and the two files `signal_layer.py` maintains beside the pack:
 
-* `signals_seed.sqlite`, written once per boot from `data/signals_seed.csv.gz`
+* `signals_seed.sqlite`, written once per boot from `data/signals_seed.bin`
   (about 61,000 `highway=traffic_signals` nodes for MN, SD, ND, IA, WI, IL, IN
-  and KY, 330 KB in git). Works offline, no setup.
+  and KY at about 10 m precision, 104 KB in git). Works offline, no setup.
 * `signals_fetched.sqlite`, optional, for any other area:
   `python -m openpilot.selfdrive.redlightpathd.signal_layer fetch` (Overpass,
   100 mi around the last GPS fix by default; `status` shows what is on the car).

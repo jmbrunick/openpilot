@@ -6,7 +6,6 @@ pack; the shipped pack has tables meta + ways only and the overlay never reached
 nap-dev, so nothing ever resolved. These tests build exactly that device (a pack
 with no signal table, an empty osm dir) and go through the default wiring.
 """
-import gzip
 import json
 import math
 import os
@@ -80,9 +79,24 @@ def test_default_paths_list_the_signal_files(device):
   assert (device / sl.SEED_FILE).is_file()
 
 
+def test_seed_codec_round_trips_to_1e4_degrees():
+  pts = [(44.98123, -93.27456), (44.98129, -93.27441), (45.12, -95.04), (-33.9, 151.2), (44.98123, -93.27456)]
+  back = sl.decode_seed(sl.encode_seed(pts))
+  assert len(back) == 4                                    # the 1e-4 grid merges two near points
+  for la, lo in pts:
+    assert any(abs(a - la) <= 1e-4 and abs(b - lo) <= 1e-4 for a, b in back)
+  with pytest.raises(ValueError):
+    sl.decode_seed(b"not zlib")
+  assert sl.read_seed("/nonexistent") == []
+
+
+def test_seed_fits_the_repo_file_limit():
+  assert os.path.getsize(sl.SEED_DATA) < 120 * 1024
+
+
 def test_seed_is_sane():
   pts = sl.read_seed()
-  assert len(pts) >= 5000
+  assert len(pts) >= 50000
   assert len(pts) == len(set(pts))
   assert all(24.0 <= la <= 50.0 and -125.0 <= lo <= -66.0 for la, lo in pts)
   # Home area is covered (Twin Cities, Willmar, Sioux Falls).
@@ -98,9 +112,8 @@ def test_ensure_seed_is_idempotent_and_rebuilds_on_change(tmp_path, monkeypatch)
   monkeypatch.setattr(sl, "_seed_checked", set())
   sl.ensure_seed(str(tmp_path))
   assert os.path.getmtime(dest) == m1                      # same seed: file untouched
-  newseed = tmp_path / "seed.csv.gz"
-  with gzip.open(newseed, "wt") as f:
-    f.write("44.90000,-93.20000\n")
+  newseed = tmp_path / "seed.bin"
+  newseed.write_bytes(sl.encode_seed([(44.9, -93.2)]))
   monkeypatch.setattr(sl, "_seed_checked", set())
   sl.ensure_seed(str(tmp_path), str(newseed))
   con = sqlite3.connect(dest)
@@ -114,7 +127,7 @@ def test_ensure_seed_never_raises(tmp_path, monkeypatch):
   blocker.write_text("x")
   assert sl.ensure_seed(str(blocker / "osm")) is None       # parent is a file: cannot write
   monkeypatch.setattr(sl, "_seed_checked", set())
-  assert sl.ensure_seed(str(tmp_path), str(tmp_path / "nope.csv.gz")) is None
+  assert sl.ensure_seed(str(tmp_path), str(tmp_path / "nope.bin")) is None
 
 
 def test_write_layer_is_atomic_and_readable_by_the_gate(tmp_path):
