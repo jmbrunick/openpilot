@@ -104,10 +104,19 @@ jobs:
           selfdrive/controls/tests/test_tesla_preap_one_pedal_long.py \
           opendbc_repo/opendbc/car/tesla/preap/tests/test_preap_carstate.py \
           opendbc_repo/opendbc/car/tesla/preap/tests/test_preap_engagement.py \
+          opendbc_repo/opendbc/car/tesla/preap/tests/test_preap_interface.py \
+          opendbc_repo/opendbc/car/tesla/preap/tests/test_stalk_acc.py \
+          selfdrive/car/tests/test_car_specific_tesla_preap.py \
+          selfdrive/car/tesla/tests/test_preap_force_offroad_handoff.py \
           opendbc_repo/opendbc/car/tesla/preap/tests/test_lat_yield.py \
           opendbc_repo/opendbc/car/tesla/preap/tests/test_longitudinal_tuning.py \
           opendbc_repo/opendbc/car/tesla/preap/tests/test_virtual_das.py \
           opendbc_repo/opendbc/car/tesla/preap/tests/test_vdas_grade_control.py
+    - name: Build and run stalk-ACC safety tests
+      working-directory: opendbc_repo
+      run: |
+        scons -j$(nproc) opendbc/safety/tests/libsafety
+        pytest -q -n 0 opendbc/safety/tests/test_tesla_preap_stalk_acc.py
     - name: Run historical mutation checks
       run: python .github/ci/tesla_preap_longitudinal_mutations.py
     - name: Run roundabout mutation checks

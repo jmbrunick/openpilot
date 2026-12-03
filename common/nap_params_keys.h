@@ -57,6 +57,14 @@
     // regen through interceptor pass-through — not a GAS_COMMAND rewrite.
     // Off = stock gas override + A+B/A3 resume climb.
     {"NAPOnePedalLong", {PERSISTENT, BOOL, "0"}},
+    // Settings → NAP → Longitudinal → Stalk Cruise (no pedal). Default Off.
+    // Pre-AP only, and only when the Comma Pedal is not the actuator.
+    // Spoofs cruise-stalk +/- ; regen only, above about 18 mph.
+    {"NAPStalkAcc", {PERSISTENT, BOOL, "0"}},
+    // Dev-only. 0 = honor NAPStalkAcc and the pedal toggle. Nonzero forces
+    // stalk cruise and treats the pedal as not installed, so a pedal car
+    // can test the path. Not a settings toggle.
+    {"NAPStalkAccForce", {PERSISTENT, INT, "0"}},
     // Settings → NAP → Driving Mannerisms → Gap lock. Default Off.
     // Pedal mode: 2 s engage-stalk hold latches radar dRel (long may be paused).
     {"NAPGapLock", {PERSISTENT, BOOL, "0"}},

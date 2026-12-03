@@ -218,6 +218,18 @@ def test_kill_inactive_when_not_long():
   assert not k.update(False, "ENABLED", 0.0)
 
 
+def test_stalk_acc_suppresses_stock_cc_kill_on_long():
+  """Stalk cruise needs DI ENABLED. The no-pedal kill must not cancel it."""
+  h = _fsm()
+  cmd = h.update(force_offroad=False, enable_long=True, di_state="ENABLED", now=0.0, stalk_acc=True)
+  assert not cmd.cancel
+  assert cmd.stalk_kill_suppressed
+  plain = _fsm()
+  killed = plain.update(force_offroad=False, enable_long=True, di_state="ENABLED", now=0.0)
+  assert killed.cancel
+  assert not killed.stalk_kill_suppressed
+
+
 def test_handoff_suppresses_kill_while_force_offroad():
   h = _fsm()
   # Rising long would kill STANDBY; Force Offroad needs that STANDBY to SET.

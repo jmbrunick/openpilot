@@ -35,6 +35,7 @@ from openpilot.selfdrive.selfdrived.housekeeping_comm import (
   device_state_seen,
   housekeeping_silent_services,
 )
+from opendbc.car.tesla.preap.stalk_acc import gas_pause_instead_of_cancel
 from openpilot.selfdrive.selfdrived.preap_regen import (
   PreAPChimeState, RegenDemandCheck, gas_should_user_disable, orphan_pull_requests_enable,
   update_preap_chimes,
@@ -124,6 +125,7 @@ class SelfdriveD:
     self.is_ldw_enabled = self.params.get_bool("IsLdwEnabled")
     self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
     self.one_pedal_long = self.params.get_bool("NAPOnePedalLong")
+    self.stalk_gas_pause = False
     self.obstacle_chime = True
     try:
       self.obstacle_chime = bool(self.params.get_bool("NAPObstacleChime"))
@@ -353,7 +355,8 @@ class SelfdriveD:
         CS.gasPressed and not self.CS_prev.gasPressed
         and gas_should_user_disable(
           disengage_on_accelerator=self.disengage_on_accelerator,
-          one_pedal_long=preap_steering_only_brake and self.one_pedal_long,
+          one_pedal_long=preap_steering_only_brake and gas_pause_instead_of_cancel(
+            self.one_pedal_long, getattr(self, "stalk_gas_pause", False)),
         )
       )
       if gas_disable:
@@ -825,6 +828,11 @@ class SelfdriveD:
       self.is_ldw_enabled = self.params.get_bool("IsLdwEnabled")
       self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
       self.one_pedal_long = self.params.get_bool("NAPOnePedalLong")
+      try:
+        from opendbc.car.tesla.preap.nap_conf import conf_stalk_acc, nap_conf
+        self.stalk_gas_pause = conf_stalk_acc(nap_conf)
+      except Exception:
+        self.stalk_gas_pause = False
       try:
         self.obstacle_chime = bool(self.params.get_bool("NAPObstacleChime"))
       except Exception:

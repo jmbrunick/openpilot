@@ -45,8 +45,11 @@ def _make_cs():
   return cs
 
 
-def _run(cp, calibrated, cs=None):
-  with patch(NAP_CONF_PATH, new_callable=PropertyMock, return_value=calibrated):
+def _run(cp, calibrated, cs=None, pedal=True):
+  # Pedal-mode cases patch the pedal on. Stalk cruise uses the same
+  # CarParams (op long, pcm cruise off) and must not look like a pedal.
+  with patch(NAP_CONF_PATH, new_callable=PropertyMock, return_value=calibrated), \
+       patch(NAP_USE_PEDAL_PATH, new_callable=PropertyMock, return_value=pedal):
     ce = CarSpecificEvents(cp)
     events = ce.update(cs or _make_cs(), _make_cs(), car.CarControl.new_message())
   return events.names
@@ -71,6 +74,20 @@ def test_silent_in_preap_nopedal_mode_even_when_uncalibrated():
   # no-pedal mode doesn't use the Comma Pedal; calibration is irrelevant
   cp = _make_cp(pcm_cruise=True, op_long=False)
   assert EventName.pedalNotCalibrated not in _run(cp, calibrated=False)
+
+
+def test_silent_in_stalk_cruise_even_when_pedal_uncalibrated():
+  # Stalk cruise sets op long and pcmCruise false, same shape as the pedal,
+  # but there is no interceptor to calibrate.
+  cp = _make_cp(pcm_cruise=False, op_long=True)
+  assert EventName.pedalNotCalibrated not in _run(cp, calibrated=False, pedal=False)
+  assert EventName.pedalUnavailable not in _run(cp, calibrated=False, pedal=False, cs=_unavailable_cs())
+
+
+def _unavailable_cs():
+  cs = _make_cs()
+  cs.pedalAuthorityFailed = True
+  return cs
 
 
 def test_silent_on_non_preap_tesla():

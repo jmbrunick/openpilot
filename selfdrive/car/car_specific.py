@@ -119,11 +119,14 @@ class CarSpecificEvents:
           # Pedal mode: refuse to engage until the Comma Pedal is calibrated.
           # Without calibration, INTERCEPTOR_GAS values sit near the press
           # threshold and produce gasPressedOverride chatter that blocks engage.
-          from opendbc.car.tesla.preap.nap_conf import nap_conf
-          if not nap_conf.pedal_calibrated:
-            events.add(EventName.pedalNotCalibrated)
-          if self.CP.openpilotLongitudinalControl and getattr(CS, 'pedalAuthorityFailed', False):
-            events.add(EventName.pedalUnavailable)
+          # Stalk cruise uses the same CarParams (op long, not pcm) but has
+          # no pedal, so it must not raise pedalNotCalibrated.
+          from opendbc.car.tesla.preap.nap_conf import conf_pedal_long, nap_conf
+          if conf_pedal_long(nap_conf):
+            if not nap_conf.pedal_calibrated:
+              events.add(EventName.pedalNotCalibrated)
+            if self.CP.openpilotLongitudinalControl and getattr(CS, 'pedalAuthorityFailed', False):
+              events.add(EventName.pedalUnavailable)
 
     return events
 
