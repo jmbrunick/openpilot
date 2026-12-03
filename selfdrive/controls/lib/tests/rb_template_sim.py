@@ -142,7 +142,7 @@ def run(core: rbt.RoundaboutTemplate, ring: RingGeometry, x0: float, y0: float, 
         _, hx, hy, hpsi = hist[j]
         err = gnss_err_fn(t)                        # (east m, north m, horizontalAccuracy[, speedAccuracy])
         ex, ey, hacc = err[:3]
-        sacc = err[3] if len(err) > 3 else None
+        sacc = list(err)[3] if len(err) > 3 else None
         lat, lon = latlon_from_xy(hx + ex, hy + ey, ring.lat, ring.lon)
         core.gnss(t, lat, lon, math.degrees(hpsi) % 360.0, v, 1.0, hacc, rbt.GPS_LATENCY_S, sacc)
     model_k = float(model_fn(t, x, y, psi, v))

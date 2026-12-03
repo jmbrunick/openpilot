@@ -1286,8 +1286,8 @@ _rb_tmpl_refused = getattr(EventName, "roundaboutTemplateRefused", None)
 if _rb_tmpl_refused is not None:
   EVENTS[_rb_tmpl_refused] = {
     ET.WARNING: Alert(
-      "Roundabout template off",
-      "Model steering this one",
+      "Roundabout: model steering",
+      "",
       AlertStatus.normal, AlertSize.small,
       Priority.LOWER, VisualAlert.none, AudibleAlert.none, 2.0),
   }
