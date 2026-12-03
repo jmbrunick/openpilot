@@ -1292,6 +1292,26 @@ if _rb_tmpl_refused is not None:
       Priority.LOWER, VisualAlert.none, AudibleAlert.none, 2.0),
   }
 
+# NAP model-speed blend (Experimental Mode, Pre-AP): shown only for a confirmed stop.
+_nap_stop_red = getattr(EventName, "napStoppingRedLight", None)
+if _nap_stop_red is not None:
+  EVENTS[_nap_stop_red] = {
+    ET.WARNING: Alert(
+      "Stopping for red light",
+      "",
+      AlertStatus.normal, AlertSize.small,
+      Priority.LOW, VisualAlert.none, AudibleAlert.none, 0.2),
+  }
+_nap_stop_sign = getattr(EventName, "napStoppingStopSign", None)
+if _nap_stop_sign is not None:
+  EVENTS[_nap_stop_sign] = {
+    ET.WARNING: Alert(
+      "Stopping for stop sign",
+      "",
+      AlertStatus.normal, AlertSize.small,
+      Priority.LOW, VisualAlert.none, AudibleAlert.none, 0.2),
+  }
+
 
 def obstacle_chime_alert(CP, CS, sm, metric, soft_disable_time, personality):
   """Small text only. The wav is selected in soundd from this alert type.

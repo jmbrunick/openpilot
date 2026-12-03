@@ -153,6 +153,8 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     roundaboutTemplateLap @117;       # NAP roundabout template: 1 lap / 15 s on the ring (chime)
     roundaboutTemplateHandback @118;  # NAP roundabout template: handed back to the model (cap / GPS / disagreement)
     roundaboutTemplateRefused @119;   # NAP roundabout template: a gate failed before entry, model steers
+    napStoppingRedLight @120;         # NAP model-speed blend: confirmed stop at a mapped signal (Experimental Mode)
+    napStoppingStopSign @121;         # NAP model-speed blend: confirmed stop at a mapped stop sign (Experimental Mode)
 
     soundsUnavailableDEPRECATED @47;
   }
@@ -1217,6 +1219,12 @@ struct LongitudinalPlan @0xe00b5b3eba12876c {
   obstacleWouldBrake @45 :Bool;
   obstacleBrakeDecel @46 :Float32;   # m/s^2, <= 0, clipped to the stack floor (ACCEL_MIN); never commanded
   obstacleBrakeMode @47 :UInt8;      # 0 log-only (default), 1 NAPObstacleBrake on (still not commanded in this build)
+  # NAP model-speed blend (Pre-AP, Experimental Mode on only; selfdrive/controls/lib/nap_model_speed.py).
+  # All 0 while Experimental Mode is off.
+  napModelBlendState @48 :UInt8;     # 0 off, 1 idle, 2 on (ceiling applied), 3 releasing, 4 blocked (lead / ring / gas / long off)
+  napModelBlendWhy @49 :UInt8;       # nap_model_speed.WHY index (uncorr, curve, limit_drop, map_prepare, map_stop, ...)
+  napModelBlendStop @50 :UInt8;      # 0 none, 1 stopping for red light, 2 stopping for stop sign (confirmed stop only)
+  napModelBlendA @51 :Float32;       # m/s^2, the blend's ceiling (<= 0 while on), 0 when none
 
 
   solverExecutionTime @35 :Float32;
