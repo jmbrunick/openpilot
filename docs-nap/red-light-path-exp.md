@@ -42,11 +42,26 @@ Takes effect on the next onroad start (the process only runs onroad).
 3. **Camera.** One road-camera frame, the stoplightd lamp finder (red only) and
    its lamp sanity tests, on a crop of the frame around the path region.
 
-Signal data is read-only from `overhead_us.sqlite` or the map pack
-(`overhead` table, kind `signal`) or a plain `traffic_signals(lat, lon)`
-table. **The nap-dev map pack does not carry signals yet**, so today the map
-gate reads `unknown` and every tick under the speed cap checks the camera. The
-signal layer is built by PR #353's script (not merged to nap-dev).
+Signal data is read only, from whichever of these exists: `overhead_us.sqlite`
+or the map pack (`overhead` table, kind `signal`), a plain `traffic_signals(lat, lon)`
+table, and the two files `signal_layer.py` maintains beside the pack:
+
+* `signals_seed.sqlite`, written once per boot from `data/signals_seed.csv.gz`
+  (about 61,000 `highway=traffic_signals` nodes for MN, SD, ND, IA, WI, IL, IN
+  and KY, 330 KB in git). Works offline, no setup.
+* `signals_fetched.sqlite`, optional, for any other area:
+  `python -m openpilot.selfdrive.redlightpathd.signal_layer fetch` (Overpass,
+  100 mi around the last GPS fix by default; `status` shows what is on the car).
+
+**Why this exists.** The nap-dev map pack has only `meta` and `ways` tables, and the
+overhead layer that was meant to carry signals never reached nap-dev, so before
+this every tick read `mapState = unknown` and the camera ran everywhere under the
+speed cap. With signals loaded the camera runs only with a mapped signal ahead
+(`skippedNoMapSignal` otherwise), and `unknown` now means the car is farther than
+5 km from any known signal (rural stretches, or a state outside the seed).
+A signal missing from OSM is not checked while the map has coverage; fetch fresh
+data or report it if you see a miss.
+Rebuild the seed with `python -m scripts.nap.build_signal_seed <state>.osm.pbf ...`.
 
 ## Path region and head pick
 

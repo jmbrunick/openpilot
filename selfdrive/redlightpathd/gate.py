@@ -16,8 +16,12 @@ Signal data, read only, whichever exists:
     'signal' (the NAP overhead layer: highway=traffic_signals nodes on
     drivable roads);
   * the same ``overhead`` table inside the map pack itself;
-  * a plain ``traffic_signals(lat, lon)`` table in either file.
-Nothing here writes a database.
+  * a plain ``traffic_signals(lat, lon)`` table in either file;
+  * signals_fetched.sqlite and signals_seed.sqlite beside the pack
+    (signal_layer.py: a seed shipped in git, plus an optional Overpass fetch).
+The map pack on nap-dev has no signal table, so before signal_layer.py every tick
+read mapState unknown. This file only reads; signal_layer.py writes the two
+small signal files.
 """
 from __future__ import annotations
 
@@ -221,7 +225,9 @@ class SignalMap:
 
 def _default_paths():
   from openpilot.selfdrive.mapd.db_paths import default_db_path, osm_dir
-  return [os.path.join(osm_dir(), OVERLAY_FILE), default_db_path()]
+  from openpilot.selfdrive.redlightpathd import signal_layer
+  # signal_layer: fetched + seed traffic_signals files (the map pack carries no signals).
+  return [os.path.join(osm_dir(), OVERLAY_FILE), *signal_layer.layer_paths(osm_dir()), default_db_path()]
 
 
 class Heading:
