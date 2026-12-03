@@ -86,6 +86,7 @@ STOP_CREEP_MS = 3.0
 A_STOP_CREEP = -0.4
 STOP_HANDOFF_MS = 0.5
 UNCONFIRM_S = 1.0
+FLOOR_BAND_MS = 0.25
 LOG_PERIOD_S = 0.5
 
 STATE_OFF = 0        # Experimental Mode off / not Pre-AP (never published by the planner as active)
@@ -191,12 +192,18 @@ class ModelSpeedBlend:
       c = float(a_cmd)  # start where the command is: no step on entry
     return float(min(max(target, c - jerk * dt), c + jerk * dt))
 
-  def _floored(self, a: float, v: float, v_floor: float) -> float:
-    """a while above the floor, else hold (0). Anticipates the jerk-limited ramp back to 0 so the
-    car settles at the floor instead of overshooting it."""
+  def _floored(self, a: float, v: float, v_floor: float) -> float | None:
+    """a while above the floor, hold (0) at it, nothing (None) below it.
+
+    Anticipates the jerk-limited ramp back to 0 so the car settles at the floor
+    instead of overshooting it. Below the floor (the limit just went up) the model
+    may not hold the car down: NAP's own climb runs.
+    """
     c = min(0.0, self.ceiling if self.ceiling is not None else 0.0)
     if v - c * c / (2.0 * JERK) > v_floor:
       return min(0.0, a)
+    if v < v_floor - FLOOR_BAND_MS:
+      return None
     return 0.0
 
   def step(self, x: BlendInputs) -> BlendOutput:
@@ -277,7 +284,7 @@ class ModelSpeedBlend:
         indication = IND_STOP_SIGN if self.stop_kind == NODE_STOP else IND_RED_LIGHT
       elif node_in_range:
         target = self._floored(max(self.af, A_PREPARE), v, lim - PREPARE_FLOOR_MPH * MPH)
-        why = "map_prepare" if target < 0.0 else "map_prepare_hold"
+        why = "map_prepare" if (target is not None and target < 0.0) else "map_prepare_hold"
       elif x.curve or x.limit_drop:
         # NAP's curve follow / glide and map limit own the corner and the new limit (they are in a_cmd);
         # the model only adds an earlier lift, down to 10 mph under the limit.
@@ -290,17 +297,18 @@ class ModelSpeedBlend:
         indication = IND_RED_LIGHT
       else:
         target = self._floored(max(self.af, A_UNCORR), v, lim - UNCORR_FLOOR_MPH * MPH)
-        why = "uncorr" if target < 0.0 else "uncorr_hold"
-      target = min(float(target), 0.0)  # the model never adds positive accel
+        why = "uncorr" if (target is not None and target < 0.0) else "uncorr_hold"
+      if target is not None:
+        target = min(float(target), 0.0)  # the model never adds positive accel
 
     a_cmd = float(x.a_cmd)
     if target is not None:
       self.ceiling = self._ramp(target, a_cmd, jerk, dt)
       state = STATE_ON
     elif self.ceiling is not None:
-      # Released: ramp back up at the comfort jerk, then hand the command back.
+      # Released (or below its floor): ramp back up at the comfort jerk, then hand the command back.
       self.ceiling = self._ramp(max(a_cmd, 0.0) + 1.0, a_cmd, JERK, dt)
-      why = "release"
+      why = why or "release"
       state = STATE_RELEASE
       if self.ceiling >= a_cmd:
         self.ceiling = None

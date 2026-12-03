@@ -260,3 +260,13 @@ def test_step_handles_garbage_model_values():
   out = b.step(BlendInputs(dt=DT, v_ego=25.0, v_limit=25.0, a_cmd=0.0, a_model=-1.0,
                            t_plan=T_PLAN, v_plan=(1.0, 2.0)))
   assert out.a_ceiling is None or out.a_ceiling <= 0.0
+
+
+def test_limit_raise_during_a_hold_lets_nap_climb():
+  """Held at 5 under a 45; the limit goes to 65: the model may not keep the car at 40."""
+  b = ModelSpeedBlend()
+  lim = 45 * MPH
+  v, _, _, outs = closed_loop(b, lambda t: -1.0, 40, v0=lim, lim=lim)
+  assert outs[-1].why == "uncorr_hold"
+  v2, _, _, _ = closed_loop(b, lambda t: -1.0, 90, v0=v, lim=65 * MPH)
+  assert (65 * MPH - v2) / MPH <= 5.0 + nms.FLOOR_BAND_MS / MPH + 0.05
