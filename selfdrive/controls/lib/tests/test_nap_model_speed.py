@@ -198,9 +198,9 @@ def _approach(kind=None, d0=150.0, v0=40 * MPH, plan_d=None, verifier=None, seco
     a_cmd = nap_cmd(v, lim)
     target = max(d_line + (plan_d or 0.0), 2.0)
     vp = stop_plan(v, target) if v > 0.5 else tuple(0.0 for _ in T_PLAN)
-    ans = verifier.answer(req, k * DT, d_line) if verifier else {}
+    reply = verifier.answer(req, k * DT, d_line) if verifier else {}
     kw = {"node_kind": kind, "node_dist": max(nd, 0.0)} if (node and kind) else {}
-    out = b.step(inp(v, a_model, a_cmd=a_cmd, lim=lim, v_plan=vp, **kw, **ans))
+    out = b.step(inp(v, a_model, a_cmd=a_cmd, lim=lim, v_plan=vp, **kw, **reply))
     req = out.verify_req
     a = a_cmd if out.a_ceiling is None else min(a_cmd, out.a_ceiling)
     assert a <= a_cmd + 1e-9

@@ -47,7 +47,7 @@ for var in ('0', '4', '7'):
   for k, e in sorted(ev.items()):
     if k not in TL or e['kind'] != 'intent': continue
     recs = TL[k]['recs']
-    if not recs: rows.append((k, 'no_frames')); continue
+    if not recs: continue
     vd = verdict(recs, e['t'], var)
     rows.append((k, e['lab'], e.get('set26'), e.get('stopped'), e.get('min_v_after_mph'), vd))
   out[var] = rows
@@ -57,6 +57,5 @@ print()
 for var in ('0','4','7'):
   s = {}
   for r in out[var]:
-    if len(r) < 6: continue
     s.setdefault((r[1], bool(r[3])), []).append(r[5][0])
   print(var, {f"{a}/{'stopped' if b else 'nostop'}": {x: v.count(x) for x in set(v)} for (a, b), v in sorted(s.items())})
