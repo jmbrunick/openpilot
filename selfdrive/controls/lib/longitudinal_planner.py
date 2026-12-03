@@ -747,6 +747,7 @@ class LongitudinalPlanner:
       return {
         "ans_req": int(sv.reqId) if bool(sv.active) else 0, "ans_age": age, "ans_light": int(sv.light),
         "ans_light_dist": float(sv.lightDistM), "ans_green_seen": bool(sv.greenSeen), "ans_stop_sign": bool(sv.stopSign),
+        "ans_sign_dist": float(sv.stopSignDistM),
       }
     except Exception:
       return {}

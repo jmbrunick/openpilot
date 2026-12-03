@@ -4,9 +4,10 @@ The planner's model-speed blend (controls/lib/nap_model_speed.py) raises a
 request id in longitudinalPlan.napStopVerifyReq the moment the driving
 model's plan turns toward a stop. While a request is up, stopverifyd reads
 the road camera at RATE_HZ and answers with what it sees over the planned
-path: a lit red, yellow or green signal head (lights.scan) and, when the
-optional other-sign reader (speedsignd NAPSignOthers) is installed and
-confirms one, a stop sign. With no request the camera is not read at all.
+path: a lit red, yellow or green signal head (lights.scan) and a stop sign,
+from the red-octagon finder (selfdrive/nap_stopsign) on the same frame or
+from the optional other-sign reader (speedsignd NAPSignOthers) when it is
+installed and confirms one. With no request the camera is not read at all.
 
 This module only reports; the planner decides (time to the line, the late
 yellow rule, timeouts). Streaks reset with each new request id so an answer
@@ -19,6 +20,7 @@ import time
 
 from openpilot.selfdrive.nap_stopverify import lights as L
 from openpilot.selfdrive.nap_stopverify import pathregion as PR
+from openpilot.selfdrive.nap_stopsign import detect as SS
 
 RATE_HZ = 5.0
 IDLE_POLL_S = 0.1
@@ -28,6 +30,7 @@ BUDGET_MS = 120.0           # one scan over this, three times running, pauses th
 BUDGET_STRIKES = 3
 PAUSE_S = 5.0
 SIGN_STALE_S = 2.0
+STOP_SIGN_CAM = True        # camera octagon finder (Experimental Mode already gates the daemon)
 
 
 def blank_out(req_id: int = 0) -> dict:
@@ -35,15 +38,17 @@ def blank_out(req_id: int = 0) -> dict:
     "reqId": int(req_id), "active": False, "light": 0, "lightStreak": 0, "lightDistM": -1.0, "lightLateralM": 0.0,
     "lightConf": 0.0, "greenSeen": False, "redSeen": False, "yellowSeen": False, "stopSign": False,
     "stopSignConf": 0.0, "signReader": False, "frames": 0, "scanMs": 0.0, "frameReason": "",
-    "nRed": 0, "nYellow": 0, "nGreen": 0,
+    "nRed": 0, "nYellow": 0, "nGreen": 0, "stopSignDistM": -1.0, "stopSignSource": 0, "stopSignHits": 0,
   }
 
 
 class CameraVerifier:
   """step() takes plain values so tests can fake every input."""
 
-  def __init__(self, lateral_max_m: float | None = None):
+  def __init__(self, lateral_max_m: float | None = None, stop_sign_cam: bool = STOP_SIGN_CAM):
     self.lateral_max_m = lateral_max_m  # None: lights.LATERAL_MAX_M
+    self.stop_sign_cam = bool(stop_sign_cam)
+    self.signs = SS.StopSignTracker()
     self.req = 0
     self._new_request(0)
     self.strikes = 0
@@ -55,6 +60,10 @@ class CameraVerifier:
     self.streak = 0
     self.frames = 0
     self.seen = {L.RED: False, L.YELLOW: False, L.GREEN: False}
+    if hasattr(self, "signs"):
+      self.signs.reset()
+    self.sign_dist = -1.0
+    self.sign_conf = 0.0
 
   def step(self, now: float, req_id: int, path, calib, frame_fn, sign=None) -> dict:
     """One check. sign: (family, confirmed, conf, reader_ok, age_s) from otherSignsNAP, or None."""
@@ -71,6 +80,7 @@ class CameraVerifier:
       if reader_ok and family == "stop" and confirmed and age <= SIGN_STALE_S:
         out["stopSign"] = True
         out["stopSignConf"] = float(conf)
+        out["stopSignSource"] = 2
     self._fill(out)
     if now < self.pause_until:
       out["frameReason"] = "budget_pause"
@@ -89,7 +99,13 @@ class CameraVerifier:
       return out
     roll, pitch, yaw = calib[0], calib[1], calib[2]
     t0 = time.monotonic()
-    fl = L.scan(y_half, u, v, cam, path, PR.view_from_calib(roll, pitch, yaw), self.lateral_max_m)
+    view = PR.view_from_calib(roll, pitch, yaw)
+    fl = L.scan(y_half, u, v, cam, path, view, self.lateral_max_m)
+    if self.stop_sign_cam:
+      try:
+        _, self.sign_dist, self.sign_conf = self.signs.update(SS.find_stop_signs(y_half, u, v, cam, view, path))
+      except Exception:
+        self.sign_dist, self.sign_conf = -1.0, 0.0
     out["scanMs"] = (time.monotonic() - t0) * 1e3
     self._budget(now, out["scanMs"])
     self.frames = min(self.frames + 1, 65535)
@@ -115,6 +131,12 @@ class CameraVerifier:
     out["redSeen"] = self.seen[L.RED]
     out["yellowSeen"] = self.seen[L.YELLOW]
     out["frames"] = int(self.frames)
+    out["stopSignHits"] = sum(1 for s in self.signs.hist if s is not None)
+    if self.signs.confirmed:
+      out["stopSign"] = True
+      out["stopSignConf"] = max(float(out["stopSignConf"]), float(self.sign_conf))
+      out["stopSignDistM"] = float(self.sign_dist)
+      out["stopSignSource"] = 1
 
   def _budget(self, now: float, ms: float) -> None:
     if not math.isfinite(ms) or ms > BUDGET_MS:

@@ -90,6 +90,7 @@ YELLOW_MIN_TTL_S = 3.5      # a yellow closer than this to the line is driven th
 A_VERIFY_MAX = 2.5          # a verdict the stop profile cannot make (needed decel) is rejected
 RAMP_LAG_S = 0.8            # distance lost while the ceiling ramps in at JERK_STOP, as time at v
 LIGHT_TO_LINE_M = 15.0      # line estimate from a head distance when the plan has no stop point
+SIGN_TO_LINE_M = 1.0        # a stop sign stands at (just past the start of) its stop line
 ANSWER_STALE_S = 0.5
 REOPEN_WHY = ("green", "turned_green")
 EPISODE_CLEAR_S = 1.0
@@ -162,6 +163,7 @@ class BlendInputs:
   ans_light_dist: float = -1.0   # m, -1 none
   ans_green_seen: bool = False
   ans_stop_sign: bool = False
+  ans_sign_dist: float = -1.0    # m, camera stop sign distance, -1 none
 
 
 @dataclass
@@ -287,13 +289,18 @@ class ModelSpeedBlend:
       self.v_state, self.v_why = VERIFY_REJECTED, "too_close"
 
   def _line_distance(self, x: BlendInputs, stop_d: float, nd: float | None, node_ok: bool) -> tuple[float, str]:
-    """(m, source) to where the stop should end: the mapped line, else the plan's stop point, else head - 15 m."""
+    """(m, source) to where the stop should end: the mapped line, else the plan's stop point,
+    else a camera stop sign - 1 m, else head - 15 m."""
     if node_ok and nd is not None:
       return max(nd - STOPLINE_M, 0.0), "map"
     if math.isfinite(stop_d):
       return stop_d, "plan"
+    mine = int(x.ans_req) == self.v_req and self.v_req
+    sd = float(x.ans_sign_dist)
+    if mine and bool(x.ans_stop_sign) and int(x.ans_light) == LIGHT_NONE and math.isfinite(sd) and sd > 0.0:
+      return max(sd - SIGN_TO_LINE_M, 0.0), "sign"
     ld = float(x.ans_light_dist)
-    if int(x.ans_req) == self.v_req and self.v_req and math.isfinite(ld) and ld > 0.0:
+    if mine and math.isfinite(ld) and ld > 0.0:
       return max(ld - LIGHT_TO_LINE_M, 0.0), "head"
     return math.nan, ""
 
@@ -469,7 +476,7 @@ def format_log_line(t: float, x: BlendInputs, out: BlendOutput, a_final: float, 
     "cv": int(bool(x.curve)), "ld": int(bool(x.limit_drop)), "blk": x.blocked,
     "vr": int(out.verify_req), "vs": int(out.verify_state), "vw": out.verify_why, "vt": _r(e.get("vt"), 1),
     "dl": _r(e.get("dl"), 1), "ar": int(x.ans_req), "aa": _r(x.ans_age, 2), "al": int(x.ans_light),
-    "ad": _r(x.ans_light_dist, 1), "ag": int(bool(x.ans_green_seen)), "as": int(bool(x.ans_stop_sign)),
+    "ad": _r(x.ans_light_dist, 1), "ag": int(bool(x.ans_green_seen)), "as": int(bool(x.ans_stop_sign)), "sgd": _r(x.ans_sign_dist, 1),
     "vp": [_r(vv, 1) for vv in list(x.v_plan)[::4]],
   }
   return "napmodelspeed " + json.dumps(rec, separators=(",", ":"))
