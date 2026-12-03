@@ -625,6 +625,7 @@ class DriverLateralHandoff:
     self._yield_age_s: float | None = None
     self._peak_angle_deg = 0.0
     self._gate_hold_s = 0.0
+    self._ring_hold = False
     self._straight_s = 0.0
     self._clock_s = 0.0
     self._r1_s = 0.0
@@ -803,7 +804,10 @@ class DriverLateralHandoff:
       self._peak_angle_deg = a
 
   def _wheel_gate_holds(self, steering_angle_deg: float | None, dt: float) -> bool:
-    """True: do not start the take-back blend yet (wheel still uncoiling)."""
+    """True: do not start the take-back blend yet (wheel still uncoiling, or the NAP roundabout template's ring hold:
+    after a takeover in a roundabout no auto-resume until 20 m past the exit; a stalk pull still resumes)."""
+    if self._ring_hold:
+      return True
     if steering_angle_deg is None:
       return False
     a = abs(float(steering_angle_deg))
@@ -981,9 +985,11 @@ class DriverLateralHandoff:
              measured_curvature: float | None = None,
              commanded_angle_deg: float | None = None,
              roundabout_yield: bool = False,
-             undertrack: bool = False) -> HandoffOutput:
+             undertrack: bool = False,
+             ring_hold: bool = False) -> HandoffOutput:
     if dt is None:
       dt = DT_CTRL
+    self._ring_hold = bool(ring_hold)
     # steering_rate_deg is SNA (-4095.5) on this Pre-AP car. Wheel-still
     # for the resting offset uses steeringAngleDeg. The argument stays so
     # callers do not change.

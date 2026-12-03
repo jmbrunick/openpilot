@@ -29,6 +29,16 @@ ROUNDABOUT_ASSIST_DESCRIPTION = (
   + "as usual. Needs Settings > NAP > Map Speed Limit > Refresh maps (or map "
   + "pack v4) so the ring is mapped. Off = model only."
 )
+NAP_ROUNDABOUT_TEMPLATE = "NAPRoundaboutTemplate"   # nap_roundabout_template.PARAM_ROUNDABOUT_TEMPLATE
+ROUNDABOUT_TEMPLATE_DESCRIPTION = (
+  "Default On (nap-alpha testing). Pre-AP. On a mapped single-lane roundabout "
+  + "(12-30 m radius) steers your own line: swing right, turn in, circle, exit. "
+  + "No blinker = keep circling; right blinker = next exit at least 25 m ahead; "
+  + "right blinker before entry = first exit. Chimes after 1 lap, hands back "
+  + "after 1.25 laps or 20 s. Only engages under ~17 mph (20 m ring), with GPS "
+  + "under 5 m and no takeover on the approach; otherwise the model steers. "
+  + "Steering only, speed unchanged. Off = model only."
+)
 LAT_REF_OFFSET_DESCRIPTION = (
   "Rear reference offset (m). How much later turn-in is anchored in space. "
   + "0.35 matches the Model S camera-to-axle difference. Higher = later turn-in."

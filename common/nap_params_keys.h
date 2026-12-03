@@ -47,6 +47,10 @@
     // curvature toward the lane's circle curvature (map-match confidence
     // weighted; camera keeps lane edges; driver torque overrides as today).
     {"NAPRoundaboutAssist", {PERSISTENT, BOOL, "0"}},
+    // Settings → NAP → Driving Mannerisms → Roundabout Template Steering.
+    // Pre-AP. Default On on nap-alpha (testing). Steers a mapped single-lane
+    // ring along the driver's own line (nap_roundabout_template.py).
+    {"NAPRoundaboutTemplate", {PERSISTENT, BOOL, "1"}},
     // mapd → controlsd: fitted ring geometry of the hinted roundabout (JSON).
     {"NAPRoundaboutRing", {CLEAR_ON_MANAGER_START, JSON}},
     // controlsd -> modeld: the ring assist is latched on a ring; DesireHelper ignores stalk tips (no ALC) while true.

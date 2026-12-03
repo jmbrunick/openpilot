@@ -89,6 +89,8 @@ def test_focused_tests_and_mutations_are_pinned():
     "selfdrive/mapd/tests/test_roundabout_map.py",
     "selfdrive/controls/lib/tests/test_roundabout_guide.py",
     "selfdrive/controls/lib/tests/test_roundabout_ring_hold.py",
+    "selfdrive/controls/lib/tests/test_nap_roundabout_template.py",
+    "selfdrive/controls/lib/tests/test_nap_roundabout_template_replay.py",
     "selfdrive/controls/lib/tests/test_driver_lateral_handoff_early_yield.py",
     "selfdrive/controls/lib/tests/test_driver_lateral_handoff_wheel_resume.py",
     "selfdrive/controls/lib/tests/test_lat_yield_inference_guard.py",

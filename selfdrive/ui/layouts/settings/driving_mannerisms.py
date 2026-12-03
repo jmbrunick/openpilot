@@ -36,6 +36,7 @@ from openpilot.selfdrive.ui.layouts.settings.nap_lateral import (
   LAT_TURN_GEOM_DESCRIPTION, NAP_LAT_REF_OFFSET, NAP_LAT_TURN_GEOM, lat_ref_offset_index,
   NAP_TURN_IN_DELAY, TURN_IN_DELAY_DESCRIPTION, TURN_IN_DELAY_LABELS, TURN_IN_DELAY_STEPS, turn_in_delay_index,
   NAP_ROUNDABOUT_ASSIST, ROUNDABOUT_ASSIST_DESCRIPTION,
+  NAP_ROUNDABOUT_TEMPLATE, ROUNDABOUT_TEMPLATE_DESCRIPTION,
 )
 from opendbc.car.tesla.preap.nap_params import NAPParamKeys
 
@@ -178,6 +179,14 @@ class DrivingMannerismsLayout(Widget):
     )
     self._all_items.append(self._rb_assist)
 
+    self._rb_template = toggle_item(
+      "Roundabout Template Steering",
+      description=ROUNDABOUT_TEMPLATE_DESCRIPTION,
+      initial_state=self._params.get_bool(NAP_ROUNDABOUT_TEMPLATE),
+      callback=self._on_rb_template,
+    )
+    self._all_items.append(self._rb_template)
+
     self._one_pedal = toggle_item(
       "One-Pedal Long",
       description=ONE_PEDAL_LONG_DESCRIPTION,
@@ -266,6 +275,9 @@ class DrivingMannerismsLayout(Widget):
   def _on_rb_assist(self, state):
     self._params.put_bool(NAP_ROUNDABOUT_ASSIST, state)
 
+  def _on_rb_template(self, state):
+    self._params.put_bool(NAP_ROUNDABOUT_TEMPLATE, state)
+
   def _on_ref_offset(self, index: int):
     self._params.put(NAP_LAT_REF_OFFSET, float(LAT_REF_OFFSET_PRESETS[index]))
 
@@ -310,6 +322,7 @@ class DrivingMannerismsLayout(Widget):
     self._ref_offset_buttons.action_item.set_selected_button(lat_ref_offset_index(self._params))
     self._turn_in_buttons.action_item.set_selected_button(turn_in_delay_index(self._params))
     self._rb_assist.action_item.set_state(self._params.get_bool(NAP_ROUNDABOUT_ASSIST))
+    self._rb_template.action_item.set_state(self._params.get_bool(NAP_ROUNDABOUT_TEMPLATE))
     self._one_pedal.action_item.set_state(self._params.get_bool(NAP_ONE_PEDAL_LONG))
     self._gap_lock.action_item.set_state(self._gap_lock_on())
 
