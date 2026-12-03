@@ -76,39 +76,43 @@ def test_sighting_is_none_for_mapped_signals_and_empty_ticks():
 
 # ---------------------------------------------------------------- learned store
 
-def at(dn=0.0, de=0.0):
+def at(dn: float = 0.0, de: float = 0.0) -> tuple[float, float]:
   return LAT + dn / K, LON + de / (K * math.cos(math.radians(LAT)))
+
+
+def rp(path, pt, now):
+  return sl.record_pass(path, pt[0], pt[1], now)
 
 
 def test_three_separate_passes_promote_a_signal(tmp_path):
   p = str(tmp_path / sl.LEARNED_FILE)
-  assert sl.record_pass(p, *at(), 1000.0) == "new"
-  assert sl.record_pass(p, *at(12, 8), 1000.0 + 700.0) == "confirmed"
+  assert rp(p, at(), 1000.0) == "new"
+  assert rp(p, at(12, 8), 1000.0 + 700.0) == "confirmed"
   assert sl.learned_summary(p)["signals"] == []                      # two passes: still a candidate
-  assert sl.record_pass(p, *at(-10, 5), 1000.0 + 1500.0) == "promoted"
+  assert rp(p, at(-10, 5), 1000.0 + 1500.0) == "promoted"
   s = sl.learned_summary(p)
   assert len(s["signals"]) == 1 and s["signals"][0][2] == 3 and s["candidates"] == []
   la, lo, _ = s["signals"][0]
   assert math.hypot((la - LAT) * K, (lo - LON) * K * math.cos(math.radians(LAT))) < 15.0
-  assert sl.record_pass(p, *at(5, 5), 9000.0) == "known"
+  assert rp(p, at(5, 5), 9000.0) == "known"
 
 
 def test_same_queue_does_not_count_twice_and_far_sightings_are_separate(tmp_path):
   p = str(tmp_path / sl.LEARNED_FILE)
-  sl.record_pass(p, *at(), 1000.0)
-  assert sl.record_pass(p, *at(3, 3), 1100.0) == "same_pass"        # 100 s later: same queue
-  assert sl.record_pass(p, *at(500, 0), 5000.0) == "new"            # 500 m away: another place
+  rp(p, at(), 1000.0)
+  assert rp(p, at(3, 3), 1100.0) == "same_pass"        # 100 s later: same queue
+  assert rp(p, at(500, 0), 5000.0) == "new"            # 500 m away: another place
   assert len(sl.learned_summary(p)["candidates"]) == 2
 
 
 def test_candidates_are_not_read_by_the_gate_but_promoted_signals_are(tmp_path):
   p = str(tmp_path / sl.LEARNED_FILE)
-  sl.record_pass(p, *at(), 1000.0)
+  rp(p, at(), 1000.0)
   sm = g.SignalMap(lambda: [p])
   lat0, lon0 = at(-100)
   assert sm.lookup(0.0, lat0, lon0, 0.0, 15.0).state == g.MAP_UNKNOWN          # candidate only
-  sl.record_pass(p, *at(), 2000.0)
-  sl.record_pass(p, *at(), 3000.0)
+  rp(p, at(), 2000.0)
+  rp(p, at(), 3000.0)
   assert sm.lookup(30.0, lat0, lon0, 0.0, 15.0).state == g.MAP_SIGNAL_AHEAD    # promoted
 
 
@@ -116,7 +120,7 @@ def test_a_learned_signal_never_makes_its_surroundings_look_mapped(tmp_path):
   """Learned file says 'signal ahead' or nothing: a car 2 km from it still scans the camera (unknown)."""
   p = str(tmp_path / sl.LEARNED_FILE)
   for t in (1000.0, 2000.0, 3000.0):
-    sl.record_pass(p, *at(), t)
+    rp(p, at(), t)
   sm = g.SignalMap(lambda: [p])
   lat2, lon2 = at(-2000)
   assert sm.lookup(0.0, lat2, lon2, 0.0, 15.0).state == g.MAP_UNKNOWN          # not "none"
@@ -128,7 +132,7 @@ def test_learned_file_is_in_the_default_paths_and_clear_removes_it(tmp_path):
   osm = str(tmp_path)
   assert os.path.basename(sl.layer_paths(osm)[-1]) == sl.LEARNED_FILE
   p = os.path.join(osm, sl.LEARNED_FILE)
-  sl.record_pass(p, *at(), 1000.0)
+  rp(p, at(), 1000.0)
   assert sl.clear_learned(osm) is True and not os.path.exists(p)
   assert sl.clear_learned(osm) is False
   assert sl.learned_summary(p) == {"signals": [], "candidates": []}
@@ -202,7 +206,7 @@ def test_cli_learned_and_clear(tmp_path, monkeypatch, capsys):
   monkeypatch.setattr(db_paths, "osm_dir", lambda: str(tmp_path))
   assert sl.main(["learned"]) == 0 and "0 learned signals" in capsys.readouterr().out
   for t in (1000.0, 2000.0):
-    sl.record_pass(str(tmp_path / sl.LEARNED_FILE), *at(), t)
+    rp(str(tmp_path / sl.LEARNED_FILE), at(), t)
   assert sl.main(["learned"]) == 0
   out = capsys.readouterr().out
   assert "0 learned signals" in out and "1 candidates" in out and "seen on 2 passes" in out
