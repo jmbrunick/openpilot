@@ -42,6 +42,14 @@ COVERAGE_M = 5000.0      # no signal within this: the data may not cover here
 EARTH_R_M = 6371000.0
 MIN_BEARING_SPEED = 1.0  # m/s, gps bearing is noise below this
 REOPEN_CHECK_S = 15.0
+# Point of no return. Inside COMMIT_S of the stop line the car proceeds on what it already decided.
+# 3.5 s is a comfortable-stop budget (3 m/s^2 needs v/(2*3) = 3.3 s at 45 mph, 4.8 s at 65 mph), a
+# yellow of 3 to 4 s at 25 to 40 mph (ITE: 1 s reaction + v/(2a) with a = 3 m/s^2), plus the 1 Hz tick and
+# the 1.5 s GNSS lag in the distance. Any shorter and a late amber would start a hard stop; any
+# longer and a light that was green two seconds ago would make us brake for a stale decision.
+COMMIT_S = 3.5
+COMMIT_MIN_MS = 4.5      # below ~10 mph a stop needs under 4 m (3 m/s^2): nothing to commit to
+COMMIT_NEW_SIGNAL_M = 25.0  # nearest-signal distance jumping up by this much means a different signal
 OVERLAY_FILE = "overhead_us.sqlite"
 
 # Gate results (match RedLightPathNAP.GateState).
@@ -157,6 +165,57 @@ def signals_ahead(con, lat: float, lon: float, bearing_deg: float | None, v_ms: 
     return MapResult(MAP_SIGNAL_AHEAD, best, rng)
   except (sqlite3.Error, ValueError, TypeError):
     return unknown
+
+
+def time_to_line(signal_m: float, v_ms: float | None) -> float:
+  """Seconds to the mapped stop line at the current speed. Passed (<= 0 m) is 0, not moving is inf."""
+  if signal_m <= 0.0:
+    return 0.0
+  if v_ms is None or not math.isfinite(v_ms) or v_ms <= 0.05:
+    return math.inf
+  return signal_m / v_ms
+
+
+class CommitRule:
+  """Point of no return for the red-light check, per mapped signal.
+
+  Farther than COMMIT_S from the line the light is checked every tick. Once inside it:
+    * nothing latched: stop checking, so a green that turns yellow or red this late is ignored
+      (proceed through);
+    * a lit red was found farther out (a stop is in progress): keep checking, normally.
+  The latch clears when the signal is passed or lost, or a different signal becomes the nearest.
+  No map signal (unknown or none) means no rule: the speed gate alone decides.
+  """
+
+  def __init__(self):
+    self.latched = False
+    self.last_m = math.inf
+
+  def reset(self) -> None:
+    self.latched = False
+    self.last_m = math.inf
+
+  def committed(self, res: MapResult, v_ms: float | None) -> bool:
+    """True when this tick must not check: inside the point of no return with no stop in progress."""
+    if res.state != MAP_SIGNAL_AHEAD:
+      self.reset()
+      return False
+    m = res.signal_m
+    if m > self.last_m + COMMIT_NEW_SIGNAL_M:
+      self.latched = False                      # a farther signal is the nearest now: the old one is behind us
+    if m <= 0.0 and self.latched:
+      self.latched = False                      # passed the line: the stop (or the run through) is over
+    self.last_m = m
+    if self.latched:
+      return False
+    if v_ms is None or not math.isfinite(v_ms) or v_ms < COMMIT_MIN_MS:
+      return False
+    return time_to_line(m, v_ms) < COMMIT_S
+
+  def note_red(self, red_in_path: bool, res: MapResult) -> None:
+    """Call after a camera check. A red seen while checking was allowed starts a stop that continues."""
+    if red_in_path and res.state == MAP_SIGNAL_AHEAD and res.signal_m > 0.0:
+      self.latched = True
 
 
 class SignalMap:

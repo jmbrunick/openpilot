@@ -63,6 +63,26 @@ A signal missing from OSM is not checked while the map has coverage; fetch fresh
 data or report it if you see a miss.
 Rebuild the seed with `python -m scripts.nap.build_signal_seed <state>.osm.pbf ...`.
 
+## Point of no return (commit rule)
+
+Once the car is within `COMMIT_S` = **3.5 s** of the mapped stop line (signal
+distance / current speed) the light is no longer checked, so a green that turns
+yellow or red this late is ignored and the car proceeds. Only a yellow or red
+seen while more than 3.5 s out is reacted to. A stop already in progress (a lit
+red was found farther out) keeps being checked normally until the line is passed.
+
+* Why 3.5 s: a comfortable 3 m/s^2 stop needs `v / 6` seconds of travel (3.3 s at 45 mph,
+  4.8 s at 65 mph); a yellow is about 3 to 4 s at 25 to 40 mph (ITE: 1 s reaction plus
+  `v / (2a)`); the distance carries the 1.5 s GNSS lag and a 1 Hz tick. It is a constant
+  (`gate.COMMIT_S`, kept in the 3 to 4 s range), not a setting.
+* Below `COMMIT_MIN_MS` (4.5 m/s, about 10 mph) the rule does not apply: a stop takes a
+  few metres, so a creeping queue or a car stopped at the line keeps checking.
+* No map signal data (`unknown`) means no rule: the speed gate alone decides.
+* The latch clears when the line is passed, the map loses the signal, or a farther
+  signal becomes the nearest. The speed cap still wins over the commit rule.
+* Log: `gate = noData`, `frameReason = committed`; `mapState` and `mapSignalM` stay filled.
+  No new enum or capnp field.
+
 ## Path region and head pick
 
 For each red lamp the camera ray is intersected with the plane `HEAD_HEIGHT_M`

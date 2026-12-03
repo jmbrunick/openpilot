@@ -179,3 +179,102 @@ def test_blank_out_matches_the_schema():
   body = custom.split("struct RedLightPathNAP", 1)[1].split("\n}", 1)[0]
   fields = set(re.findall(r"^\s+(\w+) @\d+ :", body, re.M))
   assert set(rd.blank_out()) == fields
+
+
+# ---- point of no return (gate.COMMIT_S) ----
+
+def ahead_m(m):
+  return g.MapResult(g.MAP_SIGNAL_AHEAD, float(m), 150.0)
+
+
+RED = frame([(60.0, 0.2, 5.3)])
+
+
+def test_commit_constant_is_in_the_three_to_four_second_range():
+  assert 3.0 <= g.COMMIT_S <= 4.0
+  assert g.time_to_line(35.0, 10.0) == pytest.approx(3.5)
+  assert g.time_to_line(0.0, 10.0) == 0.0 and g.time_to_line(-5.0, 10.0) == 0.0
+  assert g.time_to_line(50.0, 0.0) == float("inf")
+
+
+def test_far_from_the_line_the_light_is_checked_and_red_is_reported():
+  core = rd.RedLightPath()
+  fr = Frames(RED)
+  out = step(core, fr, speed=15.0, map_res=ahead_m(80.0))          # 5.3 s out
+  assert out["gate"] == g.CHECKED and out["redInPath"] and fr.calls == 1
+
+
+def test_inside_the_point_of_no_return_a_late_red_is_not_reacted_to():
+  """Green then amber/red late: proceed through. No camera read, no redInPath."""
+  core = rd.RedLightPath()
+  fr = Frames(RED)
+  out = step(core, fr, speed=15.0, map_res=ahead_m(50.0))          # 3.3 s out
+  assert out["gate"] == g.NO_DATA and out["frameReason"] == "committed"
+  assert not out["redInPath"] and out["streak"] == 0 and fr.calls == 0
+  assert out["mapState"] == g.MAP_SIGNAL_AHEAD and out["mapSignalM"] == pytest.approx(50.0)
+
+
+def test_exact_boundary_is_still_checked_just_inside_is_not():
+  fr = Frames(RED)
+  assert step(rd.RedLightPath(), fr, speed=10.0, map_res=ahead_m(35.0))["gate"] == g.CHECKED   # 3.5 s
+  assert step(rd.RedLightPath(), fr, speed=10.0, map_res=ahead_m(34.9))["frameReason"] == "committed"
+
+
+def test_late_change_sequence_green_then_red_inside_the_commit_point():
+  core = rd.RedLightPath()
+  green, red = Frames(frame()), Frames(RED)
+  assert step(core, green, now=0.0, speed=15.0, map_res=ahead_m(90.0))["gate"] == g.CHECKED   # 6 s: green, nothing
+  assert not step(core, green, now=1.0, speed=15.0, map_res=ahead_m(75.0))["redInPath"]
+  out = step(core, red, now=3.0, speed=15.0, map_res=ahead_m(45.0))                           # amber/red at 3 s
+  assert out["frameReason"] == "committed" and not out["redInPath"] and red.calls == 0
+  out = step(core, red, now=4.0, speed=15.0, map_res=ahead_m(30.0))
+  assert out["frameReason"] == "committed" and red.calls == 0
+
+
+def test_a_stop_in_progress_keeps_being_checked_inside_the_commit_point():
+  core = rd.RedLightPath()
+  fr = Frames(RED)
+  assert step(core, fr, now=0.0, speed=15.0, map_res=ahead_m(90.0))["redInPath"]               # reacted at 6 s
+  out = step(core, fr, now=2.0, speed=10.0, map_res=ahead_m(40.0))                            # 4 s, still out
+  assert out["redInPath"]
+  out = step(core, fr, now=4.0, speed=8.0, map_res=ahead_m(20.0))                             # 2.5 s: inside, latched
+  assert out["gate"] == g.CHECKED and out["redInPath"] and out["streak"] == 3
+  # The light turns green while we brake: still checked, redInPath clears, no re-latch needed.
+  out = step(core, Frames(frame()), now=5.0, speed=5.0, map_res=ahead_m(10.0))
+  assert out["gate"] == g.CHECKED and not out["redInPath"]
+
+
+def test_latch_clears_after_the_line_and_for_the_next_signal():
+  core = rd.RedLightPath()
+  fr = Frames(RED)
+  step(core, fr, now=0.0, speed=15.0, map_res=ahead_m(90.0))
+  assert step(core, fr, now=1.0, speed=12.0, map_res=ahead_m(30.0))["gate"] == g.CHECKED       # latched
+  assert step(core, fr, now=2.0, speed=12.0, map_res=ahead_m(-8.0))["frameReason"] == "committed"   # passed the line
+  green = Frames(frame())
+  assert step(core, green, now=3.0, speed=12.0, map_res=ahead_m(60.0))["gate"] == g.CHECKED     # next signal, far enough, green
+  assert step(core, fr, now=4.0, speed=12.0, map_res=ahead_m(25.0))["frameReason"] == "committed"   # no latch: committed
+
+
+def test_latch_clears_when_the_map_loses_the_signal():
+  core = rd.RedLightPath()
+  fr = Frames(RED)
+  step(core, fr, now=0.0, speed=15.0, map_res=ahead_m(90.0))
+  assert step(core, fr, now=1.0, speed=15.0, map_res=NONE)["gate"] == g.SKIPPED_NO_MAP_SIGNAL
+  assert step(core, fr, now=2.0, speed=15.0, map_res=ahead_m(40.0))["frameReason"] == "committed"
+
+
+def test_slow_and_stopped_are_never_committed():
+  """Crawling in a queue or stopped at the line: a stop needs a few metres, keep checking."""
+  fr = Frames(RED)
+  for v, m in ((0.0, 5.0), (2.0, 4.0), (4.0, 10.0)):
+    assert step(rd.RedLightPath(), fr, speed=v, map_res=ahead_m(m))["gate"] == g.CHECKED
+
+
+def test_no_map_signal_data_means_no_commit_rule():
+  fr = Frames(RED)
+  assert step(rd.RedLightPath(), fr, speed=20.0, map_res=UNKNOWN)["gate"] == g.CHECKED
+
+
+def test_speed_cap_still_wins_over_commit():
+  fr = Frames(RED)
+  assert step(rd.RedLightPath(), fr, speed=40.0, map_res=ahead_m(50.0))["gate"] == g.SKIPPED_SPEED

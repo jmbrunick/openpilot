@@ -12,6 +12,8 @@ Load, on purpose small:
     no liveCalibration socket: both are at the msgq reader cap.
   * Two gates run before the camera: speed (default <= 70 mph) and the map
     (when signal data exists, only with a signal within ~10 s ahead).
+  * Point of no return: inside gate.COMMIT_S (3.5 s) of a mapped stop line the light is no
+    longer checked unless a red was already found farther out; a late amber or red is ignored.
   * A scan over BUDGET_MS three times in a row pauses the check for 10 s.
   * Manager starts it as optional, so a crash cannot block engage.
 Reuses the stoplightd lamp finder and lamp tests; only the region, head
@@ -89,6 +91,7 @@ class RedLightPath:
     self.streak = 0
     self.strikes = 0
     self.pause_until = -1e9
+    self.commit = G.CommitRule()
 
   def step(self, now: float, *, speed, max_ms: float, map_fn, path, calib, frame_fn) -> dict:
     out = blank_out()
@@ -97,6 +100,7 @@ class RedLightPath:
     state = G.speed_gate(speed, max_ms)
     if state is not None:
       self.streak = 0
+      self.commit.reset()
       out["gate"] = state
       return out
     mres = map_fn()
@@ -105,9 +109,15 @@ class RedLightPath:
     out["mapRangeM"] = float(mres.range_m)
     if mres.state == G.MAP_NONE:
       self.streak = 0
+      self.commit.reset()
       out["gate"] = G.SKIPPED_NO_MAP_SIGNAL
       return out
     out["gate"] = G.NO_DATA
+    if self.commit.committed(mres, speed):
+      # Point of no return (gate.COMMIT_S): no new reaction to a late change. noData + frameReason, no new enum.
+      self.streak = 0
+      out["frameReason"] = "committed"
+      return out
     if now < self.pause_until:
       self.streak = 0
       out["frameReason"] = "budget_pause"
@@ -144,6 +154,7 @@ class RedLightPath:
     out["redTotal"] = min(len(reds), 255)
     pick, n_in = PR.pick_head(reds, path, cam, view)
     out["headsInPath"] = min(n_in, 255)
+    self.commit.note_red(pick is not None, mres)
     if pick is None:
       self.streak = 0
       return out
