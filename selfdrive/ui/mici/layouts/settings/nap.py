@@ -224,6 +224,9 @@ class NAPLayoutMici(NavScroller):
     pedal_enabled = BigParamControl("pedal interceptor", NAPParamKeys.PEDAL_ENABLED,
                                      toggle_callback=_reboot_on_toggle)
     pedal_enabled.set_enabled(ui_state.is_offroad)
+    stalk_acc = BigParamControl("Stalk Cruise (no pedal)", NAPParamKeys.STALK_ACC,
+                                toggle_callback=_reboot_on_toggle)
+    stalk_acc.set_enabled(ui_state.is_offroad)
 
     self._driving_mannerisms_page = DrivingMannerismsLayoutMici()
     driving_mannerisms_btn = BigButton("driving mannerisms", "open")
@@ -354,7 +357,7 @@ class NAPLayoutMici(NavScroller):
     self._pedal_calib_status = pedal_calib_status
     self._live_controls = (
       speed_sign_log, sign_others, tesla_limit_first, prefer_osm, osm_fallback,
-      tesla_limit, sign_auto_confirm, pedal_enabled, pedal_can_bus,
+      tesla_limit, sign_auto_confirm, pedal_enabled, stalk_acc, pedal_can_bus,
       wiper_control, wiper_sensitivity, high_low_beam, ibooster_enabled, force_pre_ap,
     )
 
@@ -367,6 +370,7 @@ class NAPLayoutMici(NavScroller):
       tesla_limit,
       *speed_sign_rows[2:],
       pedal_enabled,
+      stalk_acc,
       driving_mannerisms_btn,
       map_speed_btn,
       pedal_can_bus,

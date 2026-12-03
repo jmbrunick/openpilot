@@ -165,6 +165,14 @@ class NAPLayout(Widget):
       needs_reboot=True,
     )
 
+    self._add_toggle(
+      NAPParamKeys.STALK_ACC,
+      "Stalk Cruise (no pedal)",
+      "No-pedal adaptive cruise via the cruise stalk. Regen only, above about 18 mph. Be ready to brake. Default off. Reboot and panda reflash required.",
+      enabled=ui_state.is_offroad,
+      needs_reboot=True,
+    )
+
     self._driving_mannerisms_page = DrivingMannerismsLayout(
       on_back=self._close_driving_mannerisms,
     )

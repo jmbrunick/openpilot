@@ -76,6 +76,8 @@ class HandoffCommand:
   ready: bool = False
   ignore_stalk: bool = False
   suppress_cancel: bool = False
+  # Stalk cruise needs stock CC enabled. The no-pedal kill is not run.
+  stalk_kill_suppressed: bool = False
   state: str = IDLE
 
 
@@ -179,7 +181,7 @@ class ForceOffroadHandoff:
     return True
 
   def update(self, *, force_offroad: bool, enable_long: bool, di_state: str,
-             now: float, confirmed: bool = True) -> HandoffCommand:
+             now: float, confirmed: bool = True, stalk_acc: bool = False) -> HandoffCommand:
     di_state = di_state or "OFF"
 
     if force_offroad and not confirmed:
@@ -198,6 +200,12 @@ class ForceOffroadHandoff:
       self.phase_t = None
       self.last_spoof_t = None
       self.dropped_long = False
+      # Stalk cruise IS stock CC plus speed steps. Killing CC on OP long
+      # engage would cancel the actuator this mode just turned on.
+      if stalk_acc:
+        self.kill.reset()
+        self.last_cmd = HandoffCommand(cancel=False, ready=False, state=IDLE, stalk_kill_suppressed=True)
+        return self.last_cmd
       cancel = self.kill.update(enable_long, di_state, now)
       self.last_cmd = HandoffCommand(cancel=cancel, ready=False, state=IDLE)
       return self.last_cmd
@@ -402,10 +410,18 @@ def apply_controller_flags(CS, cmd: HandoffCommand | None = None) -> None:
     CS.preap_cc_arm_needed = True
 
 
+def _stalk_acc_active() -> bool:
+  try:
+    from opendbc.car.tesla.preap.nap_conf import conf_stalk_acc, nap_conf
+    return bool(conf_stalk_acc(nap_conf))
+  except Exception:
+    return False
+
+
 def update_force_offroad_handoff(inner_cs, public_cs=None, *, now: float | None = None,
                                  force_offroad: bool | None = None,
                                  confirmed: bool | None = None,
-                                 params=None) -> HandoffCommand:
+                                 params=None, stalk_acc: bool | None = None) -> HandoffCommand:
   """card.state_update hook. Runs at 100 Hz after CI.update()."""
   import time
   if now is None:
@@ -430,12 +446,15 @@ def update_force_offroad_handoff(inner_cs, public_cs=None, *, now: float | None 
   if inner_cs is not None:
     di_state = getattr(inner_cs, "di_cruise_state", None) or "OFF"
 
+  if stalk_acc is None:
+    stalk_acc = _stalk_acc_active()
   cmd = _handoff.update(
     force_offroad=force_offroad,
     enable_long=enable_long,
     di_state=di_state,
     now=now,
     confirmed=confirmed,
+    stalk_acc=bool(stalk_acc),
   )
   if cmd.drop_long and inner_cs is not None:
     _drop_long_silent(inner_cs)
