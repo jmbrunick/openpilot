@@ -59,6 +59,10 @@ from openpilot.selfdrive.controls.lib.lead_approach import (
   resolve_lead_close_hold,
 )
 from openpilot.selfdrive.controls.lib.follow_distance import FollowDistanceBlend, NAP_FOLLOW_DISTANCE_RANGE
+from openpilot.selfdrive.controls.lib.nap_model_speed import (
+  LOG_PERIOD_S as MODEL_BLEND_LOG_PERIOD_S, WHY_CODE, BlendInputs, ModelSpeedBlend,
+  format_log_line as model_blend_log_line,
+)
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
@@ -251,6 +255,15 @@ class LongitudinalPlanner:
     self._unified_fault_count = 0
     self._unified_fault_logged = False
     self._cycle_log = CycleTimeLog()
+    # NAP model-speed blend (Pre-AP, Experimental Mode on only; nap_model_speed.py).
+    self._model_blend = ModelSpeedBlend()
+    self._model_blend_faulted = False
+    self._model_blend_last_log = -1e9
+    self._model_blend_clock = 0.0
+    self.model_blend_state = 0
+    self.model_blend_why = 0
+    self.model_blend_stop = 0
+    self.model_blend_a = 0.0
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
@@ -509,7 +522,10 @@ class LongitudinalPlanner:
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
-    if sm['selfdriveState'].experimentalMode:
+    # Pre-AP: Experimental Mode does not min() the raw model here (that ratchets
+    # speed down). The NAP model-speed blend below takes the model as one input.
+    exp_mode = bool(sm['selfdriveState'].experimentalMode)
+    if exp_mode and not self._is_preap:
       output_a_target = min(output_a_target_e2e, output_a_target_mpc)
       self.output_should_stop = output_should_stop_e2e or output_should_stop_mpc
       if output_a_target < output_a_target_mpc:
@@ -614,11 +630,105 @@ class LongitudinalPlanner:
       self._update_sight_cap(sm, float(v_ego), curve_path, rb_v is not None, rb_hint)
       output_a_target = min(float(output_a_target), self.curve_preview_a)
 
+    if self._is_preap and exp_mode:
+      output_a_target = self._apply_model_blend(sm, float(v_ego), float(output_a_target), reset_state,
+                                                rb_hint is not None or rb_v is not None, a_y_now, a_y_ahead)
+    elif self.model_blend_state or self.model_blend_stop:
+      # Experimental Mode turned off: forget the blend (state fields only; the command is untouched).
+      self._model_blend.reset()
+      self.model_blend_state = self.model_blend_why = self.model_blend_stop = 0
+      self.model_blend_a = 0.0
+
     for idx in range(2):
       accel_clip[idx] = np.clip(accel_clip[idx], self.prev_accel_clip[idx] - 0.05, self.prev_accel_clip[idx] + 0.05)
     self.output_a_target = np.clip(output_a_target, accel_clip[0], accel_clip[1])
     self.prev_accel_clip = accel_clip
     self._apply_lead_follow(sm, float(v_ego))
+
+  def _apply_model_blend(self, sm, v_ego: float, a_cmd: float, reset_state: bool, rb_live: bool,
+                         a_y_now, a_y_ahead) -> float:
+    """NAP model-speed blend (Experimental Mode on). Returns the lead-free command.
+
+    The model's request is a jerk-limited ceiling (<= 0) on NAP's own command,
+    gated by corroboration; see nap_model_speed.py. A fault latches it off
+    (the command is returned unchanged) until process restart.
+    """
+    if self._model_blend_faulted:
+      return a_cmd
+    try:
+      model = sm['modelV2']
+      cs = sm['carState']
+      lead = sm['radarState'].leadOne
+      blocked = ""
+      long_on = (cs.enableLongControl is True) and (cs.cruiseState.enabled is True)
+      ring_tmpl = int(getattr(sm['controlsState'], 'ringTemplateState', 0) or 0)
+      if reset_state or not long_on:
+        blocked = "long_off"
+      elif bool(cs.gasPressed):
+        blocked = "gas"
+      elif bool(lead.status) or (self._lead_close_hold_d is not None and self._lead_close_hold_v is not None):
+        blocked = "lead"
+      elif self._gap_lock.gap_m is not None:
+        blocked = "gap_lock"
+      elif rb_live or ring_tmpl in (1, 2, 3):
+        blocked = "roundabout"
+      elif not (float(self._unified_v_cap_ms) > 0.0):
+        blocked = "no_limit"
+      curve = bool(self.curve_preview_a < PREVIEW_FREE_A_MS2 - 1e-3
+                   or max(float(a_y_now or 0.0), float(a_y_ahead or 0.0)) > 1.5)
+      v_lim = float(self._unified_v_cap_ms)
+      limit_drop = v_lim < v_ego - 0.5
+      try:
+        md = sm['liveMapDataNAP']
+        nxt, nxt_d, cur = float(md.nextSpeedLimit), float(md.nextSpeedLimitDistance), float(md.speedLimit)
+        if 0.0 < nxt < cur - 0.5 and 0.0 <= nxt_d < max(150.0, 9.0 * v_ego):
+          limit_drop = True
+      except Exception:
+        pass
+      # Mapped signal / stop node and the moving red-light camera: nap-alpha has no
+      # signal map layer yet (nap-dev's red-light map lookup) and stoplightNAP only
+      # reads the camera at standstill, so both stay unset and the confirmed-stop
+      # stage cannot fire here; the uncorroborated / curve / limit-drop gates apply.
+      t_plan = ModelConstants.T_IDXS
+      v_plan = list(model.velocity.x)
+      if len(v_plan) != len(t_plan):
+        t_plan, v_plan = (), ()
+      x = BlendInputs(
+        dt=self.dt, v_ego=v_ego, v_limit=v_lim, a_cmd=a_cmd,
+        a_model=float(model.action.desiredAcceleration), t_plan=tuple(t_plan), v_plan=tuple(v_plan),
+        blocked=blocked, curve=curve, limit_drop=limit_drop, node_kind=None, node_dist=None, red_light_cam=False,
+      )
+      out = self._model_blend.step(x)
+      a_out = a_cmd if out.a_ceiling is None else min(a_cmd, float(out.a_ceiling))
+      if out.a_ceiling is not None and a_out < a_cmd:
+        self.mpc.source = LongitudinalPlanSource.e2e
+      if out.should_stop:
+        self.output_should_stop = True
+      self.model_blend_state = int(out.state)
+      self.model_blend_why = int(WHY_CODE.get(out.why, 0))
+      self.model_blend_stop = int(out.indication)
+      self.model_blend_a = float(out.a_ceiling) if out.a_ceiling is not None else 0.0
+      self._model_blend_clock += self.dt
+      if v_ego >= 1.0 and self._model_blend_clock - self._model_blend_last_log >= MODEL_BLEND_LOG_PERIOD_S:
+        self._model_blend_last_log = self._model_blend_clock
+        try:
+          t_log = float(sm.logMonoTime['modelV2']) * 1e-9
+        except Exception:
+          t_log = self._model_blend_clock
+        try:
+          a_stock = min(float(model.action.desiredAcceleration), a_cmd)
+          cloudlog.error(model_blend_log_line(t_log, x, out, a_out, a_stock))
+        except Exception:
+          pass  # logging must never touch the command
+      return float(a_out)
+    except Exception:
+      self._model_blend_faulted = True
+      self._model_blend.reset()
+      self.model_blend_state = 0
+      self.model_blend_stop = 0
+      self.model_blend_a = 0.0
+      cloudlog.exception("model speed blend fault: NAP command stays in force")
+      return a_cmd
 
   def _update_curve_follow(self, sm, v_ego: float, curve_path, old_preview_a: float, rb_active: bool,
                            a_target: float, long_active: bool = True) -> None:
@@ -1183,5 +1293,9 @@ class LongitudinalPlanner:
     longitudinalPlan.obstacleWouldBrake = bool(would)
     longitudinalPlan.obstacleBrakeDecel = float(decel)
     longitudinalPlan.obstacleBrakeMode = int(mode)
+    longitudinalPlan.napModelBlendState = int(self.model_blend_state) & 0xFF
+    longitudinalPlan.napModelBlendWhy = int(self.model_blend_why) & 0xFF
+    longitudinalPlan.napModelBlendStop = int(self.model_blend_stop) & 0xFF
+    longitudinalPlan.napModelBlendA = float(self.model_blend_a)
 
     pm.send('longitudinalPlan', plan_send)

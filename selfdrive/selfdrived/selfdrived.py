@@ -433,6 +433,14 @@ class SelfdriveD:
       if rb_ev is not None:
         self.events.add(rb_ev)
 
+    # NAP model-speed blend: "Stopping for red light / stop sign" (confirmed stops only).
+    if self.enabled and self.experimental_mode:
+      mb_stop = int(getattr(self.sm['longitudinalPlan'], 'napModelBlendStop', 0) or 0)
+      mb_ev = {1: 'napStoppingRedLight', 2: 'napStoppingStopSign'}.get(mb_stop)
+      mb_ev = getattr(EventName, mb_ev, None) if mb_ev else None
+      if mb_ev is not None:
+        self.events.add(mb_ev)
+
     # Animal or person chime. Permanent, so it sounds engaged or not.
     # It does not enter the state machine as a disable or a no-entry.
     if self.obstacle_chime:
