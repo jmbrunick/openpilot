@@ -11,7 +11,7 @@ clip_curvature -> opendbc angle limiter -> panda VM check port -> EPAS lag) from
 Reports path error vs his line (template active until 3 m past the exit edge, then the blend back to the model), exit chosen, states, and the
 output accel / jerk / steering rate, opendbc clipping and panda violations.
 
-  python tools/nap/rb_template_replay.py [--offset 2.0] [--json out.json]
+  python tools/nap/rb_template_replay.py [--offset 2.0] [--ring-cap] [--json out.json]
 """
 from __future__ import annotations
 
@@ -108,7 +108,8 @@ def his_exit(p: dict, ring: RingGeometry):
   return th_in, leg, at_entry
 
 
-def replay_pass(p: dict, cap_speed: bool = True, ring_offset_m: float = 0.0, duration: float = 45.0) -> dict:
+def replay_pass(p: dict, cap_speed: bool = True, ring_offset_m: float = 0.0, duration: float = 45.0,
+                ring_cap: bool = False) -> dict:
   ring = RingGeometry.from_json(p["ring"])
   map_ring = RingGeometry.from_json(p["ring"])
   if ring_offset_m:
@@ -124,14 +125,20 @@ def replay_pass(p: dict, cap_speed: bool = True, ring_offset_m: float = 0.0, dur
   th_in, leg, exit1 = his_exit(p, ring)
   sense = 1.0 if ring.ccw else -1.0
   R = map_ring.radius_m
-  vgate = rbt.v_gate(R)
+  vgate = rbt.v_gate_cap(R) if ring_cap else rbt.v_gate(R)
   track = _Track(X, Y)
   track.i = i0
+
+  v_prev = [None]
 
   def speed(t, x, y):
     i, _ = track.update(x, y)
     v = float(V[i])
-    return min(v, vgate - 0.3) if cap_speed else v
+    v = min(v, vgate - 0.3) if cap_speed else v
+    if v_prev[0] is not None:      # the nearest-point lookup can jump along his path; keep the speed physical
+      v = min(max(v, v_prev[0] - 4.0 * S.DT), v_prev[0] + 3.0 * S.DT)
+    v_prev[0] = v
+    return v
 
   def model(t, x, y, psi, v):
     return float(MDK[track.i])
@@ -154,7 +161,7 @@ def replay_pass(p: dict, cap_speed: bool = True, ring_offset_m: float = 0.0, dur
 
   dx, dy = X[i0 + 1] - X[i0], Y[i0 + 1] - Y[i0]
   psi0 = math.atan2(dx, dy)
-  core = rbt.RoundaboutTemplate()
+  core = rbt.RoundaboutTemplate(cap=ring_cap)
   res = S.run(core, map_ring, float(X[i0]), float(Y[i0]), psi0, duration, speed, model, blinker_fn=blink,
               gnss_err_fn=gnss_err)
   # path error vs his line while the template steers (incl. hand-back blend), through 10 m past the exit edge
@@ -209,7 +216,8 @@ def replay_pass(p: dict, cap_speed: bool = True, ring_offset_m: float = 0.0, dur
     "err_max": round(float(np.max(errs)), 2) if errs else None,
     "max_accel": round(res.max_out_accel, 2), "max_jerk": round(res.max_out_jerk, 2),
     "max_rate_dps": round(res.max_rate_dps, 1), "odbc_clip_frames": res.odbc_clip_frames,
-    "panda_violations": res.panda_violations,
+    "panda_violations": res.panda_violations, "cap_frames": res.cap_frames,
+    "max_wheel_accel": round(res.max_wheel_accel, 2),
     "lap_alert": rbt.ALERT_LAP in res.alerts, "handback_alert": rbt.ALERT_HANDBACK in res.alerts,
   }
 
@@ -218,21 +226,23 @@ def main():
   ap = argparse.ArgumentParser()
   ap.add_argument("--offset", type=float, default=0.0, help="misplace the mapped ring by this many m (east)")
   ap.add_argument("--json", type=str, default="")
+  ap.add_argument("--ring-cap", action="store_true", help="NAPRoundaboutCap20: 4.0 m/s^2 and its ~20 mph gate")
   a = ap.parse_args()
   rows = []
   for p in load_passes():
     for cap in (True, False):
-      m = replay_pass(p, cap_speed=cap, ring_offset_m=a.offset)
+      m = replay_pass(p, cap_speed=cap, ring_offset_m=a.offset, ring_cap=a.ring_cap)
       m["speed"] = "capped" if cap else "as_driven"
       rows.append(m)
   hdr = ("idx set when ring R speed v_commit gate states reasons exit_ok err_rms err_p95 err_max " +
-         "accel jerk rate clip viol").split()
+         "accel jerk rate clip viol cap_frames wheel_accel").split()
   print(" | ".join(hdr))
   for m in rows:
     print(" | ".join(str(x) for x in (
       m["idx"], m["set"], m["when"], m["ring_id"], m["R"], m["speed"], m["v_commit_mph"], m["v_gate_mph"],
       ">".join(m["states"]), ",".join(m["reasons"]), m["exit_ok"], m["err_rms"], m["err_p95"], m["err_max"],
-      m["max_accel"], m["max_jerk"], m["max_rate_dps"], m["odbc_clip_frames"], m["panda_violations"])))
+      m["max_accel"], m["max_jerk"], m["max_rate_dps"], m["odbc_clip_frames"], m["panda_violations"],
+      m["cap_frames"], m["max_wheel_accel"])))
   if a.json:
     Path(a.json).write_text(json.dumps(rows, indent=1))
 

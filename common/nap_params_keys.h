@@ -51,6 +51,10 @@
     // Pre-AP. Default On on nap-alpha (testing). Steers a mapped single-lane
     // ring along the driver's own line (nap_roundabout_template.py).
     {"NAPRoundaboutTemplate", {PERSISTENT, BOOL, "1"}},
+    // Settings → NAP → Driving Mannerisms → Roundabout 20 mph Cap. Pre-AP.
+    // While the template steers at <= 21 mph: 4.0 m/s^2 lateral limit in
+    // openpilot, opendbc and panda (0x561 bit 0x04). Needs the panda reflash.
+    {"NAPRoundaboutCap20", {PERSISTENT, BOOL, "1"}},
     // mapd → controlsd: fitted ring geometry of the hinted roundabout (JSON).
     {"NAPRoundaboutRing", {CLEAR_ON_MANAGER_START, JSON}},
     // controlsd -> modeld: the ring assist is latched on a ring; DesireHelper ignores stalk tips (no ALC) while true.
