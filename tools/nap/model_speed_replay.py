@@ -15,8 +15,9 @@ back to the actual speed (lead follow keeps precedence).
 
 Scenarios:
   shipped   stock Experimental Mode: v integrates min(NAP command, raw model accel)
-  blend     this module, nap-alpha today (no signal map layer: no mapped nodes)
-  blend_map this module with the mapped signal / stop nodes (needs the map layer)
+  blend     this module, nap-alpha today (no signal map layer), camera silent: every stop request is
+            unverified, so this is the phantom-rejection side (camera verdicts: stop_verify_eval.py)
+  blend_map this module with the mapped signal / stop nodes (stop-line match verifies; needs the map layer)
   blend_tau3 sensitivity: blend, with the model assumed to see the simulated speed (3 s gap closing)
 
 Usage: model_speed_replay.py /path/to/exp_mode_compare [--out summary.json]
@@ -68,9 +69,10 @@ def lead_free_cmd(lim, vs):
 
 
 class Sim:
-  def __init__(self, X, mode):
+  def __init__(self, X, mode, cam=None):
     self.X, self.mode = X, mode
     self.b = ModelSpeedBlend()
+    self.cam = None if cam is None else (lambda i: cam(i, self.b.v_req))  # stopverifyd answers (sample, request)
 
   def inputs(self, i, vs, a_cmd, lim):
     X = self.X
@@ -87,7 +89,7 @@ class Sim:
       dt=SUB_DT, v_ego=vs, v_limit=lim, a_cmd=a_cmd, a_model=a_model,
       t_plan=t_plan, v_plan=v_plan, blocked="roundabout" if X["rb"][i] else "",
       curve=bool(X["curve_lat"][i] > 1.5 or X["kap_ahead"][i] > 0.02), limit_drop=bool(X["limdrop"][i]),
-      node_kind=nk, node_dist=nd, red_light_cam=False,
+      node_kind=nk, node_dist=nd, **(self.cam(i) if self.cam else {}),
     )
 
   def step(self, i, dt, vs, lim, node_shift=0.0):
@@ -193,7 +195,7 @@ def approach(X, i_end, mode, stop_at=None, lim_override=None):
     vs, a, why, ind, stop, trav = sim.step(i, float(X["dt"][i]), vs, lim0, node_shift=sa - ss)
     ss += trav
     vmin = min(vmin, vs)
-    for key in ("map_prepare", "map_stop", "uncorr", "curve", "limit_drop"):
+    for key in ("map_stop", "cam_stop", "uncorr", "curve", "limit_drop", "rejected"):
       if why.startswith(key) and key not in first:
         first[key] = float(t[i_end] - t[i])
     if ind and "ind" not in first:
@@ -209,7 +211,7 @@ def approach(X, i_end, mode, stop_at=None, lim_override=None):
               drop_from_start_mph=round(float((v[w[0]] - vmin) * MPH), 1), first=first, vmin=vmin)
 
 
-def stage_timing(X, S, mode):
+def stage_timing(X, S, mode, cam=None):
   """Open-loop on the actual speed: when would each stage first fire on this stop approach?"""
   t, v, drive = X["t"], X["v"], X["drive"]
   i0 = S["i_stop"]
@@ -220,15 +222,19 @@ def stage_timing(X, S, mode):
     lim = float(X["lim"][i]) if X["limv"][i] else max(float(v[i]), 1.0)
     vs = float(v[i])
     n = max(1, int(round(float(X["dt"][i]) / SUB_DT)))
-    sim = Sim(X, mode)
+    sim = Sim(X, mode, cam)
     sim.b = b
     for _ in range(n):
       x = sim.inputs(i, vs, lead_free_cmd(lim, vs), lim)
       x.blocked = ""
       out = b.step(x)
-    for key in ("map_prepare", "map_stop", "stopped"):
+    for key in ("map_stop", "cam_stop", "stopped", "rejected"):
       if out.why.startswith(key) and key not in first:
         first[key] = dict(s_before=round(float(t[i0] - t[i]), 1), v_mph=round(vs * MPH, 1))
+    if out.verify_req and "request" not in first:
+      first["request"] = dict(s_before=round(float(t[i0] - t[i]), 1), v_mph=round(vs * MPH, 1))
+    if out.verify_state in (2, 3, 4) and "verified" not in first:
+      first["verified"] = dict(s_before=round(float(t[i0] - t[i]), 1), v_mph=round(vs * MPH, 1), why=out.verify_why)
     if out.state == STATE_ON and "on" not in first:
       first["on"] = dict(s_before=round(float(t[i0] - t[i]), 1), v_mph=round(vs * MPH, 1))
   return first
@@ -297,11 +303,12 @@ def main():
     def med(key, src="with_map", L=L):
       xs = [e[src][key]["s_before"] for e in L if key in e[src]]
       return dict(n=len(xs), median_s_before=round(float(np.median(xs)), 1) if xs else None)
-    before = sum(1 for e in L if "map_prepare" in e["with_map"] and e["brake_onset_s"] is not None
-                 and e["with_map"]["map_prepare"]["s_before"] > e["brake_onset_s"])
-    summ[cat] = dict(n=len(L), prepare=med("map_prepare"), confirmed=med("map_stop"),
-                     prepare_before_braking=before, nap_alpha_on=med("on", "nap_alpha_today"),
-                     nap_alpha_confirmed=med("map_stop", "nap_alpha_today"))
+    before = sum(1 for e in L if "verified" in e["with_map"] and e["brake_onset_s"] is not None
+                 and e["with_map"]["verified"]["s_before"] > e["brake_onset_s"])
+    summ[cat] = dict(n=len(L), request=med("request"), map_verified=med("verified"), map_stop=med("map_stop"),
+                     verified_before_braking=before, nap_alpha_request=med("request", "nap_alpha_today"),
+                     nap_alpha_rejected=med("rejected", "nap_alpha_today"),
+                     nap_alpha_verified=med("verified", "nap_alpha_today"))
   R["stops"] = summ
   R["stops_detail"] = st
   print("stops", json.dumps(summ), flush=True)

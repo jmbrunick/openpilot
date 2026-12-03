@@ -153,33 +153,74 @@ def test_stop_intent_without_a_mapped_node_never_stops():
   assert (lim - v) / MPH <= 5.1
 
 
-def _approach(kind, d0=150.0, v0=40 * MPH, plan_d=None, red_cam=False, seconds=30.0, a_model=-1.0):
-  """Drive toward a mapped node; the plan's stop point is plan_d metres ahead of the line (or the line)."""
+class FakeVerifier:
+  """stopverifyd stand-in: answers the current request once the head is in camera range for 0.4 s (2 frames)."""
+
+  def __init__(self, color_fn=None, rng_m=80.0, head_past_line_m=20.0, sign=False, delay_s=0.4):
+    self.color_fn = color_fn
+    self.rng_m = rng_m
+    self.head_past_line_m = head_past_line_m
+    self.sign = sign
+    self.delay_s = delay_s
+    self.req = 0
+    self.seen_t = 0.0
+    self.green_seen = False
+
+  def answer(self, req, t, d_line):
+    if req != self.req:
+      self.req, self.seen_t, self.green_seen = req, 0.0, False
+    if not req:
+      return {}
+    d_head = d_line + self.head_past_line_m
+    color = self.color_fn(t) if self.color_fn else nms.LIGHT_NONE
+    in_view = 12.0 <= d_head <= self.rng_m
+    self.seen_t = self.seen_t + DT if (in_view and (color or self.sign)) else 0.0
+    light = color if (in_view and self.seen_t >= self.delay_s) else nms.LIGHT_NONE
+    self.green_seen |= light == nms.LIGHT_GREEN
+    return {"ans_req": req, "ans_age": 0.05, "ans_light": light, "ans_light_dist": d_head if light else -1.0,
+            "ans_green_seen": self.green_seen, "ans_stop_sign": bool(self.sign and self.seen_t >= self.delay_s)}
+
+
+def _approach(kind=None, d0=150.0, v0=40 * MPH, plan_d=None, verifier=None, seconds=30.0, a_model=-1.0,
+              node=True):
+  """Drive toward a stop line d0 - 10 m ahead (a mapped node at d0 when node and kind are set).
+
+  The plan's stop point is plan_d metres past the line (or at the line). verifier answers the requests.
+  """
   b = ModelSpeedBlend()
   v, x = v0, 0.0
   lim = v0
   outs = []
-  for _ in range(int(seconds / DT)):
+  req = 0
+  for k in range(int(seconds / DT)):
     nd = d0 - x
+    d_line = nd - nms.STOPLINE_M
     a_cmd = nap_cmd(v, lim)
-    target = max(nd - nms.STOPLINE_M + (plan_d or 0.0), 2.0)
+    target = max(d_line + (plan_d or 0.0), 2.0)
     vp = stop_plan(v, target) if v > 0.5 else tuple(0.0 for _ in T_PLAN)
-    out = b.step(inp(v, a_model, a_cmd=a_cmd, lim=lim, v_plan=vp, node_kind=kind, node_dist=max(nd, 0.0),
-                     red_light_cam=red_cam))
+    ans = verifier.answer(req, k * DT, d_line) if verifier else {}
+    kw = {"node_kind": kind, "node_dist": max(nd, 0.0)} if (node and kind) else {}
+    out = b.step(inp(v, a_model, a_cmd=a_cmd, lim=lim, v_plan=vp, **kw, **ans))
+    req = out.verify_req
     a = a_cmd if out.a_ceiling is None else min(a_cmd, out.a_ceiling)
+    assert a <= a_cmd + 1e-9
     v = max(0.0, v + a * DT)
     x += v * DT
     outs.append(out)
   return b, v, x, outs
 
 
-def test_mapped_signal_confirmed_stop_to_the_line_with_indication():
+def _red(t):
+  return nms.LIGHT_RED
+
+
+def test_map_stop_line_match_still_verifies_a_mapped_signal():
   b, v, x, outs = _approach(NODE_SIGNAL)
   whys = [o.why for o in outs]
-  assert "map_prepare" in whys or "map_stop" in whys
   assert "map_stop" in whys
+  assert any(o.verify_state == nms.VERIFY_MAP for o in outs)
   assert v < 0.3
-  assert x <= 150.0 - nms.STOPLINE_M + 6.0  # stopped at (or just short of / at) the stop line
+  assert x <= 150.0 - nms.STOPLINE_M + 6.0  # stopped at (or just short of) the stop line
   assert outs[-1].should_stop and outs[-1].indication == IND_RED_LIGHT
   assert min(o.a_ceiling for o in outs if o.a_ceiling is not None) >= nms.A_STOP - 1e-6
   # Holds at standstill even when the plan clears; only the driver (gas / long off) releases it.
@@ -194,31 +235,120 @@ def test_mapped_stop_sign_indication():
   assert all(o.indication in (IND_NONE, IND_STOP_SIGN) for o in outs)
 
 
-def test_prepare_without_confirmation_is_capped_10_mph_and_minus_0_8():
-  """Stop point far past the line (a green the model is unsure of): prepare only."""
-  b, v, x, outs = _approach(NODE_SIGNAL, d0=150.0, plan_d=120.0, seconds=6.0, a_model=-2.0)
-  assert all(o.why not in ("map_stop", "stopped") for o in outs)
-  assert any(o.why.startswith("map_prepare") for o in outs)
-  assert min(o.a_ceiling for o in outs if o.a_ceiling is not None) >= nms.A_PREPARE - 1e-6
-  assert (40 * MPH - v) / MPH <= 10.1
+def test_mapped_node_alone_no_longer_prepares():
+  """A mapped signal whose line the plan does not match, and no camera verdict: only the 5 mph allowance."""
+  _, v, _, outs = _approach(NODE_SIGNAL, d0=150.0, plan_d=120.0, seconds=6.0, a_model=-2.0)
+  assert all(o.why in ("", "uncorr", "uncorr_hold", "rejected", "release") for o in outs)
+  assert min(o.a_ceiling for o in outs if o.a_ceiling is not None) >= nms.A_UNCORR - 1e-6
+  assert (40 * MPH - v) / MPH <= 5.1
   assert all(o.indication == IND_NONE for o in outs)
 
 
-def test_red_light_camera_confirms():
-  _, _, _, outs = _approach(NODE_SIGNAL, plan_d=120.0, red_cam=True, seconds=4.0)
-  assert any(o.why == "map_stop" for o in outs)
-
-
-def test_persisted_stop_intent_confirms_only_with_its_stop_point_at_the_line():
-  # Plan stop 25 m past the line: consistency fails (|err| > 20 m near the line) but persistence may not
-  # confirm either (> PERSIST_PAST_LINE_M past the node).
-  _, _, _, outs = _approach(NODE_SIGNAL, d0=300.0, plan_d=45.0, seconds=4.0)
-  assert all(o.why != "map_stop" for o in outs)
+def test_stop_request_is_raised_at_once_and_pending_holds_the_5_mph_allowance():
   b = ModelSpeedBlend()
-  b.on = True
-  b.stop_t = nms.PERSIST_STOP_S
-  out = b.step(inp(15.0, -1.0, v_plan=stop_plan(15.0, 60.0), node_kind=NODE_SIGNAL, node_dist=140.0))
-  assert out.why == "map_stop"
+  v = 40 * MPH
+  out = b.step(inp(v, -1.0, v_plan=stop_plan(v, 120.0)))
+  assert out.verify_req != 0 and out.verify_state == nms.VERIFY_PENDING  # the same frame the intent fires
+  _, v_end, _, outs = _approach(d0=400.0, verifier=FakeVerifier(), seconds=8.0, node=False)
+  assert all(o.verify_state in (nms.VERIFY_PENDING, nms.VERIFY_REJECTED) for o in outs if o.verify_req)
+  assert (40 * MPH - v_end) / MPH <= 5.1
+
+
+def test_camera_red_verifies_and_stops_at_the_line_without_a_map():
+  b, v, x, outs = _approach(d0=200.0, verifier=FakeVerifier(_red, rng_m=110.0), node=False)
+  assert any(o.verify_state == nms.VERIFY_LIGHT and o.verify_why == "red" for o in outs)
+  assert any(o.why == "cam_stop" for o in outs)
+  assert v < 0.3 and outs[-1].should_stop and outs[-1].indication == IND_RED_LIGHT
+  assert x <= 200.0 - nms.STOPLINE_M + 6.0
+  assert min(o.a_ceiling for o in outs if o.a_ceiling is not None) >= nms.A_STOP - 1e-6
+
+
+def test_no_verdict_rejects_and_holds_speed():
+  """Phantom stop intent with nothing on camera: never more than the allowance, then ignored."""
+  _, v, x, outs = _approach(d0=170.0, verifier=FakeVerifier(), seconds=12.0, node=False)
+  assert any(o.verify_state == nms.VERIFY_REJECTED for o in outs)
+  assert {o.verify_why for o in outs if o.verify_state == nms.VERIFY_REJECTED} <= {"timeout", "too_close"}
+  assert all(not o.should_stop and o.indication == IND_NONE for o in outs)
+  assert any(o.why == "rejected" for o in outs)
+  assert (40 * MPH - min(40 * MPH, v)) / MPH <= 5.1
+
+
+def test_green_rejects_at_once():
+  _, v, _, outs = _approach(d0=100.0, verifier=FakeVerifier(lambda t: nms.LIGHT_GREEN), seconds=6.0, node=False)
+  rej = [o for o in outs if o.verify_state == nms.VERIFY_REJECTED]
+  assert rej and rej[0].verify_why == "green"
+  assert all(not o.should_stop for o in outs)
+
+
+def test_late_yellow_is_driven_through_and_early_yellow_stops():
+  # Yellow first seen 2.5 s from the line at 40 mph (about 45 m): drive through.
+  late = FakeVerifier(lambda t: nms.LIGHT_YELLOW, rng_m=45.0 + 20.0)
+  _, _, _, outs = _approach(d0=200.0, verifier=late, seconds=14.0, node=False)
+  assert any(o.verify_why == "late_yellow" for o in outs)
+  assert all(not o.should_stop for o in outs)
+  # Yellow seen ~4.5 s out (80 m): stop.
+  early = FakeVerifier(lambda t: nms.LIGHT_YELLOW, rng_m=100.0)
+  _, v, _, outs = _approach(d0=200.0, verifier=early, node=False)
+  assert any(o.verify_why == "yellow" for o in outs)
+  assert v < 0.3 and outs[-1].should_stop
+
+
+def test_red_the_profile_cannot_make_is_rejected():
+  late = FakeVerifier(_red, rng_m=20.0 + 20.0)  # 20 m from the line at 40 mph needs ~8 m/s^2
+  _, _, _, outs = _approach(d0=200.0, verifier=late, seconds=14.0, node=False)
+  assert any(o.verify_why in ("late_red", "too_close") for o in outs)
+  assert all(not o.should_stop for o in outs)
+
+
+def test_verified_red_that_turns_green_releases():
+  turn = FakeVerifier(lambda t: nms.LIGHT_RED if t < 8.0 else nms.LIGHT_GREEN, rng_m=200.0)
+  _, v, _, outs = _approach(d0=230.0, verifier=turn, seconds=14.0, node=False)
+  assert any(o.verify_why == "red" for o in outs)
+  assert any(o.verify_why == "turned_green" for o in outs)
+  assert outs[-1].why not in ("cam_stop", "stopped") and not outs[-1].should_stop
+  assert v > 5.0
+
+
+def test_green_then_early_yellow_reopens():
+  fv = FakeVerifier(lambda t: nms.LIGHT_GREEN if t < 8.5 else nms.LIGHT_YELLOW, rng_m=250.0, delay_s=0.2)
+  _, _, _, outs = _approach(d0=250.0, verifier=fv, seconds=12.0, node=False)
+  whys = [o.verify_why for o in outs]
+  assert "green" in whys and "yellow" in whys
+
+
+def test_stop_sign_reader_verifies_with_stop_sign_indication():
+  _, v, _, outs = _approach(d0=150.0, verifier=FakeVerifier(sign=True, rng_m=200.0), node=False)
+  assert any(o.verify_state == nms.VERIFY_SIGN for o in outs)
+  assert v < 0.3 and outs[-1].indication == IND_STOP_SIGN
+
+
+def test_answers_for_another_request_or_stale_are_ignored():
+  b = ModelSpeedBlend()
+  v = 40 * MPH
+  out = b.step(inp(v, -1.0, v_plan=stop_plan(v, 100.0)))
+  req = out.verify_req
+  for _ in range(20):
+    out = b.step(inp(v, -1.0, v_plan=stop_plan(v, 100.0), ans_req=req + 1, ans_age=0.05, ans_light=nms.LIGHT_RED,
+                     ans_light_dist=110.0))
+  assert out.verify_state == nms.VERIFY_PENDING
+  for _ in range(5):
+    out = b.step(inp(v, -1.0, v_plan=stop_plan(v, 100.0), ans_req=req, ans_age=2.0, ans_light=nms.LIGHT_RED,
+                     ans_light_dist=110.0))
+  assert out.verify_state == nms.VERIFY_PENDING
+  out = b.step(inp(v, -1.0, v_plan=stop_plan(v, 100.0), ans_req=req, ans_age=0.1, ans_light=nms.LIGHT_RED,
+                   ans_light_dist=110.0))
+  assert out.verify_state == nms.VERIFY_LIGHT
+
+
+def test_each_stop_episode_gets_a_new_request_id():
+  b = ModelSpeedBlend()
+  v = 40 * MPH
+  r1 = b.step(inp(v, -1.0, v_plan=stop_plan(v, 100.0))).verify_req
+  for _ in range(int(1.5 / DT)):
+    out = b.step(inp(v, 0.0))
+  assert out.verify_req == 0 and out.verify_state == nms.VERIFY_NONE
+  r2 = b.step(inp(v, -1.0, v_plan=stop_plan(v, 100.0))).verify_req
+  assert r1 and r2 and r2 != r1
 
 
 def test_node_out_of_range_is_uncorroborated():
