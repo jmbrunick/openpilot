@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Red light in our path, observe and log only. Experiment, default Off.
+"""Red light in our path, observe and log only. Experiment, default On on nap-dev.
 
 About once a second, look for a lit red signal head in the part of the road
 camera frame where the planned path (modelV2.position) leads, and log what

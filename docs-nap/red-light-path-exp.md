@@ -1,6 +1,6 @@
 # Red light in our path (nap-dev experiment)
 
-`redlightpathd`, param `NAPRedLightPathExp`, **default Off**. Observe and log only.
+`redlightpathd`, param `NAPRedLightPathExp`, **default On** on nap-dev. Observe and log only.
 It never brakes, steers, alerts, changes engagement, or touches longitudinal
 or lateral control. Nothing in the car reads its message.
 
@@ -8,12 +8,20 @@ About once a second it looks for a lit red signal head in the part of the road
 camera frame where the planned path (`modelV2.position`) leads, and logs one
 `redLightPathNAP` message per tick.
 
-## Turn it on
+## On by default
 
-Settings → NAP → Driving Mannerisms → **Red light in path (experiment)**, or
+Settings → NAP → Driving Mannerisms → **Red light in path (experiment)** is On
+by default on nap-dev (this is the testing branch). Changing only the key
+default would leave a device that already stored `0` (the old default) Off.
+A one-time manager migration (`NAPRedLightPathExpDefaultOnMigrated`) turns the
+toggle On once at boot. After the marker is set, a later manual Off sticks.
+
+The speed cap is unchanged: `NAPRedLightPathMaxMph` stays **70**.
+
+To turn it off, use the same Settings toggle, or
 
 ```
-HOST=10.21.60.183; ssh comma@$HOST 'cd /data/openpilot && python3 -c "from openpilot.common.params import Params; Params().put_bool(\"NAPRedLightPathExp\", True)"'
+HOST=10.21.60.183; ssh comma@$HOST 'cd /data/openpilot && python3 -c "from openpilot.common.params import Params; Params().put_bool(\"NAPRedLightPathExp\", False)"'
 ```
 
 Takes effect on the next onroad start (the process only runs onroad).

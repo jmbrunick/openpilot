@@ -111,7 +111,7 @@ class DrivingMannerismsLayoutMici(NavScroller):
     stoplight_chime.set_value("On — ding when the red turns green while stopped")
 
     red_light_path = BigParamControl("red light in path (experiment)", NAP_RED_LIGHT_PATH_EXP)
-    red_light_path.set_value("Off default — log only, no braking or alerts")
+    red_light_path.set_value("On default — log only, no braking or alerts")
 
     one_pedal = BigParamControl("one-pedal long", NAP_ONE_PEDAL_LONG)
     one_pedal.set_value("Off default — gas pause stays until SET")

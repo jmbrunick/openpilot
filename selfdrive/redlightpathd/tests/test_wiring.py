@@ -35,10 +35,13 @@ def test_message_reuses_the_reserved_slot_and_adds_no_ordinal():
   assert '"redLightPathNAP": (True, 0., 1)' in text("cereal/services.py")
 
 
-def test_param_defaults_off_with_a_speed_cap_of_70():
+def test_param_defaults_on_with_a_speed_cap_of_70():
   keys = text("common/nap_params_keys.h")
-  assert '{"NAPRedLightPathExp", {PERSISTENT, BOOL, "0"}}' in keys
+  assert '{"NAPRedLightPathExp", {PERSISTENT, BOOL, "1"}}' in keys
+  assert '{"NAPRedLightPathExpDefaultOnMigrated", {PERSISTENT, BOOL, "0"}}' in keys
   assert '{"NAPRedLightPathMaxMph", {PERSISTENT, INT, "70"}}' in keys
+  manager = text("system/manager/manager.py")
+  assert "migrate_red_light_path_exp_default_on(params)" in manager
 
 
 def test_process_is_optional_onroad_and_param_gated():
@@ -52,8 +55,8 @@ def test_process_is_optional_onroad_and_param_gated():
 def test_ui_toggle_and_factory_reset():
   content = text("selfdrive/ui/layouts/settings/nap_content.py")
   assert 'NAP_RED_LIGHT_PATH_EXP = "NAPRedLightPathExp"' in content
-  assert "params.put_bool(NAP_RED_LIGHT_PATH_EXP, False)" in content
-  assert "Experiment, default Off" in content and "never brakes, steers, or changes engagement" in content
+  assert "params.put_bool(NAP_RED_LIGHT_PATH_EXP, True)" in content
+  assert "Experiment, default On on nap-dev" in content and "never brakes, steers, or changes engagement" in content
   assert "NAP_RED_LIGHT_PATH_EXP" in text("selfdrive/ui/layouts/settings/driving_mannerisms.py")
   assert "NAP_RED_LIGHT_PATH_EXP" in text("selfdrive/ui/mici/layouts/settings/driving_mannerisms.py")
 

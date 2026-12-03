@@ -160,8 +160,13 @@
     {"NAPStoplightChime", {PERSISTENT, BOOL, "1"}},
     // nap-dev experiment: about once a second, look for a red signal head in
     // our lane along the planned path and log it (redLightPathNAP). Observe
-    // only: never brakes, steers, alerts, or changes engagement. Default Off.
-    {"NAPRedLightPathExp", {PERSISTENT, BOOL, "0"}},
+    // only: never brakes, steers, alerts, or changes engagement. Default On
+    // (nap-dev is the testing branch).
+    {"NAPRedLightPathExp", {PERSISTENT, BOOL, "1"}},
+    // One-time marker: manager turns NAPRedLightPathExp On once so a device
+    // that already stored 0 from the old default actually gets the new On
+    // default. A later manual Off is left alone (the marker is already set).
+    {"NAPRedLightPathExpDefaultOnMigrated", {PERSISTENT, BOOL, "0"}},
     // The experiment does not run above this speed (mph, vEgo). No federal
     // speed cap exists for signals; Minnesota has signalized 65 mph roads.
     {"NAPRedLightPathMaxMph", {PERSISTENT, INT, "70"}},
