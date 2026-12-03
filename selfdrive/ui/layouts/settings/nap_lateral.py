@@ -39,6 +39,16 @@ ROUNDABOUT_TEMPLATE_DESCRIPTION = (
   + "under 5 m and no takeover on the approach; otherwise the model steers. "
   + "Steering only, speed unchanged. Off = model only."
 )
+NAP_ROUNDABOUT_CAP20 = "NAPRoundaboutCap20"   # nap_roundabout_template.PARAM_ROUNDABOUT_CAP20
+ROUNDABOUT_CAP20_DESCRIPTION = (
+  "Default On (nap-alpha testing). Pre-AP, with Roundabout Template Steering. "
+  + "While the template steers a ring at 21 mph or less, the steering limit is "
+  + "raised from 3.0 (3.6 panda) to 4.0 m/s^2 so about 20 mph works on a 20 m "
+  + "ring (gate: 20.5 mph on a 20 m ring, 19.7 mph on a 17 m ring). The panda "
+  + "allows it only while openpilot flags the ring and its own speed is 21 mph "
+  + "or less. Needs the panda firmware from this build (flashed on boot). "
+  + "Off = the stock limit and the ~17 mph gate."
+)
 LAT_REF_OFFSET_DESCRIPTION = (
   "Rear reference offset (m). How much later turn-in is anchored in space. "
   + "0.35 matches the Model S camera-to-axle difference. Higher = later turn-in."

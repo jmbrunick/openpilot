@@ -456,7 +456,10 @@ def test_controlsd_applies_assist_before_legacy_bias_and_pins_nothing_else():
   assert i_assist < i_bias < i_handoff
   assert "model_or_plan_curvature = float(model_or_plan_curvature) + (0.0 if self.rb_assist.active else rb_bias)" in src
   # Assist output flows through the unchanged handoff + clip_curvature path.
-  assert "clip_curvature(\n        CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)" in src
+  # (NAPRoundaboutCap20 adds one optional accel arg that is the stock value unless the ring template is active)
+  pin = ("clip_curvature(\n        CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll,\n" +
+         "        self.rb_template.max_lat_accel_no_roll(MAX_LATERAL_ACCEL_NO_ROLL))")
+  assert pin in src
 
 
 def test_nan_odometry_sample_does_not_poison_the_pose():

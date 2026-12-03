@@ -3,6 +3,8 @@
 Car: 100 Hz controls. Template output -> openpilot clip_curvature (3.0 m/s^2, 5.0 m/s^3) -> steering angle through the
 Pre-AP vehicle model -> opendbc apply_steer_angle_limits_vm at 50 Hz (CarControllerParams) -> panda
 steer_angle_cmd_checks_vm (Python port, vehicle_speed - 1 m/s) -> EPAS (first-order lag) -> curvature -> pose.
+Roundabout cap (core.cap): while core.cap_active the openpilot, opendbc and panda accel limits are 4.0 (<= 21 mph);
+after it ends opendbc clamps before the jerk limit (ring_cap.py) so the wheel never steps.
 GNSS: 1 Hz, logged 0.6 s after the position it reports, plus an error stream.
 """
 from __future__ import annotations
@@ -41,6 +43,15 @@ def opendbc_limit(angle: float, last: float, v_raw: float, a_lim: float = OPENDB
   angle = min(max(angle, last - d), last + d)
   amax = steer_from_curvature(a_lim / (v * v), v)
   return min(max(angle, -amax), amax)
+
+
+def opendbc_limit_accel_first(angle: float, last: float, v_raw: float, a_lim: float, j_lim: float = OPENDBC_J) -> float:
+  """opendbc preap/ring_cap.py apply_angle_limits_accel_first (cap on, or releasing back under the stock limit)."""
+  v = max(v_raw, 1.0)
+  amax = steer_from_curvature(a_lim / (v * v), v)
+  angle = min(max(angle, -amax), amax)
+  d = min(steer_from_curvature(j_lim / (v * v), v) * 0.02, OPENDBC_RATE_DEG)
+  return min(max(angle, last - d), last + d)
 
 
 def panda_violation(angle: float, last: float, v_min: float, a_lim: float = OPENDBC_A, j_lim: float = OPENDBC_J) -> bool:
@@ -89,6 +100,8 @@ class SimResult:
   max_out_accel: float = 0.0
   max_out_jerk: float = 0.0
   max_rate_dps: float = 0.0
+  cap_frames: int = 0
+  max_wheel_accel: float = 0.0
 
   def states(self) -> list[str]:
     out = []
@@ -115,6 +128,7 @@ def run(core: rbt.RoundaboutTemplate, ring: RingGeometry, x0: float, y0: float, 
   t = 0.0
   prev_k_out = None
   prev_angle = None
+  releasing = False
   n = int(duration / DT)
   for i in range(n):
     t = i * DT
@@ -145,10 +159,11 @@ def run(core: rbt.RoundaboutTemplate, ring: RingGeometry, x0: float, y0: float, 
       prev_k_out = k
     else:
       prev_k_out = None
-    # openpilot clip (accel a_lim_op, jerk 5)
+    # openpilot clip (accel a_lim_op, jerk 5); the roundabout cap raises it to A_CAP while active
+    cap = bool(lat_on and core.cap_active)
     if lat_on:
       if a_lim_op == ISO_A:
-        k_des, _ = clip_curvature(v, k_des, k, 0.0)
+        k_des, _ = clip_curvature(v, k_des, k, 0.0, rbt.A_CAP if cap else ISO_A)
       else:
         vv = max(v, 1.0)
         dk = 5.0 / (vv * vv) * DT
@@ -160,17 +175,29 @@ def run(core: rbt.RoundaboutTemplate, ring: RingGeometry, x0: float, y0: float, 
     if i % 2 == 0:
       want = steer_from_curvature(k_des, v)
       if lat_on:
-        lim = opendbc_limit(want, angle_last, v, a_lim_odbc, OPENDBC_J)
+        # opendbc (CarControl.ringCapNAP, <= 21 mph) and panda (0x561 bit 0x04 sent first, its own speed <= 21 mph)
+        cap_odbc = cap and v <= rbt.CAP_MAX_SPEED_MS
+        if cap_odbc or releasing:
+          lim = opendbc_limit_accel_first(want, angle_last, v, rbt.A_CAP if cap_odbc else a_lim_odbc, OPENDBC_J)
+        else:
+          lim = opendbc_limit(want, angle_last, v, a_lim_odbc, OPENDBC_J)
+        releasing = abs(lim) > steer_from_curvature(a_lim_odbc / max(v, 1.0) ** 2, v) + 1e-6
         res.odbc_frames += 1
+        if cap_odbc:
+          res.cap_frames += 1
         if abs(lim - want) > 0.05 and core.active:
           res.odbc_clip_frames += 1
-        if panda_violation(lim, angle_last, v, a_lim_odbc, OPENDBC_J):
+        a_panda = rbt.A_CAP if (cap and v <= rbt.CAP_MAX_SPEED_MS) else a_lim_odbc
+        if panda_violation(lim, angle_last, v, a_panda, OPENDBC_J):
           res.panda_violations += 1
+        if core.active:
+          res.max_wheel_accel = max(res.max_wheel_accel, abs(curvature_from_steer(lim, v)) * v * v)
         if prev_angle is not None and core.active:
           res.max_rate_dps = max(res.max_rate_dps, abs(lim - prev_angle) / 0.02)
         angle_last = lim
       else:
         angle_last = steer_from_curvature(k_act, v)
+        releasing = False
       prev_angle = angle_last
     # driver has the wheel: the driver drives model_fn's line
     k_target = curvature_from_steer(angle_last, v) if lat_on else model_k

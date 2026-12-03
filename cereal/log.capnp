@@ -853,6 +853,7 @@ struct ControlsState @0x97ff69c53601abf1 {
   ringTemplateAlert @81 :UInt8;    # 0 none 1 lap chime 2 handback 3 refused (held ~3 s)
   ringTemplateExitM @82 :Float32;  # m of arc to the selected exit leg, -1 = circulating / none
   ringTemplateHold @83 :Bool;      # takeover on a ring: no automatic lateral resume until 20 m past the exit
+  ringTemplateCap @84 :Bool;       # roundabout cap (NAPRoundaboutCap20): 4.0 m/s^2 lateral limit requested this frame (<= 21 mph)
 
   lateralControlState :union {
     pidState @53 :LateralPIDState;

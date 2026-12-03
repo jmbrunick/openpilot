@@ -916,7 +916,9 @@ class Car:
     if eng is not None:
       eng._nap_roundabout_yield = on_rb
       eng._nap_undertrack = bool(under)
-    return (YIELD_FLAG_ADDR, encode_yield_flag(on_rb, under), 0)
+    # NAP roundabout cap: openpilot's request; panda re-checks its own speed <= 21 mph and the flag age.
+    ring_cap = bool(getattr(CC, "ringCapNAP", False))
+    return (YIELD_FLAG_ADDR, encode_yield_flag(on_rb, under, ring_cap=ring_cap), 0)
 
   def controls_update(self, CS: car.CarState, CC: car.CarControl):
     """control update loop, driven by carControl"""
@@ -934,7 +936,8 @@ class Car:
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
       can_sends = list(can_sends)
       if getattr(self, "_tesla_preap", False):
-        can_sends.append(self._preap_lat_yield_flag(CC))
+        # first, so panda has this frame's roundabout cap bit before the 0x488 it gates
+        can_sends.insert(0, self._preap_lat_yield_flag(CC))
       if self.radar_donor_vin is not None:
         controls_allowed = False
         if self.sm.valid['pandaStates']:

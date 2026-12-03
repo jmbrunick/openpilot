@@ -28,7 +28,7 @@ from openpilot.selfdrive.controls.lib.radar_path_gate import model_path_xy
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.controls.lib.lane_change_nudge import TippedLaneChangeTorque
 from openpilot.selfdrive.controls.lib.lane_change_turn import LaneChangeTurnHold, blinker_with_turn_hold
-from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
+from openpilot.selfdrive.controls.lib.drive_helpers import MAX_LATERAL_ACCEL_NO_ROLL, clip_curvature
 from openpilot.selfdrive.controls.lib.lat_turn_geometry import (
   PARAM_TURN_GEOMETRY, is_preap_car, turn_geometry_active,
 )
@@ -587,7 +587,8 @@ class Controls:
       curvature_limited = False
     else:
       self.desired_curvature, curvature_limited = clip_curvature(
-        CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
+        CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll,
+        self.rb_template.max_lat_accel_no_roll(MAX_LATERAL_ACCEL_NO_ROLL))  # NAP roundabout cap (stock unless active)
     lat_delay = self.sm["liveDelay"].lateralDelay + LAT_SMOOTH_SECONDS
 
     actuators.curvature = self.desired_curvature
@@ -635,6 +636,7 @@ class Controls:
     # Orientation and angle rates can be useful for carcontroller
     # Only calibrated (car) frame is relevant for the carcontroller
     CC.currentCurvature = self.curvature
+    CC.ringCapNAP = bool(CC.latActive and self.rb_template.cap_active)  # NAP roundabout cap (opendbc + panda gate)
     if self.calibrated_pose is not None:
       CC.orientationNED = self.calibrated_pose.orientation.xyz.tolist()
       CC.angularVelocity = self.calibrated_pose.angular_velocity.xyz.tolist()

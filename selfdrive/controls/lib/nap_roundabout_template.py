@@ -39,6 +39,7 @@ from openpilot.selfdrive.controls.lib.roundabout_guide import (
 from openpilot.selfdrive.mapd.roundabout_map import RingGeometry
 
 PARAM_ROUNDABOUT_TEMPLATE = "NAPRoundaboutTemplate"
+PARAM_ROUNDABOUT_CAP20 = "NAPRoundaboutCap20"
 MPH = 0.44704
 
 # --- Justin's template (circulation side positive) -----------------------------------------------------------------
@@ -83,6 +84,12 @@ LEAVE_M = 60.0
 W_MAX = 0.7              # template share; the model keeps 0.3
 W_RATE = 1.0             # 1/s
 A_LIM = 3.0              # m/s^2 own accel limit (stock openpilot)
+# Roundabout cap (NAPRoundaboutCap20): while the template steers at <= 21 mph the lateral accel limit is 4.0 m/s^2 in
+# openpilot, opendbc (CarControl.ringCapNAP) and panda (0x561 bit 0x04 + its own speed). 4.0 = 20 mph on a 20 m ring
+# centerline (8.94^2 / 20). The speed gate then uses the centerline (1/R), not his 1.15/R entry apex.
+A_CAP = 4.0
+CAP_MAX_SPEED_MS = 21.0 * MPH       # the cap (and panda's) speed bound
+CAP_GATE_MAX_MS = 20.5 * MPH        # highest gate with the cap; the abort (+1 mph) stays at the 21 mph bound
 J_LIM = 3.4              # m/s^3 own jerk limit (< 3.588 opendbc / panda)
 RATE_LIM_DPS = 150.0     # deg/s steering-wheel rate cap (his passes peak ~140 deg/s with no EPAS fault; stock 250)
 SR, WB, SLIP = 15.0, 2.96, -0.0005666   # Pre-AP vehicle model (tesla_preap_tx.h PREAP_STEERING_PARAMS)
@@ -120,6 +127,11 @@ def ring_half_width(ring: RingGeometry) -> float:
 def v_gate(radius_m: float, a_lat: float = A_GATE) -> float:
   """Highest approach speed for which Justin's apex (1.15 / R) fits a_lat, plus 1 mph."""
   return math.sqrt(max(a_lat, 0.0) * max(radius_m, 1.0) / T_APEX_KR) + GATE_MARGIN_MS
+
+
+def v_gate_cap(radius_m: float) -> float:
+  """Gate with the roundabout cap: 4.0 m/s^2 on the ring centerline, plus 1 mph, at most 20.5 mph."""
+  return min(math.sqrt(A_CAP * max(radius_m, 1.0)) + GATE_MARGIN_MS, CAP_GATE_MAX_MS)
 
 
 def ring_gate_reason(ring: RingGeometry | None) -> str:
@@ -271,13 +283,15 @@ class TemplateInputs:
 class RoundaboutTemplate:
   """Pure state machine. update() returns the curvature to use (== model_k whenever not steering)."""
 
-  def __init__(self, a_lim: float = A_LIM, a_gate: float = A_GATE) -> None:
+  def __init__(self, a_lim: float = A_LIM, a_gate: float = A_GATE, cap: bool = False) -> None:
     self.pose = PoseTracker()
     self.ring: RingGeometry | None = None
     self.exits: list[float] = []
     self.legs: list[tuple[float, float]] = []
     self.a_lim = float(a_lim)
     self.a_gate = float(a_gate)
+    self.cap = bool(cap)          # NAPRoundaboutCap20
+    self.v = 0.0
     self.hacc = 99.0
     self.hacc_reported: float | None = None
     self.speed_acc_bad = False
@@ -382,6 +396,15 @@ class RoundaboutTemplate:
   def ring_hold(self) -> bool:
     return bool(self.hold)
 
+  @property
+  def cap_active(self) -> bool:
+    """Roundabout cap requested: template steering (incl. the hand-back blend) with the cap on, <= 21 mph."""
+    return self.cap and self.active and self.v <= CAP_MAX_SPEED_MS
+
+  def gate_speed(self) -> float:
+    assert self.ring is not None
+    return v_gate_cap(self.ring.radius_m) if self.cap else v_gate(self.ring.radius_m, self.a_gate)
+
   # -- helpers ------------------------------------------------------------------------------------------------------
   def _raise(self, t: float, alert: int) -> None:
     self.alert, self.alert_t = alert, t
@@ -407,7 +430,7 @@ class RoundaboutTemplate:
 
   def _limit(self, k: float, v: float, dt: float) -> float:
     vv = max(v, 1.0)
-    k_max = self.a_lim / (vv * vv)
+    k_max = (A_CAP if (self.cap and v <= CAP_MAX_SPEED_MS) else self.a_lim) / (vv * vv)
     k = min(max(k, -k_max), k_max)
     prev = self.k_out if self.k_out is not None else self.k_last    # first template frame: from the last command
     if prev is not None and dt > 0.0:
@@ -423,6 +446,7 @@ class RoundaboutTemplate:
     model_k = float(u.model_k)
     dt = 0.0 if self.last_t is None else min(max(t - self.last_t, 0.0), 0.2)
     self.last_t = t
+    self.v = v
     if math.isfinite(v) and math.isfinite(u.yaw_rate):
       self.pose.predict(t, v, float(u.yaw_rate))
     if self.alert != ALERT_NONE and t - self.alert_t > ALERT_HOLD_S:
@@ -664,7 +688,7 @@ class RoundaboutTemplate:
       return "pose"
     if self.takeover_seen:
       return "takeover"
-    if v > v_gate(self.ring.radius_m, self.a_gate):
+    if v > self.gate_speed():
       return "speed"
     k0 = -(1.0 if self.ring.ccw else -1.0) * template_k(self.s, self.ring.radius_m)
     if lateral_gap_m(k0, model_k, v) > DISAGREE_M:
@@ -675,7 +699,8 @@ class RoundaboutTemplate:
     assert self.ring is not None
     if u.lane_change:
       return "lane_change"
-    if v > v_gate(self.ring.radius_m, self.a_gate) + (ABORT_MARGIN_MS - GATE_MARGIN_MS):
+    v_abort = self.gate_speed() + (ABORT_MARGIN_MS - GATE_MARGIN_MS)
+    if v > (min(v_abort, CAP_MAX_SPEED_MS) if self.cap else v_abort):
       return "speed"
     if not self._fix_ok(t, FIX_ABORT_AGE_S, HACC_ABORT):
       return "gps"
@@ -708,6 +733,15 @@ class RoundaboutTemplateHook:
   def ring_hold(self) -> bool:
     return self.preap and self.enabled and self.core.ring_hold
 
+  @property
+  def cap_active(self) -> bool:
+    """CarControl.ringCapNAP: raised roundabout lateral accel this frame (template steering, cap on, <= 21 mph)."""
+    return self.preap and self.enabled and self.core.cap_active
+
+  def max_lat_accel_no_roll(self, stock: float) -> float:
+    """openpilot clip_curvature accel limit: A_CAP while the cap is active, else stock."""
+    return max(float(stock), A_CAP) if self.cap_active else float(stock)
+
   def _read_toggle(self) -> None:
     if self._frame < 0 or self._frame >= self.PARAM_READ_FRAMES:
       self._frame = 0
@@ -720,6 +754,14 @@ class RoundaboutTemplateHook:
       if not on and self.enabled:
         self.core.reset()
       self.enabled = on
+      cap = False
+      if self.params is not None and on:
+        try:
+          cap = bool(self.params.get_bool(PARAM_ROUNDABOUT_CAP20))
+        except Exception:
+          cap = False
+      if cap != self.core.cap and not self.core.active:
+        self.core.cap = cap                  # never switch the gate / limit mid-ring
     self._frame += 1
 
   def _load_ring(self, t: float, way_id: int) -> None:
@@ -798,3 +840,4 @@ class RoundaboutTemplateHook:
     cs.ringTemplateAlert = int(c.alert) if on else 0
     cs.ringTemplateExitM = float(c.target_exit_m) if on else -1.0
     cs.ringTemplateHold = bool(on and c.ring_hold)
+    cs.ringTemplateCap = bool(self.cap_active)
