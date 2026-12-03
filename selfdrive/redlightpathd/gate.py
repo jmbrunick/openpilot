@@ -51,6 +51,7 @@ COMMIT_S = 3.5
 COMMIT_MIN_MS = 4.5      # below ~10 mph a stop needs under 4 m (3 m/s^2): nothing to commit to
 COMMIT_NEW_SIGNAL_M = 25.0  # nearest-signal distance jumping up by this much means a different signal
 OVERLAY_FILE = "overhead_us.sqlite"
+LEARNED_FILE = "signals_learned.sqlite"   # = signal_layer.LEARNED_FILE (that module is imported lazily)
 
 # Gate results (match RedLightPathNAP.GateState).
 CHECKED = "checked"
@@ -271,10 +272,12 @@ class SignalMap:
     self._refresh(now)
     rng = map_range_m(v_ms)
     best = MapResult(MAP_UNKNOWN, -1.0, rng)
-    for _, con in self._cons.values():
+    for path, (_, con) in self._cons.items():
       if con is None:
         continue
       res = signals_ahead(con, lat, lon, bearing_deg, v_ms)
+      if res.state != MAP_SIGNAL_AHEAD and os.path.basename(path) == LEARNED_FILE:
+        continue   # learned signals never make their surroundings look covered
       if res.state == MAP_SIGNAL_AHEAD:
         return res
       if res.state == MAP_NONE:

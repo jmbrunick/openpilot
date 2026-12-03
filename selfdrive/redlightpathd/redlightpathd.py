@@ -12,6 +12,8 @@ Load, on purpose small:
     no liveCalibration socket: both are at the msgq reader cap.
   * Two gates run before the camera: speed (default <= 70 mph) and the map
     (when signal data exists, only with a signal within ~10 s ahead).
+  * No mapped signal ahead: one scan every 2 s, every tick for 8 s after a red head is found;
+    confirmed unmapped signals are learned (signal_layer.LearnTracker, signals_learned.sqlite).
   * Point of no return: inside gate.COMMIT_S (3.5 s) of a mapped stop line the light is no
     longer checked unless a red was already found farther out; a late amber or red is ignored.
   * A scan over BUDGET_MS three times in a row pauses the check for 10 s.
@@ -28,6 +30,7 @@ import time
 
 from openpilot.selfdrive.redlightpathd import gate as G
 from openpilot.selfdrive.redlightpathd import pathregion as PR
+from openpilot.selfdrive.redlightpathd import signal_layer as SL
 
 PARAM = "NAPRedLightPathExp"
 PARAM_MAX_MPH = "NAPRedLightPathMaxMph"
@@ -43,6 +46,12 @@ NICE = 19
 CORES = [0, 1, 2, 3]
 _DEFAULT_CALIB = (0.0, 0.0, 0.0, 1.22)
 ROW_MARGIN_PX = 60.0
+# Where no signal is mapped ahead (map says none, or has no data) the camera is a safety net for
+# unmapped signals, not the main check: one scan every LOW_RATE_S, and every tick (1 Hz) for ESCALATE_S
+# after a red head is found. With a mapped signal ahead it scans every tick, as before.
+LOW_RATE_S = 2.0
+LOW_RATE_SLACK_S = 0.25   # tick jitter: a scan due in 1.75 s may run on the 2.0 s tick
+ESCALATE_S = 8.0
 
 
 def _bool_param(params, key: str, default: bool) -> bool:
@@ -92,9 +101,13 @@ class RedLightPath:
     self.strikes = 0
     self.pause_until = -1e9
     self.commit = G.CommitRule()
+    self.next_scan = -1e9          # unmapped surroundings: earliest next scan
+    self.escalate_until = -1e9     # unmapped surroundings: scan every tick until then
+    self.sighting = None           # {dist_m, conf, suppressed} for the learner, unmapped red heads only
 
   def step(self, now: float, *, speed, max_ms: float, map_fn, path, calib, frame_fn) -> dict:
     out = blank_out()
+    self.sighting = None
     out["speed"] = float(speed) if speed is not None and math.isfinite(speed) else 0.0
     out["maxSpeed"] = float(max_ms)
     state = G.speed_gate(speed, max_ms)
@@ -107,17 +120,22 @@ class RedLightPath:
     out["mapState"] = mres.state
     out["mapSignalM"] = float(mres.signal_m)
     out["mapRangeM"] = float(mres.range_m)
-    if mres.state == G.MAP_NONE:
-      self.streak = 0
+    mapped = mres.state == G.MAP_SIGNAL_AHEAD
+    out["gate"] = G.SKIPPED_NO_MAP_SIGNAL if mres.state == G.MAP_NONE else G.NO_DATA
+    if not mapped:
       self.commit.reset()
-      out["gate"] = G.SKIPPED_NO_MAP_SIGNAL
-      return out
-    out["gate"] = G.NO_DATA
-    if self.commit.committed(mres, speed):
+      if now < self.escalate_until:
+        pass                                            # a red head was just found: every tick
+      elif now < self.next_scan - LOW_RATE_SLACK_S:
+        out["frameReason"] = "low_rate"                 # between 2 s scans
+        return out
+      self.next_scan = now + LOW_RATE_S
+    elif self.commit.committed(mres, speed):
       # Point of no return (gate.COMMIT_S): no new reaction to a late change. noData + frameReason, no new enum.
       self.streak = 0
       out["frameReason"] = "committed"
       return out
+    out["gate"] = G.NO_DATA
     if now < self.pause_until:
       self.streak = 0
       out["frameReason"] = "budget_pause"
@@ -158,6 +176,16 @@ class RedLightPath:
     if pick is None:
       self.streak = 0
       return out
+    if not mapped:
+      # No mapped line: the head's own distance stands in for it. A first sighting inside the point of
+      # no return is not reacted to (but still reported to the learner); a stop already in progress is.
+      late = speed >= G.COMMIT_MIN_MS and G.time_to_line(pick.dist_m, speed) < G.COMMIT_S and now >= self.escalate_until
+      self.sighting = {"dist_m": float(pick.dist_m), "conf": PR.confidence(pick, self.streak + 1), "suppressed": late}
+      if late:
+        self.streak = 0
+        out["frameReason"] = "committed"
+        return out
+      self.escalate_until = now + ESCALATE_S
     self.streak = min(self.streak + 1, 255)
     lamp = pick.lamp
     out.update(redInPath=True, streak=self.streak, distM=float(pick.dist_m), pathM=float(pick.path_m),
@@ -206,6 +234,7 @@ def _run() -> None:
   import cereal.messaging as messaging
   from openpilot.common.gps import get_gps_location_service
   from openpilot.common.params import Params
+  from openpilot.selfdrive.mapd.db_paths import osm_dir
   from openpilot.selfdrive.stoplightd.gate import speed_from_pose
   from openpilot.selfdrive.stoplightd.stoplightd import RoadCamera
 
@@ -221,6 +250,7 @@ def _run() -> None:
   cam = RoadCamera()
   sigmap = G.SignalMap()
   heading = G.Heading()
+  learner = SL.LearnTracker(osm_dir)
   enabled = _bool_param(params, PARAM, False)
   max_ms = G.max_ms_from_param(None)
   calib = _DEFAULT_CALIB
@@ -282,6 +312,10 @@ def _run() -> None:
                         frame_fn=cam.grab)
         out["enabled"] = True
         _publish(pm, messaging, out)
+      except Exception:
+        pass
+      try:
+        learner.update(start, core.sighting, heading.lat, heading.lon, heading.bearing, heading.fresh(start))
       except Exception:
         pass
     time.sleep(max(0.0, 1.0 / HZ - (time.monotonic() - start)))

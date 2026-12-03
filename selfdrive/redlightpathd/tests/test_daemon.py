@@ -118,12 +118,15 @@ def test_speed_gate_resets_streak():
   assert core.streak == 0
 
 
-def test_map_gate_skips_camera_when_no_signal_ahead():
+def test_map_gate_skips_most_ticks_when_no_signal_ahead():
+  """No mapped signal ahead: a 2 s safety-net scan, nothing in between."""
   core = rd.RedLightPath()
-  fr = Frames(frame([(60.0, 0.0, 5.3)]))
-  out = step(core, fr, map_res=NONE)
-  assert out["gate"] == g.SKIPPED_NO_MAP_SIGNAL and out["mapState"] == g.MAP_NONE
-  assert fr.calls == 0 and not out["redInPath"]
+  fr = Frames(frame())
+  out = step(core, fr, now=0.0, map_res=NONE)
+  assert out["gate"] == g.CHECKED and out["mapState"] == g.MAP_NONE and fr.calls == 1     # first tick scans
+  out = step(core, fr, now=1.0, map_res=NONE)
+  assert out["gate"] == g.SKIPPED_NO_MAP_SIGNAL and out["frameReason"] == "low_rate" and fr.calls == 1
+  assert step(core, fr, now=1.9, map_res=NONE)["gate"] == g.CHECKED and fr.calls == 2    # a 1 Hz tick with jitter
 
 
 def test_map_signal_ahead_and_unknown_both_check():
@@ -137,12 +140,12 @@ def test_map_signal_ahead_and_unknown_both_check():
 
 def test_missing_inputs_are_no_data_not_a_check():
   core = rd.RedLightPath()
-  out = step(core, Frames(None))
+  out = step(core, Frames(None), map_res=AHEAD)
   assert out["gate"] == g.NO_DATA and out["frameReason"] == "no_frame" and not out["redInPath"]
   fr = Frames(frame([(60.0, 0.0, 5.3)]))
-  out = step(core, fr, p=None)
+  out = step(core, fr, p=None, map_res=AHEAD)
   assert out["gate"] == g.NO_DATA and out["frameReason"] == "no_path" and fr.calls == 0
-  out = step(core, Frames(frame([], width=1928)), p=path())
+  out = step(core, Frames(frame([], width=1928)), p=path(), map_res=AHEAD)
   assert out["gate"] == g.CHECKED
 
 
@@ -259,7 +262,7 @@ def test_latch_clears_when_the_map_loses_the_signal():
   core = rd.RedLightPath()
   fr = Frames(RED)
   step(core, fr, now=0.0, speed=15.0, map_res=ahead_m(90.0))
-  assert step(core, fr, now=1.0, speed=15.0, map_res=NONE)["gate"] == g.SKIPPED_NO_MAP_SIGNAL
+  assert step(core, fr, now=1.0, speed=15.0, map_res=NONE)["mapState"] == g.MAP_NONE        # latch cleared
   assert step(core, fr, now=2.0, speed=15.0, map_res=ahead_m(40.0))["frameReason"] == "committed"
 
 

@@ -11,6 +11,12 @@ the camera ran everywhere under the speed gate. This module supplies the data:
             file is missing or the seed changed. Works offline, no setup.
   * fetched <osm dir>/signals_fetched.sqlite, optional. Signals for any other
             area, from Overpass, built by the command line below.
+  * learned <osm dir>/signals_learned.sqlite, written by redlightpathd itself: a red
+            head seen in our path where no signal is mapped is a candidate; seen on
+            LEARN_PASSES separate passes at the same place it is promoted into the
+            traffic_signals table the gate reads. Candidates are never read by the gate.
+            The gate takes only "signal ahead" from this file, never "none", so a
+            single learned signal does not make its surroundings look mapped.
 
 Both are plain ``traffic_signals(lat, lon)`` tables, so gate.py reads them with
 no other change. Writes are small (the seed is about 3 MB on disk), atomic
@@ -21,6 +27,8 @@ Command line (on the car, offroad, with internet):
   python -m openpilot.selfdrive.redlightpathd.signal_layer fetch            # 100 mi around the last GPS fix
   python -m openpilot.selfdrive.redlightpathd.signal_layer fetch --lat 44.9 --lon -93.2 --radius-mi 60
   python -m openpilot.selfdrive.redlightpathd.signal_layer status
+  python -m openpilot.selfdrive.redlightpathd.signal_layer learned          # promoted signals and candidates
+  python -m openpilot.selfdrive.redlightpathd.signal_layer clear-learned    # forget everything learned
 
 OpenStreetMap data is ODbL: (c) OpenStreetMap contributors.
 https://www.openstreetmap.org/copyright
@@ -40,6 +48,7 @@ import zlib
 
 SEED_FILE = "signals_seed.sqlite"
 FETCHED_FILE = "signals_fetched.sqlite"
+LEARNED_FILE = "signals_learned.sqlite"
 SEED_DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "signals_seed.bin")
 USER_AGENT = "NotAutopilot-redlightpathd/1.0 (OSM ODbL; https://github.com/jmbrunick/openpilot)"
 OVERPASS_URLS = (
@@ -206,9 +215,163 @@ def ensure_seed(osm_dir: str, seed_path: str = SEED_DATA) -> str | None:
 
 
 def layer_paths(osm_dir: str) -> list[str]:
-  """Files the gate should read for signals, fetched first (newer data), then the seed."""
+  """Files the gate should read for signals: fetched (newer data), seed, then learned."""
   ensure_seed(osm_dir)
-  return [os.path.join(osm_dir, FETCHED_FILE), os.path.join(osm_dir, SEED_FILE)]
+  return [os.path.join(osm_dir, FETCHED_FILE), os.path.join(osm_dir, SEED_FILE), os.path.join(osm_dir, LEARNED_FILE)]
+
+
+# ---------------------------------------------------------------- learned signals
+
+LEARN_PASSES = 3            # separate passes that must see a red head at the same place
+LEARN_CLUSTER_M = 40.0      # sightings this close are the same signal (distance estimate is +/-20 percent)
+LEARN_MIN_GAP_S = 600.0     # a new pass is at least this long after the last one (another drive, not the same queue)
+LEARN_MIN_CONF = 0.4        # redLightPathNAP.confidence of the best tick in a pass
+LEARN_MIN_DIST_M = 12.0     # closer than this the head is above the roof line and the estimate is poor
+LEARN_MAX_DIST_M = 120.0
+LEARN_MAPPED_M = 60.0       # a mapped signal this close to the estimate explains the sighting
+PASS_END_S = 10.0           # no sighting for this long ends a pass
+EARTH_R_M = 6371000.0
+_K = math.radians(1) * EARTH_R_M
+
+
+def offset_point(lat: float, lon: float, bearing_deg: float, dist_m: float) -> tuple[float, float]:
+  h = math.radians(bearing_deg)
+  return (lat + dist_m * math.cos(h) / _K, lon + dist_m * math.sin(h) / (_K * max(math.cos(math.radians(lat)), 1e-6)))
+
+
+def _dist_m(la1: float, lo1: float, la2: float, lo2: float) -> float:
+  return math.hypot((la2 - la1) * _K, (lo2 - lo1) * _K * math.cos(math.radians(la1)))
+
+
+def _open_learned(path: str) -> sqlite3.Connection:
+  con = sqlite3.connect(path, timeout=0.5)
+  con.execute("CREATE TABLE IF NOT EXISTS traffic_signals(lat REAL NOT NULL, lon REAL NOT NULL, passes INTEGER, promoted_t REAL)")
+  con.execute("CREATE TABLE IF NOT EXISTS candidates(id INTEGER PRIMARY KEY, lat REAL NOT NULL, lon REAL NOT NULL, "
+              + "passes INTEGER NOT NULL, first_t REAL, last_t REAL, promoted INTEGER NOT NULL DEFAULT 0)")
+  return con
+
+
+def record_pass(path: str, lat: float, lon: float, now: float) -> str:
+  """Fold one pass's signal estimate into the learned file. Returns what happened:
+  new, confirmed (counted, not enough yet), same_pass (too soon after the last), promoted, known (already a learned signal)."""
+  con = _open_learned(path)
+  try:
+    for la, lo in con.execute("SELECT lat, lon FROM traffic_signals").fetchall():
+      if _dist_m(lat, lon, la, lo) <= LEARN_CLUSTER_M:
+        return "known"
+    best = None
+    for cid, la, lo, passes, last_t in con.execute("SELECT id, lat, lon, passes, last_t FROM candidates WHERE promoted=0").fetchall():
+      d = _dist_m(lat, lon, la, lo)
+      if d <= LEARN_CLUSTER_M and (best is None or d < best[0]):
+        best = (d, cid, la, lo, passes, last_t)
+    if best is None:
+      con.execute("INSERT INTO candidates(lat, lon, passes, first_t, last_t) VALUES(?,?,?,?,?)", (lat, lon, 1, now, now))
+      con.commit()
+      return "new"
+    _, cid, la, lo, passes, last_t = best
+    if now - (last_t or 0.0) < LEARN_MIN_GAP_S:
+      return "same_pass"
+    n = passes + 1
+    la2, lo2 = (la * passes + lat) / n, (lo * passes + lon) / n
+    if n >= LEARN_PASSES:
+      con.execute("UPDATE candidates SET lat=?, lon=?, passes=?, last_t=?, promoted=1 WHERE id=?", (la2, lo2, n, now, cid))
+      con.execute("INSERT INTO traffic_signals(lat, lon, passes, promoted_t) VALUES(?,?,?,?)", (la2, lo2, n, now))
+      con.commit()
+      return "promoted"
+    con.execute("UPDATE candidates SET lat=?, lon=?, passes=?, last_t=? WHERE id=?", (la2, lo2, n, now, cid))
+    con.commit()
+    return "confirmed"
+  finally:
+    con.close()
+
+
+def learned_summary(path: str) -> dict:
+  """{'signals': [(lat, lon, passes)], 'candidates': [(lat, lon, passes)]}; empty when there is no file."""
+  if not os.path.isfile(path):
+    return {"signals": [], "candidates": []}
+  try:
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0.5)
+    try:
+      sig = con.execute("SELECT lat, lon, passes FROM traffic_signals ORDER BY promoted_t").fetchall()
+      cand = con.execute("SELECT lat, lon, passes FROM candidates WHERE promoted=0 ORDER BY last_t").fetchall()
+    finally:
+      con.close()
+  except sqlite3.Error:
+    return {"signals": [], "candidates": []}
+  return {"signals": sig, "candidates": cand}
+
+
+def clear_learned(osm_dir: str) -> bool:
+  """Delete the learned file. True when something was removed."""
+  removed = False
+  for suffix in ("", "-journal", "-wal", "-shm"):
+    p = os.path.join(osm_dir, LEARNED_FILE) + suffix
+    try:
+      os.unlink(p)
+      removed = removed or suffix == ""
+    except FileNotFoundError:
+      pass
+  return removed
+
+
+def mapped_near(paths, lat: float, lon: float, radius_m: float = LEARN_MAPPED_M) -> bool:
+  """True when any non-learned signal file lists a signal within radius_m."""
+  from openpilot.selfdrive.redlightpathd import gate
+  for path in paths:
+    if os.path.basename(path) == LEARNED_FILE or not os.path.isfile(path):
+      continue
+    try:
+      con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0.05)
+    except sqlite3.Error:
+      continue
+    try:
+      qs = gate._signal_queries(con)
+      for la, lo in gate._rows(con, qs, lat, lon, radius_m):
+        if _dist_m(lat, lon, la, lo) <= radius_m:
+          return True
+    except sqlite3.Error:
+      pass
+    finally:
+      con.close()
+  return False
+
+
+class LearnTracker:
+  """Turns redLightPathNAP sightings with no mapped signal into learned-signal passes.
+
+  update() is called once per tick with core.sighting (dict or None) and the heading fix. Best tick of a pass
+  (closest estimate inside LEARN_MIN_DIST_M..LEARN_MAX_DIST_M, confidence >= LEARN_MIN_CONF) places the
+  signal: car position + head distance along the bearing. A pass ends PASS_END_S after the last sighting.
+  """
+
+  def __init__(self, osm_dir_fn, paths_fn=None):
+    self._osm_dir_fn = osm_dir_fn
+    self._paths_fn = paths_fn
+    self._best = None
+    self._last_seen = -1e9
+    self.events: list[tuple[str, float, float]] = []
+
+  def update(self, now: float, sighting, lat, lon, bearing, fresh: bool) -> None:
+    if (sighting is not None and fresh and bearing is not None and math.isfinite(lat) and math.isfinite(lon)
+            and sighting["conf"] >= LEARN_MIN_CONF and LEARN_MIN_DIST_M <= sighting["dist_m"] <= LEARN_MAX_DIST_M):
+      if self._best is None or sighting["dist_m"] < self._best[0]:
+        self._best = (sighting["dist_m"], *offset_point(lat, lon, bearing, sighting["dist_m"]))
+      self._last_seen = now
+    if self._best is not None and now - self._last_seen > PASS_END_S:
+      best, self._best = self._best, None
+      self._finish(now, best[1], best[2])
+
+  def _finish(self, now: float, lat: float, lon: float) -> None:
+    try:
+      osm = self._osm_dir_fn()
+      paths = self._paths_fn() if self._paths_fn else layer_paths(osm) + [os.path.join(osm, "speed_limits_us.sqlite")]
+      if mapped_near(paths, lat, lon):
+        self.events.append(("mapped", lat, lon))
+        return
+      what = record_pass(os.path.join(osm, LEARNED_FILE), lat, lon, now)
+      self.events.append((what, lat, lon))
+    except (OSError, sqlite3.Error):
+      self.events.append(("error", lat, lon))
 
 
 # ---------------------------------------------------------------- fetch (Overpass)
@@ -288,6 +451,30 @@ def status_main(_args) -> int:
       print(f"{p}: {m.get('rows', '?')} signals, source {m.get('source', '?')}, {os.path.getsize(p) / 1e6:.2f} MB")
     else:
       print(f"{p}: missing")
+  lp = os.path.join(osm_dir(), LEARNED_FILE)
+  ls = learned_summary(lp)
+  if os.path.isfile(lp):
+    print(f"{lp}: {len(ls['signals'])} learned signals, {len(ls['candidates'])} candidates waiting for {LEARN_PASSES} passes")
+  else:
+    print(f"{lp}: none learned yet")
+  return 0
+
+
+def learned_main(_args) -> int:
+  from openpilot.selfdrive.mapd.db_paths import osm_dir
+  ls = learned_summary(os.path.join(osm_dir(), LEARNED_FILE))
+  print(f"{len(ls['signals'])} learned signals (used by the map gate):")
+  for la, lo, n in ls["signals"]:
+    print(f"  {la:.5f},{lo:.5f}  seen on {n} passes  https://www.openstreetmap.org/?mlat={la:.5f}&mlon={lo:.5f}")
+  print(f"{len(ls['candidates'])} candidates (not used until {LEARN_PASSES} passes):")
+  for la, lo, n in ls["candidates"]:
+    print(f"  {la:.5f},{lo:.5f}  seen on {n} pass{'es' if n != 1 else ''}  https://www.openstreetmap.org/?mlat={la:.5f}&mlon={lo:.5f}")
+  return 0
+
+
+def clear_learned_main(_args) -> int:
+  from openpilot.selfdrive.mapd.db_paths import osm_dir
+  print("Cleared learned signals and candidates." if clear_learned(osm_dir()) else "Nothing learned, nothing to clear.")
   return 0
 
 
@@ -301,6 +488,8 @@ def main(argv=None) -> int:
   f.set_defaults(fn=fetch_main)
   s = sub.add_parser("status", help="show the signal files on this device")
   s.set_defaults(fn=status_main)
+  sub.add_parser("learned", help="list learned signals and candidates").set_defaults(fn=learned_main)
+  sub.add_parser("clear-learned", help="delete everything learned").set_defaults(fn=clear_learned_main)
   a = ap.parse_args(argv)
   return a.fn(a)
 

@@ -63,6 +63,41 @@ A signal missing from OSM is not checked while the map has coverage; fetch fresh
 data or report it if you see a miss.
 Rebuild the seed with `python -m scripts.nap.build_signal_seed <state>.osm.pbf ...`.
 
+## Unmapped surroundings: slow scan, escalation, learned signals
+
+With a mapped signal ahead the camera scans every tick (1 Hz). Where no signal is
+mapped ahead (map says `none`, or has no data: `unknown`) it is only a safety net for
+signals OSM does not have: one scan every **2 s** (`LOW_RATE_S`), with `gate =
+skippedNoMapSignal` / `noData` and `frameReason = low_rate` between scans. A red head
+in our path escalates to **every tick for 8 s** (`ESCALATE_S`) after each find, then
+falls back. The commit rule applies there too, using the head's own distance as the
+stop line: a first sighting inside 3.5 s is not reacted to; a stop already in progress is.
+
+**Learning.** A red head found where no signal is mapped is a candidate for a signal OSM
+is missing. `signal_layer.LearnTracker` places it (car position plus head distance along
+the heading, from the closest good tick of the pass) and records one *pass* when the
+sightings stop for 10 s. A pass counts only with confidence >= 0.4 and a head 12 to 120 m
+away, and not when a mapped signal is within 60 m of the estimate. The same place (40 m)
+seen on **3 passes at least 10 min apart** (another drive, not the same queue) is promoted
+into `signals_learned.sqlite` (`traffic_signals` table), which the gate then reads like
+any other signal file. Candidates (fewer than 3 passes) are stored but never read by the
+gate. The gate takes only "signal ahead" from the learned file, never "none", so one
+learned signal does not make its surroundings look mapped. Known weakness: a stop sign
+where cars brake at the same spot could repeat three times and be promoted; clear it
+with `clear-learned`. Observe-only, as everything here.
+
+```
+python -m openpilot.selfdrive.redlightpathd.signal_layer learned          # promoted signals and candidates, with map links
+python -m openpilot.selfdrive.redlightpathd.signal_layer clear-learned    # forget everything learned
+python -m openpilot.selfdrive.redlightpathd.signal_layer status           # all signal files
+```
+
+Cost: a scan is about 32 ms on the 3X (126 logged scans: median 34, p95 48, max 52 ms), so
+1 Hz is about 3.2% of one core. On the Dec 1 and 2 drives (3.5 h under 70 mph, almost all
+of it with no mapped signal ahead) scans fell to 51% of ticks, about 1.6% of a core on
+average, against 100% before the map fix. Learning does a few ms of sqlite once per
+finished pass, not per scan.
+
 ## Point of no return (commit rule)
 
 Once the car is within `COMMIT_S` = **3.5 s** of the mapped stop line (signal
