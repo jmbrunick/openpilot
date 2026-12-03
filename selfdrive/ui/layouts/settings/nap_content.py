@@ -151,7 +151,7 @@ STOPLIGHT_CHIME_DESCRIPTION = (
   + "only: it never brakes, steers, or changes engagement."
 )
 RED_LIGHT_PATH_DESCRIPTION = (
-  "Experiment, default Off. About once a second the road camera looks "
+  "Experiment, default On on nap-dev. About once a second the road camera looks "
   + "for a red signal in your lane along the planned path, and logs what "
   + "it sees (redLightPathNAP). A red in your path shows the same RED LIGHT "
   + "chip as the green-light chime, and dings once with the same sound. It "
@@ -665,7 +665,7 @@ def apply_nap_factory_defaults(params) -> None:
   params.put_bool(NAP_OBSTACLE_CHIME, True)
   params.put_bool(NAP_OBSTACLE_LOG, True)
   params.put_bool(NAP_STOPLIGHT_CHIME, True)
-  params.put_bool(NAP_RED_LIGHT_PATH_EXP, False)
+  params.put_bool(NAP_RED_LIGHT_PATH_EXP, True)
   params.put(NAP_RED_LIGHT_PATH_MAX_MPH, RED_LIGHT_PATH_MAX_MPH_DEFAULT)
   params.put_bool(NAP_DM_SIMULATE_LOOKING, True)
   params.put_bool(NAP_DM_FALSE_ALERT_IGNORE, False)

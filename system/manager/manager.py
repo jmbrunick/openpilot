@@ -69,6 +69,12 @@ def manager_init() -> None:
   if params.get("NAPForcePreAP") is None:
     params.put_bool("NAPForcePreAP", True)
 
+  # NAP: one-time flip of the red-light-in-path experiment to On. A device
+  # that already stored 0 from the old default would otherwise stay Off.
+  # After the marker is set, a later manual Off is left alone.
+  from openpilot.system.manager.nap_redlight_path_migrate import migrate_red_light_path_exp_default_on
+  migrate_red_light_path_exp_default_on(params)
+
   # set dongle id
   reg_res = register(show_spinner=True)
   if reg_res:

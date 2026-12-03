@@ -116,7 +116,7 @@ procs = [
   PythonProcess("pathobstacled", "selfdrive.pathobstacled.pathobstacled", and_(only_onroad, lambda s, p, cp: p.get_bool("NAPObstacleLog")), optional=True),
   # Stoplight-green ding (camera only, reads frames only while stopped in Drive).
   PythonProcess("stoplightd", "selfdrive.stoplightd.stoplightd", and_(only_onroad, lambda s, p, cp: p.get_bool("NAPStoplightChime")), optional=True),
-  # Red light in our path, log only (experiment, default Off). 1 Hz, nice 19.
+  # Red light in our path, log only (experiment, default On on nap-dev). 1 Hz, nice 19.
   PythonProcess("redlightpathd", "selfdrive.redlightpathd.redlightpathd", and_(only_onroad, lambda s, p, cp: p.get_bool("NAPRedLightPathExp")), optional=True),
   PythonProcess("hardwared", "system.hardware.hardwared", always_run),
   PythonProcess("modem", "system.hardware.tici.modem", always_run, enabled=TICI),
