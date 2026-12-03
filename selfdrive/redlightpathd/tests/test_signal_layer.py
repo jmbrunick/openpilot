@@ -86,7 +86,7 @@ def test_seed_codec_round_trips_to_1e4_degrees():
   for la, lo in pts:
     assert any(abs(a - la) <= 1e-4 and abs(b - lo) <= 1e-4 for a, b in back)
   with pytest.raises(ValueError):
-    sl.decode_seed(b"not zlib")
+    sl.decode_seed(b"not a seed")
   assert sl.read_seed("/nonexistent") == []
 
 

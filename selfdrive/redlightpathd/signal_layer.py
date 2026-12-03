@@ -61,10 +61,11 @@ def seed_sha(path: str = SEED_DATA) -> str:
     return ""
 
 
-# Seed file: zlib of zigzag-varint deltas of (lat, lon) in 1e-4 degree steps (about 8 to 11 m),
+# Seed file: 8-byte magic, then zlib of zigzag-varint deltas of (lat, lon) in 1e-4 degree steps (about 8 to 11 m),
 # sorted by 0.02 degree latitude band, then lon, then lat. 61,000 signals in about 105 KB
 # (the repo's large-file check is 120 KB). 1e-4 degrees is far finer than the gate's 45 m
 # lateral and 15 m behind tolerances.
+SEED_MAGIC = b"NAPSIG1\x00"   # the NUL keeps spell checkers and diff tools from treating the blob as text
 SEED_SCALE = 1e4
 SEED_BAND = int(0.02 * SEED_SCALE)
 
@@ -90,13 +91,15 @@ def encode_seed(points) -> bytes:
     _varint(out, a - pa)
     _varint(out, b - pb)
     pa, pb = a, b
-  return zlib.compress(bytes(out), 9)
+  return SEED_MAGIC + zlib.compress(bytes(out), 9)
 
 
 def decode_seed(blob: bytes) -> list[tuple[float, float]]:
   """Inverse of encode_seed. Raises ValueError on a corrupt blob."""
+  if not blob.startswith(SEED_MAGIC):
+    raise ValueError("not a signal seed")
   try:
-    raw = zlib.decompress(blob)
+    raw = zlib.decompress(blob[len(SEED_MAGIC):])
   except zlib.error as e:
     raise ValueError(str(e)) from e
   vals: list[int] = []
