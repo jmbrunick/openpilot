@@ -121,6 +121,16 @@ def test_inference_windows_are_pinned():
     ))
 
 
+def test_ring_hold_matches_the_inference_contract():
+  # Roundabout template: no mid-ring auto-resume after a takeover until 20 m past the exit.
+  # A longer yield only; lat_yield.py and tesla_preap_latyield.h document it, this pins all three.
+  from openpilot.selfdrive.controls.lib import nap_roundabout_template as rbt
+  assert rbt.RING_HOLD_PAST_EXIT_M == ly.ASSUMED_RING_HOLD_PAST_EXIT_M == 20.0, UPDATE_FIRST
+  m = re.search(r"RING_HOLD_PAST_EXIT_M\s*=\s*(\d+)", HEADER.read_text())
+  assert m and float(m.group(1)) == rbt.RING_HOLD_PAST_EXIT_M, UPDATE_FIRST
+  assert "Ring hold" in LAT_YIELD_PY.read_text(), UPDATE_FIRST
+
+
 # -- 3. markers ------------------------------------------------------------
 
 @pytest.mark.parametrize("path", [HEADER, CARCONTROLLER, LAT_YIELD_PY, HANDOFF_PY])
@@ -216,6 +226,58 @@ def test_blend_and_yield_read_correctly_through_the_real_handoff(name):
 def test_a_steady_session_with_no_yield_is_full_control():
   rec = simulate([(2.0, 0.0, 0, False)])
   assert rec[-1][5] and not any(r[2] or r[3] for r in rec)
+
+
+def _yield_then_release(handoff, ring_hold_s, total_s=4.0, pull_at=None):
+  """Push (yield), hands off; ring_hold True for the first ring_hold_s after the push. Returns records."""
+  clk = _Clock()
+  tracker = LatYieldTracker(clock=clk)
+  rec = []
+  tick = 0
+  t0 = None
+  script = [STEADY, (0.30, 3.0, 1, True), (total_s, 0.0, 0, False)]
+  for seconds, torque, hands, pressed in script:
+    for _ in range(int(round(seconds / DT))):
+      clk.t += DT
+      if pressed and t0 is None:
+        t0 = clk.t
+      held = t0 is not None and (clk.t - t0) < ring_hold_s
+      if pull_at is not None and t0 is not None and abs((clk.t - t0) - pull_at) < DT / 2:
+        handoff.driver_resume_request()
+      out = handoff.update(engaged=True, lat_would_be_active=True, steering_torque=torque, steering_rate_deg=0.0,
+                           hands_on_level=hands, v_ego=8.0, steering_pressed=pressed, ring_hold=held)
+      lat_active = lat_active_after_handoff(True, out.yielded)
+      if tick % 2 == 0:
+        tracker.note_steer_tx(lat_active, engaged=True)
+      tick += 1
+      rec.append((clk.t, out.authority, out.yielded, out.blending, lat_active, tracker.full_control(),
+                  held, clk.t - t0 if t0 else -1.0))
+  return rec
+
+
+def test_ring_hold_blocks_auto_resume_and_reads_as_yielded():
+  rec = _yield_then_release(DriverLateralHandoff(enabled=True), ring_hold_s=2.5)
+  assert any(r[2] for r in rec)
+  # no type-1 (lat) while the ring hold is up, once the push has yielded
+  first_yield = next(i for i, r in enumerate(rec) if r[2])
+  assert not any(r[4] for r in rec[first_yield:] if r[6]), "auto-resumed mid-ring"
+  # resumes after the hold clears, and the inference stays consistent
+  assert any(r[4] and r[7] > 2.5 for r in rec), "never resumed after the ring hold cleared"
+  assert not violations([r[:6] for r in rec]), UPDATE_FIRST
+
+
+def test_ring_hold_off_resumes_as_before():
+  rec = _yield_then_release(DriverLateralHandoff(enabled=True), ring_hold_s=0.0)
+  first_yield = next(i for i, r in enumerate(rec) if r[2])
+  first = min(r[7] for r in rec[first_yield:] if r[4])
+  assert first < 1.5
+
+
+def test_ring_hold_still_lets_a_stalk_pull_resume():
+  rec = _yield_then_release(DriverLateralHandoff(enabled=True), ring_hold_s=3.5, pull_at=1.0)
+  first_yield = next(i for i, r in enumerate(rec) if r[2])
+  assert any(r[4] and r[6] for r in rec[first_yield:]), "stalk pull must still resume during the ring hold"
+  assert not violations([r[:6] for r in rec]), UPDATE_FIRST
 
 
 # -- 5. self-check: the behavioral guard fails for a divergent handoff -----

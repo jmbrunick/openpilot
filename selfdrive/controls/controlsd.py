@@ -36,6 +36,7 @@ from openpilot.selfdrive.mapd.roundabout import (
   live_map_roundabout_hint, roundabout_lateral_curvature_bias,
 )
 from openpilot.selfdrive.controls.lib.roundabout_guide import RoundaboutAssist
+from openpilot.selfdrive.controls.lib.nap_roundabout_template import RoundaboutTemplateHook
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
@@ -82,6 +83,7 @@ class Controls:
     self._turn_geom_param_frame = -1
     # Roundabout Steering Assist (NAPRoundaboutAssist, Pre-AP only, default Off).
     self.rb_assist = RoundaboutAssist(self._turn_geom_preap, self.params)
+    self.rb_template = RoundaboutTemplateHook(self._turn_geom_preap, self.params)  # NAP roundabout template
     self.curvature = 0.0
     self.desired_curvature = 0.0
     self.blinker_lat_hold = BlinkerLateralHold()
@@ -468,6 +470,7 @@ class Controls:
       commanded_angle_deg=self._cmd_angle_prev,
       roundabout_yield=bool(self._rb_yield_prev),
       undertrack=bool(self._under_prev),
+      ring_hold=bool(self.rb_template.ring_hold),
       steering_angle_deg=float(CS.steeringAngleDeg),
       steering_pressed=bool(CS.steeringPressed),
       model_curvature=float(self._raw_model_curvature),
@@ -546,9 +549,16 @@ class Controls:
       maneuver_active=bool(self.sm.valid['lateralManeuverPlan']), lane_change_active=bool(alc_active),
       hint=rb_assist_hint, model_v2=model_v2, stalk_state=int(getattr(CS, 'turnSignalStalkState', 0) or 0),
       steering_pressed=bool(CS.steeringPressed), steering_torque=float(CS.steeringTorque))
+    model_or_plan_curvature = self.rb_template.update(  # NAP roundabout template (identity unless steering a ring)
+      self.sm, CS, t=float(self.sm.logMonoTime['carState']) * 1e-9, yaw_rate=yaw_rate,
+      model_k=float(model_or_plan_curvature), k_in=float(model_or_plan_curvature),
+      lat_active=bool(CC.latActive) and not bool(self._lat_handoff.yielded), yielded=bool(self._lat_handoff.yielded),
+      lane_change=bool(alc_active) or bool(self.sm.valid['lateralManeuverPlan']), hint=rb_assist_hint,
+      assist_active=bool(self.rb_assist.active))
     rb_bias = roundabout_lateral_curvature_bias(
       rb_hint, is_rhd=is_rhd, turn_geometry_active=self._turn_geom_active,
     )
+    rb_bias = 0.0 if self.rb_template.active else rb_bias
     # The legacy outer bias never stacks on the assist.
     model_or_plan_curvature = float(model_or_plan_curvature) + (0.0 if self.rb_assist.active else rb_bias)
     # Raw model curvature feeds the fight-hold resume (not the faded command).
@@ -683,6 +693,7 @@ class Controls:
     cs.coneAvoidOffset, cs.coneAvoidApplied, cs.coneAvoidClear = float(ca.offset_m), float(ca.applied_m), float(ca.clear_m)
     cs.coneAvoidTakeOver, cs.coneAvoidLowConf, cs.coneAvoidMode = bool(ca.take_over and ca.mode == 2), bool(ca.low_conf), int(ca.mode)
     cs.coneLegacyWouldSteer = float(getattr(self, "_legacy_cone_shift_log", 0.0))
+    self.rb_template.publish(cs)  # NAP roundabout template
     cs.longControlState = self.LoC.long_control_state
     cs.upAccelCmd = float(self.LoC.pid.p)
     cs.uiAccelCmd = float(self.LoC.pid.i)

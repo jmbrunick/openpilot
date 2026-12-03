@@ -1263,6 +1263,36 @@ if _cone_take_over is not None:
       Priority.HIGH, VisualAlert.steerRequired, AudibleAlert.promptRepeat, 0.5),
   }
 
+# NAP roundabout template (Pre-AP, NAPRoundaboutTemplate). Warnings only: never a disengage.
+_rb_tmpl_lap = getattr(EventName, "roundaboutTemplateLap", None)
+if _rb_tmpl_lap is not None:
+  EVENTS[_rb_tmpl_lap] = {
+    ET.WARNING: Alert(
+      "Roundabout: 1 lap",
+      "Right blinker to take the next exit",
+      AlertStatus.normal, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 2.0),
+  }
+_rb_tmpl_handback = getattr(EventName, "roundaboutTemplateHandback", None)
+if _rb_tmpl_handback is not None:
+  EVENTS[_rb_tmpl_handback] = {
+    ET.WARNING: Alert(
+      "Roundabout: steer now",
+      "Template handed back to the model",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.HIGH, VisualAlert.steerRequired, AudibleAlert.promptRepeat, 2.0),
+  }
+_rb_tmpl_refused = getattr(EventName, "roundaboutTemplateRefused", None)
+if _rb_tmpl_refused is not None:
+  EVENTS[_rb_tmpl_refused] = {
+    ET.WARNING: Alert(
+      "Roundabout: model steering",
+      "",
+      AlertStatus.normal, AlertSize.small,
+      Priority.LOWER, VisualAlert.none, AudibleAlert.none, 2.0),
+  }
+
+
 def obstacle_chime_alert(CP, CS, sm, metric, soft_disable_time, personality):
   """Small text only. The wav is selected in soundd from this alert type.
 

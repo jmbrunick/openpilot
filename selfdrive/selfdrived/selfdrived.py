@@ -425,6 +425,14 @@ class SelfdriveD:
       if cone_to is not None:
         self.events.add(cone_to)
 
+    # NAP roundabout template alerts (controlsd holds ringTemplateAlert ~3 s).
+    if self.enabled:
+      rb_alert = int(getattr(self.sm['controlsState'], 'ringTemplateAlert', 0) or 0)
+      rb_ev = {1: 'roundaboutTemplateLap', 2: 'roundaboutTemplateHandback', 3: 'roundaboutTemplateRefused'}.get(rb_alert)
+      rb_ev = getattr(EventName, rb_ev, None) if rb_ev else None
+      if rb_ev is not None:
+        self.events.add(rb_ev)
+
     # Animal or person chime. Permanent, so it sounds engaged or not.
     # It does not enter the state machine as a disable or a no-entry.
     if self.obstacle_chime:

@@ -25,7 +25,7 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
 )
 from openpilot.selfdrive.ui.layouts.settings.nap_lateral import (
   LAT_REF_OFFSET_LABELS, LAT_REF_OFFSET_PRESETS, NAP_LAT_REF_OFFSET, NAP_LAT_TURN_GEOM,
-  NAP_ROUNDABOUT_ASSIST, NAP_TURN_IN_DELAY, TURN_IN_DELAY_LABELS, TURN_IN_DELAY_STEPS,
+  NAP_ROUNDABOUT_ASSIST, NAP_ROUNDABOUT_TEMPLATE, NAP_TURN_IN_DELAY, TURN_IN_DELAY_LABELS, TURN_IN_DELAY_STEPS,
   lat_ref_offset_index,
 )
 from opendbc.car.tesla.preap.nap_params import NAPParamKeys
@@ -94,6 +94,9 @@ class DrivingMannerismsLayoutMici(NavScroller):
     roundabout = BigParamControl("roundabout steering", NAP_ROUNDABOUT_ASSIST)
     roundabout.set_value("Off — GPS blend on a mapped ring")
 
+    rb_template = BigParamControl("roundabout template", NAP_ROUNDABOUT_TEMPLATE)
+    rb_template.set_value("On (alpha) — your line on a mapped ring")
+
     lat_handoff = BigParamControl("soft lateral handoff", NAP_DRIVER_LAT_HANDOFF)
     lat_handoff.set_value("On — free-wheel yield; Off if false-yield")
 
@@ -139,6 +142,7 @@ class DrivingMannerismsLayoutMici(NavScroller):
       turn_geom,
       self._ref_offset,
       roundabout,
+      rb_template,
       lat_handoff,
       low_vis,
       cone_hold,

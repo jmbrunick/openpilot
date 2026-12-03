@@ -150,6 +150,9 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     preapBrakeLongActive @114;  # Pre-AP: brake switch down while pedal long is still active. Log only.
     lowVisibilityProlonged @115;  # NAP: low-visibility lateral degrade latched > 45 s. Louder alert.
     coneTakeOver @116;  # NAP cone_avoid: cones too close even after the capped shift
+    roundaboutTemplateLap @117;       # NAP roundabout template: 1 lap / 15 s on the ring (chime)
+    roundaboutTemplateHandback @118;  # NAP roundabout template: handed back to the model (cap / GPS / disagreement)
+    roundaboutTemplateRefused @119;   # NAP roundabout template: a gate failed before entry, model steers
 
     soundsUnavailableDEPRECATED @47;
   }
@@ -846,6 +849,10 @@ struct ControlsState @0x97ff69c53601abf1 {
   coneAvoidLowConf @77 :Bool;     # only low-confidence cones (radar single, no camera) seen
   coneAvoidMode @78 :UInt8;       # 0 Off, 1 Log-only, 2 Active
   coneLegacyWouldSteer @79 :Float32;  # coneLineNAP.wouldSteer read every loop (log-only bug fix)
+  ringTemplateState @80 :UInt8;    # NAP roundabout template: 0 idle 1 armed 2 active 3 exiting 4 handback 5 refused 6 taken 7 done
+  ringTemplateAlert @81 :UInt8;    # 0 none 1 lap chime 2 handback 3 refused (held ~3 s)
+  ringTemplateExitM @82 :Float32;  # m of arc to the selected exit leg, -1 = circulating / none
+  ringTemplateHold @83 :Bool;      # takeover on a ring: no automatic lateral resume until 20 m past the exit
 
   lateralControlState :union {
     pidState @53 :LateralPIDState;
