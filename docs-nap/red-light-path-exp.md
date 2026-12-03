@@ -42,11 +42,81 @@ Takes effect on the next onroad start (the process only runs onroad).
 3. **Camera.** One road-camera frame, the stoplightd lamp finder (red only) and
    its lamp sanity tests, on a crop of the frame around the path region.
 
-Signal data is read-only from `overhead_us.sqlite` or the map pack
-(`overhead` table, kind `signal`) or a plain `traffic_signals(lat, lon)`
-table. **The nap-dev map pack does not carry signals yet**, so today the map
-gate reads `unknown` and every tick under the speed cap checks the camera. The
-signal layer is built by PR #353's script (not merged to nap-dev).
+Signal data is read only, from whichever of these exists: `overhead_us.sqlite`
+or the map pack (`overhead` table, kind `signal`), a plain `traffic_signals(lat, lon)`
+table, and the two files `signal_layer.py` maintains beside the pack:
+
+* `signals_seed.sqlite`, written once per boot from `data/signals_seed.bin`
+  (about 61,000 `highway=traffic_signals` nodes for MN, SD, ND, IA, WI, IL, IN
+  and KY at about 10 m precision, 104 KB in git). Works offline, no setup.
+* `signals_fetched.sqlite`, optional, for any other area:
+  `python -m openpilot.selfdrive.redlightpathd.signal_layer fetch` (Overpass,
+  100 mi around the last GPS fix by default; `status` shows what is on the car).
+
+**Why this exists.** The nap-dev map pack has only `meta` and `ways` tables, and the
+overhead layer that was meant to carry signals never reached nap-dev, so before
+this every tick read `mapState = unknown` and the camera ran everywhere under the
+speed cap. With signals loaded the camera runs only with a mapped signal ahead
+(`skippedNoMapSignal` otherwise), and `unknown` now means the car is farther than
+5 km from any known signal (rural stretches, or a state outside the seed).
+A signal missing from OSM is not checked while the map has coverage; fetch fresh
+data or report it if you see a miss.
+Rebuild the seed with `python -m scripts.nap.build_signal_seed <state>.osm.pbf ...`.
+
+## Unmapped surroundings: slow scan, escalation, learned signals
+
+With a mapped signal ahead the camera scans every tick (1 Hz). Where no signal is
+mapped ahead (map says `none`, or has no data: `unknown`) it is only a safety net for
+signals OSM does not have: one scan every **2 s** (`LOW_RATE_S`), with `gate =
+skippedNoMapSignal` / `noData` and `frameReason = low_rate` between scans. A red head
+in our path escalates to **every tick for 8 s** (`ESCALATE_S`) after each find, then
+falls back. The commit rule applies there too, using the head's own distance as the
+stop line: a first sighting inside 3.5 s is not reacted to; a stop already in progress is.
+
+**Learning.** A red head found where no signal is mapped is a candidate for a signal OSM
+is missing. `signal_layer.LearnTracker` places it (car position plus head distance along
+the heading, from the closest good tick of the pass) and records one *pass* when the
+sightings stop for 10 s. A pass counts only with confidence >= 0.4 and a head 12 to 120 m
+away, and not when a mapped signal is within 60 m of the estimate. The same place (40 m)
+seen on **3 passes at least 10 min apart** (another drive, not the same queue) is promoted
+into `signals_learned.sqlite` (`traffic_signals` table), which the gate then reads like
+any other signal file. Candidates (fewer than 3 passes) are stored but never read by the
+gate. The gate takes only "signal ahead" from the learned file, never "none", so one
+learned signal does not make its surroundings look mapped. Known weakness: a stop sign
+where cars brake at the same spot could repeat three times and be promoted; clear it
+with `clear-learned`. Observe-only, as everything here.
+
+```
+python -m openpilot.selfdrive.redlightpathd.signal_layer learned          # promoted signals and candidates, with map links
+python -m openpilot.selfdrive.redlightpathd.signal_layer clear-learned    # forget everything learned
+python -m openpilot.selfdrive.redlightpathd.signal_layer status           # all signal files
+```
+
+Cost: a scan is about 32 ms on the 3X (126 logged scans: median 34, p95 48, max 52 ms), so
+1 Hz is about 3.2% of one core. On the Dec 1 and 2 drives (3.5 h under 70 mph, almost all
+of it with no mapped signal ahead) scans fell to 51% of ticks, about 1.6% of a core on
+average, against 100% before the map fix. Learning does a few ms of sqlite once per
+finished pass, not per scan.
+
+## Point of no return (commit rule)
+
+Once the car is within `COMMIT_S` = **3.5 s** of the mapped stop line (signal
+distance / current speed) the light is no longer checked, so a green that turns
+yellow or red this late is ignored and the car proceeds. Only a yellow or red
+seen while more than 3.5 s out is reacted to. A stop already in progress (a lit
+red was found farther out) keeps being checked normally until the line is passed.
+
+* Why 3.5 s: a comfortable 3 m/s^2 stop needs `v / 6` seconds of travel (3.3 s at 45 mph,
+  4.8 s at 65 mph); a yellow is about 3 to 4 s at 25 to 40 mph (ITE: 1 s reaction plus
+  `v / (2a)`); the distance carries the 1.5 s GNSS lag and a 1 Hz tick. It is a constant
+  (`gate.COMMIT_S`, kept in the 3 to 4 s range), not a setting.
+* Below `COMMIT_MIN_MS` (4.5 m/s, about 10 mph) the rule does not apply: a stop takes a
+  few metres, so a creeping queue or a car stopped at the line keeps checking.
+* No map signal data (`unknown`) means no rule: the speed gate alone decides.
+* The latch clears when the line is passed, the map loses the signal, or a farther
+  signal becomes the nearest. The speed cap still wins over the commit rule.
+* Log: `gate = noData`, `frameReason = committed`; `mapState` and `mapSignalM` stay filled.
+  No new enum or capnp field.
 
 ## Path region and head pick
 
