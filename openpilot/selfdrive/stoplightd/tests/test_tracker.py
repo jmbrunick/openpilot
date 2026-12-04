@@ -1,7 +1,10 @@
 """Synthetic red/green sequences for the stoplight tracker and gate."""
+from openpilot.common.constants import CV
 from openpilot.selfdrive.stoplightd import tracker as tk
 from openpilot.selfdrive.stoplightd.detect import GREEN, RED, Lamp
 from openpilot.selfdrive.stoplightd.gate import StoppedInDrive, in_drive_from_events, speed_from_pose
+
+MPH = CV.MPH_TO_MS
 
 
 def red(x=1000.0, y=300.0, size=24.0, chroma=90.0, w=None, core=40, peak=230):
@@ -111,30 +114,59 @@ def test_scale_for_small_sensor():
   assert sum(o.chime for o in outs) == 1
 
 
+def _run_gate(g, speed, steps=8, dt=0.25, t0=0.0, events=None):
+  states = []
+  for i in range(steps):
+    t = t0 + i * dt
+    g.on_pose(t, speed)
+    g.on_events(t, events or [])
+    states.append(g.update(t))
+  return states
+
+
 def test_gate_opens_after_hold_and_closes_on_move():
   g = StoppedInDrive()
-  t = 0.0
-  states = []
-  for i in range(12):
-    g.on_pose(t, 0.01)
-    if i % 4 == 0:
-      g.on_events(t, [])
-    states.append(g.update(t))
-    t += 0.25
+  states = _run_gate(g, 0.01, steps=12)
   assert not states[0] and states[-1]
-  g.on_pose(t, 1.5)
+  t = 12 * 0.25
+  g.on_pose(t, 5.0 * MPH)
   assert not g.update(t)
 
 
 def test_gate_creep_hysteresis():
   g = StoppedInDrive()
-  for i in range(8):
-    g.on_pose(i * 0.25, 0.0)
-    g.on_events(i * 0.25, [])
-    g.update(i * 0.25)
+  _run_gate(g, 0.0, steps=8)
   assert g.open
-  g.on_pose(2.0, 0.5)   # creeping in the queue, under MOVE_V
+  # Mid-band (3.5 mph): already open, stays open until > 4.5 mph.
+  g.on_pose(2.0, 3.5 * MPH)
   assert g.update(2.0)
+
+
+def test_gate_still_at_2_9_mph_forward():
+  g = StoppedInDrive()
+  states = _run_gate(g, 2.9 * MPH, steps=8)
+  assert not states[0] and states[-1]
+
+
+def test_gate_still_at_backward_1_mph():
+  g = StoppedInDrive()
+  states = _run_gate(g, -1.0 * MPH, steps=8)
+  assert not states[0] and states[-1]
+
+
+def test_gate_3_5_mph_does_not_open_if_never_still():
+  g = StoppedInDrive()
+  states = _run_gate(g, 3.5 * MPH, steps=16)
+  assert not any(states)
+
+
+def test_gate_closes_at_5_mph():
+  g = StoppedInDrive()
+  _run_gate(g, 0.0, steps=8)
+  assert g.open
+  t = 8 * 0.25
+  g.on_pose(t, 5.0 * MPH)
+  assert not g.update(t)
 
 
 def test_gate_needs_drive():
@@ -159,6 +191,7 @@ def test_gate_stale_inputs_close():
 
 def test_speed_from_pose():
   assert speed_from_pose(3.0, 4.0) == 5.0
+  assert speed_from_pose(-1.0 * MPH, 0.0) == 1.0 * MPH
   assert speed_from_pose(1.0, 0.0, valid=False) is None
   assert speed_from_pose(float("nan"), 0.0) is None
 

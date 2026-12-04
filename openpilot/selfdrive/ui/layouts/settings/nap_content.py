@@ -149,7 +149,7 @@ MODEL_SPEED_DESCRIPTION = (
   + "Off = radar and map speed only."
 )
 STOPLIGHT_CHIME_DESCRIPTION = (
-  "Default On. While you are stopped in Drive, the road camera watches "
+  "Default On. While you are stopped in Drive (about 0 to 3 mph, including a little backward drift), the road camera watches "
   + "for the signal ahead. A red light shows a red flag on the screen; "
   + "when that red turns green you hear a ding, once per stop. Camera "
   + "only: it never brakes, steers, or changes engagement."

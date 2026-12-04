@@ -9,17 +9,22 @@ reads two low-reader services instead:
          wrongGear for Park / Neutral / unknown and reverseGear for R, so
          "neither event" means Drive.
 
-Open after STILL_HOLD_S at |v| < STILL_V; close as soon as |v| > MOVE_V,
-the gear leaves Drive, or either input goes stale. The hysteresis keeps a
-creep in a queue from flapping it.
+Open after STILL_HOLD_S at |v| < STILL_V (3 mph); close as soon as
+|v| > MOVE_V (4.5 mph), the gear leaves Drive, or either input goes stale.
+Speed is a magnitude, so a little backward drift still counts as stopped.
+The hysteresis keeps a mid-band creep (between 3 and 4.5 mph) from opening
+the gate if the car never fully entered the still band, and from flapping
+it once open.
 """
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
 
-STILL_V = 0.25          # m/s
-MOVE_V = 0.8            # m/s
+from openpilot.common.constants import CV
+
+STILL_V = 3.0 * CV.MPH_TO_MS   # 3 mph (~1.341 m/s)
+MOVE_V = 4.5 * CV.MPH_TO_MS    # 4.5 mph (~2.012 m/s)
 STILL_HOLD_S = 1.0
 POSE_STALE_S = 0.5
 EVENTS_STALE_S = 3.0    # onroadEvents is sent at least once a second
@@ -61,11 +66,13 @@ class StoppedInDrive:
 
   def update(self, t: float) -> bool:
     fresh = (t - self.speed_t) <= POSE_STALE_S and (t - self.drive_t) <= EVENTS_STALE_S
-    if not fresh or self.speed is None or not self.drive or self.speed > MOVE_V:
+    # Magnitude so a signed longitudinal speed (backward drift) is in-band.
+    v = None if self.speed is None else abs(self.speed)
+    if not fresh or v is None or not self.drive or v > MOVE_V:
       self.still_since = None
       self.open = False
       return False
-    if self.speed < STILL_V:
+    if v < STILL_V:
       if self.still_since is None:
         self.still_since = t
       if t - self.still_since >= STILL_HOLD_S:
