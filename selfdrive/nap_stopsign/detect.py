@@ -49,11 +49,13 @@ WHITE_MAX_C = 22
 BAR_WHITE_MAX = 0.8         # DO NOT ENTER: the middle band is white nearly all the way across
 RING_YELLOW_MAX = 0.3       # guard() thresholds
 RING_V_MAX = 16
-LAMP_BRIGHT = 0.01
-LAMP_RED_Y = 56
-LAMP_RED_V = 45
-LAMP_RING_Y = 110           # a dull red with blown-out px against a dark / dusk surround; a sunlit face's letters can blow out too
+LAMP_BRIGHT = 0.01          # share of Y >= 200 px: lamps / LEDs; no face in the Dec or old clips had any ...
+SUNLIT_RING_Y = 110         # ... except that a sunlit face (bright surround, strong red) can blow out its letters
+SUNLIT_RED_V = 45
 LIT_K = 0.9
+DULL_K = 0.4                # red_v below this share of red_y is a dull red-brown (brick, unlit rail-crossing lamp head)
+EDGE_HOLE_MAX = 0.4         # non-red share of the top + bottom bands: a face is solid red there
+LEGEND_MARGIN = 0.1         # middle-band non-red share must beat the top and bottom bands by this
 SIGN_M = 0.76               # R1-1 30 in (36 in on multilane roads reads ~20 percent near)
 HEIGHT_M = (1.0, 4.5)
 LEFT_MAX_M = 2.5
@@ -241,18 +243,25 @@ def guard(f: dict) -> str:
   - a yellow surround is the W3-1 STOP AHEAD diamond, not the stop itself;
   - a reddish surround is glow or haze (a lamp's bloom at night, sunrise sky,
     tail-light smear): a painted face has a neutral surround;
-  - a dim red blob holding a few saturated-bright pixels is a lamp's halo
-    (or a dull red one against a dark / dusk surround);
-  - red chroma that outruns its luma is emitted light (tail / brake lamp).
+  - blown-out pixels mean a lamp or LED, unless the face is sunlit (bright surround, strong red);
+  - red chroma that outruns its luma is emitted light (tail / brake lamp);
+  - red chroma far below its luma is a dull red-brown (brick, rail lamp head);
+  - no white legend band across the middle (STOP), with the face solid red above
+    and below it, is a red panel / truck / brick / lit night object. This also
+    drops some frames of LED-ringed stop signs whose legend reads dark.
   """
   if f["ring_yellow"] > RING_YELLOW_MAX:
     return "yellow_surround"
   if f["ring_v"] >= RING_V_MAX:
     return "red_surround"
-  if f["bright"] >= LAMP_BRIGHT and (f["red_y"] < LAMP_RED_Y or (f["red_v"] < LAMP_RED_V and f["ring_y"] < LAMP_RING_Y)):
+  if f["bright"] > LAMP_BRIGHT and not (f["ring_y"] >= SUNLIT_RING_Y and f["red_v"] >= SUNLIT_RED_V):
     return "lamp_glow"
   if f["red_v"] > LIT_K * f["red_y"]:
     return "lit"
+  if f["red_v"] < DULL_K * f["red_y"]:
+    return "dull"
+  if f["hole_mid"] < max(f["hole_top"], f["hole_bot"]) + LEGEND_MARGIN or f["hole_top"] + f["hole_bot"] > EDGE_HOLE_MAX:
+    return "no_legend"
   return ""
 
 

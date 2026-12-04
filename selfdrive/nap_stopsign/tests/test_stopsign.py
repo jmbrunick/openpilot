@@ -10,7 +10,7 @@ W, H = 1928, 1208
 CAM = PR.camera_for_width(W)
 VIEW = PR.view_from_calib(0.0, 0.0, 0.0)
 RED = (85, 128 - 6, 128 + 58)
-WHITE = (200, 128, 128)
+WHITE = (190, 128, 128)   # retro-reflective white by day; Y >= 200 reads as a lamp
 SKY = (120, 150, 106)
 
 
@@ -111,6 +111,22 @@ def test_guard_reasons():
   assert got and got[0].why in ("lamp_glow", "red_surround")
 
 
+def test_night_look_alikes_by_feature():
+  face = {"hole_top": 0.02, "hole_mid": 0.42, "hole_bot": 0.02, "red_y": 65.0, "red_v": 41.0, "red_y90": 96.0,
+          "bright": 0.0, "ring_red": 0.0, "ring_yellow": 0.0, "ring_y": 64.0, "hole": 0.32, "ring_v": 2.0}
+  assert SS.guard(face) == ""
+  # A sunlit face may blow out its letters.
+  assert SS.guard({**face, "bright": 0.05, "ring_y": 130.0, "red_v": 55.0}) == ""
+  # Brake / tail lamps at dusk: blown-out core against a dim surround.
+  assert SS.guard({**face, "bright": 0.05}) == "lamp_glow"
+  # An unlit rail-crossing lamp head or brick: red-brown, little chroma for its luma.
+  assert SS.guard({**face, "red_y": 72.0, "red_v": 27.0}) == "dull"
+  # A red panel or truck: no light legend band across the middle.
+  assert SS.guard({**face, "hole_mid": 0.05}) == "no_legend"
+  # Light gaps above and below the middle too: a grille, a lit sign box, a lamp bar.
+  assert SS.guard({**face, "hole_top": 0.3, "hole_bot": 0.25, "hole_mid": 0.6}) == "no_legend"
+
+
 def test_red_car_filling_the_view_is_not_a_sign():
   planes = blank()
   planes[0][300:560, 200:760], planes[1][300:560, 200:760], planes[2][300:560, 200:760] = RED
@@ -129,10 +145,10 @@ def test_washed_out_frame_gets_its_chroma_back():
   y, u, v = blank()
   u[:], v[:] = 128 + ((u.astype(int) - 128) // 4), 128 + ((v.astype(int) - 128) // 4)
   planes = sign_frame("stop", d=25.0, planes=(y, u, v))
-  # A dull red (V - 128 = 14) as an overcast morning reads it.
+  # A dull red (V - 128 = 14, Y 70) as an overcast morning reads it.
   y2, u2, v2 = planes
   m = (v2.astype(int) - 128) > 40
-  u2[m], v2[m] = 128 - 1, 128 + 14
+  y2[m], u2[m], v2[m] = 70, 128 - 1, 128 + 14
   assert SS.chroma_gain(u2, v2) > 2.0
   assert found((y2, u2, v2))
 
