@@ -215,6 +215,9 @@ def _apply_writer(params, ctrl: dict[str, Any], value: Any) -> None:
   if writer == "force_offroad":
     from openpilot.system.hardware.nap_force_offroad import apply_force_offroad_toggle
     apply_force_offroad_toggle(params, on, started=_onroad(params))
+  elif writer == "vision_check":
+    from openpilot.selfdrive.monitoring.nap_vision_check import apply_vision_check_toggle
+    apply_vision_check_toggle(params, on)
   elif writer == "hypermile":
     from openpilot.selfdrive.controls.lib.hypermile import apply_hypermile_toggle
     apply_hypermile_toggle(params, on)

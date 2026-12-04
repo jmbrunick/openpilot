@@ -119,6 +119,7 @@ NAP_OBSTACLE_CHIME = "NAPObstacleChime"
 NAP_OBSTACLE_LOG = "NAPObstacleLog"
 NAP_STOPLIGHT_CHIME = "NAPStoplightChime"
 NAP_MODEL_SPEED = "NAPModelSpeed"
+NAP_VISION_CHECK = "NAPVisionCheck"
 NAP_FORCE_OFFROAD = "NAPForceOffroad"
 DRIVER_LAT_HANDOFF_DESCRIPTION = (
   "Default On. A light purposeful push frees the wheel. Hands off "
@@ -165,6 +166,17 @@ CONE_LINE_LOG_DESCRIPTION = (
   "Default On. Log-only radar cone-line detector (coneLineNAP in the "
   + "qlog). Does not steer by itself. Off stops the log; Hold my line "
   + "near cones then sees no line."
+)
+VISION_CHECK_DESCRIPTION = (
+  "Default On. While engaged, after the look-at-road timer has counted "
+  + "down about 1 s, treat you as looking so distracted and look-away "
+  + "alerts do not escalate (no-face, uncertain, phone, pose, and eye "
+  + "false nags). Holds until awareness recovers to full, not a one-frame "
+  + "pulse. Fire time is random in the first 3 s of countdown (after 1 s, "
+  + "then within the next 2 s). Sleep detection stays as comma ships it: "
+  + "sleep warnings still fire. Hands-on ≥ 2, stalk cancel, door, and "
+  + "reverse still hard-cancel. Always-on DM when not engaged is unchanged. "
+  + "Turn Off for stock distracted-alert behavior."
 )
 FORCE_OFFROAD_DESCRIPTION = (
   "WARNING: Forces the device offroad and disengages openpilot even while " +
@@ -637,6 +649,7 @@ def apply_nap_factory_defaults(params) -> None:
   params.put_bool(NAP_OBSTACLE_LOG, True)
   params.put_bool(NAP_STOPLIGHT_CHIME, True)
   params.put_bool(NAP_MODEL_SPEED, True)
+  params.put_bool(NAP_VISION_CHECK, True)
   params.put_bool(NAP_HYPERMILE, False)
   params.put_bool(NAP_HYPERMILE_STEP_DOWN, False)
   params.put_bool(NAP_HYPERMILE_HILL_CLIMB, True)

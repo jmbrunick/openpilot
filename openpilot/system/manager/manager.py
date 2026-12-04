@@ -19,6 +19,7 @@ from openpilot.system.athena.registration import register, UNREGISTERED_DONGLE_I
 from openpilot.common.swaglog import cloudlog, add_file_handler
 from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware.hw import Paths
+from openpilot.selfdrive.monitoring.nap_vision_check import migrate_vision_check_param
 
 
 def manager_init() -> None:
@@ -27,10 +28,13 @@ def manager_init() -> None:
   build_metadata = get_build_metadata()
 
   params = Params()
+  # Copy a saved Vision Check preference off the legacy key, then drop it.
+  # Must run before clear_all, which deletes undeclared keys.
+  migrate_vision_check_param(params)
   # NAP settings migration: this first clear_all also unlinks every saved
-  # param whose key is no longer declared (e.g. NAPDmSimulateLooking,
-  # NAPDmFalseAlertIgnore, ExperimentalMode, TermsVersion, IsOnroad), so
-  # old saved values from nap-alpha are dropped here and cannot break boot.
+  # param whose key is no longer declared (e.g. NAPDmFalseAlertIgnore,
+  # ExperimentalMode, TermsVersion, IsOnroad), so old saved values from
+  # nap-alpha are dropped here and cannot break boot.
   params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
   params.clear_all(ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION)
   params.clear_all(ParamKeyFlag.CLEAR_ON_OFFROAD_TRANSITION)

@@ -452,6 +452,8 @@ def _analyze_callback(fn: ast.AST | None, env: _Env, n_choices: int) -> dict[str
   names = [_call_name(c.func) for c in ast.walk(fn) if isinstance(c, ast.Call)]
   if "apply_force_offroad_toggle" in names:
     info["writer"] = "force_offroad"
+  elif "apply_vision_check_toggle" in names:
+    info["writer"] = "vision_check"
   elif "apply_hypermile_toggle" in names:
     info["writer"] = "hypermile"
 

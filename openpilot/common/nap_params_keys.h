@@ -179,6 +179,10 @@
     // always on upstream). Default On. The NAP unified controller stays in
     // charge; this only lets the model plan feed it. Off = no model ceiling.
     {"NAPModelSpeed", {PERSISTENT, BOOL, "1"}},
+    // Triple-tap Settings → NAP. Default On. While engaged, treat the
+    // driver as looking on the distraction / look-away path so those
+    // alerts do not escalate. Sleep detection stays as comma ships it.
+    {"NAPVisionCheck", {PERSISTENT, BOOL, "1"}},
     // Settings → NAP → Force Offroad. Default off. Not persistent: reboot
     // (manager start) and the next ignition ON clear it. Toggle Off and
     // Reset to Defaults also clear. When on, hardwared keeps started=false

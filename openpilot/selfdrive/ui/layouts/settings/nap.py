@@ -152,7 +152,7 @@ class NAPLayout(Widget):
     self._build_speed_sign_items()
 
     # ── Section 1: Longitudinal Control ──
-    # Force Offroad / Simulate Look / False Alert Ignore live in the NAP triple-tap popup.
+    # Force Offroad / Vision Check / Cone line log live in the NAP triple-tap popup.
     self._main_items.append(section_header_item("Longitudinal Control"))
 
     self._add_toggle(

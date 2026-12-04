@@ -10,6 +10,7 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
 from openpilot.common.stat_live import RunningStatFilter
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
+from openpilot.selfdrive.monitoring.nap_vision_check import apply_vision_check
 
 AlertLevel = log.DriverMonitoringState.AlertLevel
 MonitoringPolicy = log.DriverMonitoringState.MonitoringPolicy
@@ -362,8 +363,11 @@ class DriverMonitoring:
     else:
       self.always_on_sleep_filter.reset()
 
-  def _update_events(self, driver_engaged, op_engaged, lowspeed, wrong_gear):
+  def _update_events(self, driver_engaged, op_engaged, lowspeed, wrong_gear, allow_vision_check=True):
     self.always_on_sleep_filter.update_warning(self.active_policy == MonitoringPolicy.vision)
+    # NAP Vision Check: one hook, after the stock sleep warning so sleep
+    # detection stays as comma ships it.
+    apply_vision_check(self, op_engaged, allow=allow_vision_check)
     self.alert_level = AlertLevel.none
     self.driver_interacting = driver_engaged
 
@@ -525,4 +529,5 @@ class DriverMonitoring:
       op_engaged=enabled,
       lowspeed=lowspeed,
       wrong_gear=wrong_gear,
+      allow_vision_check=not demo,
     )

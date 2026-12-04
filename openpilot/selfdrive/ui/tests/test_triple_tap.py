@@ -94,25 +94,32 @@ def test_hidden_toggles_removed_from_normal_lists():
   assert 'put_bool(NAP_FORCE_OFFROAD, False)' in defaults
   assert "NAPForceOffroadConfirmed" in defaults
   assert "NAP_DM_SIMULATE_LOOKING" not in defaults
+  assert "put_bool(NAP_VISION_CHECK, True)" in defaults
 
   assert 'BigParamControl("force offroad"' not in nap_mici
   assert "NAP_FORCE_OFFROAD" not in nap_mici
 
-  # Simulate Look / False Alert Ignore removed with the upstream DM.
+  # Vision Check is in the triple-tap popup. False Alert Ignore stays removed.
   assert "Simulate Look" not in popup
   assert "False Alert Ignore" not in popup
   assert "dm_toggles" not in popup
+  assert "Vision Check" in popup
   assert "Force Offroad" in popup
-  assert "[self._offroad_item, self._cone_log_item]" in popup
+  assert "[self._offroad_item, self._vision_check_item, self._cone_log_item]" in popup
   assert "NAP_FORCE_OFFROAD" in popup
+  assert "NAP_VISION_CHECK" in popup
   assert "apply_force_offroad_toggle" in popup
+  assert "apply_vision_check_toggle" in popup
   assert "set_enabled(ui_state.is_offroad)" not in popup
 
   assert "simulate look" not in overlay
   assert "false alert ignore" not in overlay
   assert "dm_toggles" not in overlay
+  assert "vision check" in overlay
   assert "force offroad" in overlay
   assert "NAP_FORCE_OFFROAD" in overlay
+  assert "NAP_VISION_CHECK" in overlay
+  assert "apply_vision_check_toggle" in overlay
   assert "set_enabled(ui_state.is_offroad)" not in overlay
 
   assert "TripleTapDetector" in settings

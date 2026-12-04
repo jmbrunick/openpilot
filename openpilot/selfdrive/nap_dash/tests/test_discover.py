@@ -182,6 +182,9 @@ class NAPParamKeys:
 def test_hidden_and_developer_rules():
   manifest = discover_manifest(ROOT)
   assert not any(c.get("param") in ("NAPDmSimulateLooking", "NAPDmFalseAlertIgnore") for c in manifest["controls"])
+  vision = _by_param(manifest, "NAPVisionCheck")
+  assert vision["writer"] == "vision_check"
+  assert vision["panel"] == "nap_hidden"
   offroad = _by_param(manifest, "NAPForceOffroad")
   assert offroad["writer"] == "force_offroad"
   assert offroad["lock_onroad"] is False

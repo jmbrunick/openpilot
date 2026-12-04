@@ -611,6 +611,8 @@ def test_driving_mannerisms_submenu_wires_params():
   keys = params_keys_text(root)
   assert "NAPDmSimulateLooking" not in keys
   assert "NAPDmFalseAlertIgnore" not in keys
+  assert "NAPVisionCheck" in keys
+  assert "put_bool(NAP_VISION_CHECK, True)" in defaults
   assert "DrivingMannerismsLayoutMici" in nap_mici
   assert "driving mannerisms" in nap_mici
   # Map Speed Limit submenu must stay on the main NAP list.
