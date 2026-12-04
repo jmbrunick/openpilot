@@ -29,8 +29,8 @@ def test_process_config_registers_optional_python_process():
 
 
 def test_docs_cover_hotspot_and_mannerisms():
-  docs = (ROOT / "docs-nap" / "nap-dash.md").read_text(encoding="utf-8")
-  readme = (ROOT / "docs-nap" / "README.md").read_text(encoding="utf-8")
+  docs = (ROOT.parent / "docs-nap" / "nap-dash.md").read_text(encoding="utf-8")
+  readme = (ROOT.parent / "docs-nap" / "README.md").read_text(encoding="utf-8")
   assert "http://100.99.9.1/" in docs
   assert "100.99.9.0/24" in docs
   assert "hotspot" in docs.lower()
@@ -51,7 +51,7 @@ def test_docs_cover_hotspot_and_mannerisms():
 
 def test_onroad_cpu_budget_lists_nap_dash():
   onroad = (ROOT / "selfdrive" / "test" / "test_onroad.py").read_text(encoding="utf-8")
-  assert '"selfdrive.nap_dash.server"' in onroad
+  assert '"openpilot.selfdrive.nap_dash.server"' in onroad
 
 
 def test_http_set_round_trip(monkeypatch):
@@ -253,7 +253,7 @@ def test_optional_prepare_and_dead_process_are_non_critical():
   from openpilot.system.manager.process import PythonProcess
 
   p = PythonProcess("nap_dash", "openpilot.does.not.exist.nap_dash", lambda *_a: True, optional=True)
-  p.prepare()  # must not raise / must not take down manager
+  # upstream dropped ManagerProcess.prepare() (no preimport); nothing to prepare
 
   class Dead:
     pid = 1
@@ -269,7 +269,8 @@ def test_optional_prepare_and_dead_process_are_non_critical():
 
 def test_process_not_running_alert_omits_optional_dash():
   pytest.importorskip("capnp")
-  from cereal import car, log
+  from opendbc.car.structs import car
+  from openpilot.cereal import log
   from openpilot.selfdrive.selfdrived.events import process_not_running_alert
 
   cs = car.CarState.new_message()
@@ -291,7 +292,7 @@ def test_bookmark_endpoints_offroad_and_onroad():
   out = bookmark_tap(p)
   assert out["ok"] is False and out["reason"] == "offroad"
   assert p.get("NAPBookmarkRequest") is None
-  p.bools["IsOnroad"] = True
+  p.bools["IsOffroad"] = False
   assert bookmark_tap(p)["ok"] is True
   assert p.get("NAPBookmarkRequest") is not None
   p.put("NAPBookmarkRecording", 23)

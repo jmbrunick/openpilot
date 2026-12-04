@@ -775,11 +775,11 @@ def drop_cpu_reasons(reason: str, exempt: bool) -> str:
 
 
 def calib_rpy_from_sm(sm):
-  """liveCalibration rpyCalib when calibrated, else None. Never raises."""
+  """extrinsicsCalibration rpyCalib when calibrated, else None. Never raises."""
   try:
-    if not sm.alive.get("liveCalibration", False):
+    if not sm.alive.get("extrinsicsCalibration", False):
       return None
-    lc = sm["liveCalibration"]
+    lc = sm["extrinsicsCalibration"]
     if str(lc.calStatus) != "calibrated":
       return None
     rpy = list(lc.rpyCalib)
@@ -1250,8 +1250,9 @@ def detect_if_allowed(
 
 
 def _connect_road_camera():
-  from msgq.visionipc import VisionIpcClient, VisionStreamType
-  client = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_ROAD, True)
+  from msgq.visionipc import VisionIpcClient
+  from openpilot.cereal.visionipc import VisionStreamType
+  client = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_NARROW_ROAD, True)
   return client
 
 
@@ -1506,7 +1507,7 @@ def observe_model(watch: ModelWatch, sm, now: float | None = None) -> None:
 
 
 def main():
-  from cereal import messaging
+  from openpilot.cereal import messaging
   from openpilot.common.realtime import Ratekeeper
   from openpilot.common.swaglog import cloudlog
   from openpilot.selfdrive.mapd.gps_fix import gps_sample_from_sm
@@ -1592,7 +1593,7 @@ def main():
     two_stage.TRACK_SOLO_PROPOSAL_CONF, two_stage.READS_AFTER_MPH, two_stage.STRIP_RECT,
   )
   sm = messaging.SubMaster(
-    ["gpsLocationExternal", "gpsLocation", "selfdriveState", "modelV2", "liveCalibration", "liveMapDataNAP"],
+    ["gpsLocationExternal", "gpsLocation", "selfdriveState", "modelV2", "extrinsicsCalibration", "liveMapDataNAP"],
     frequency=SM_HZ,
   )
   pm = messaging.PubMaster([SERVICE_NAME, "otherSignsNAP"])
@@ -2265,12 +2266,12 @@ def main():
                 (cand.read_box(t_fr, v_job) if cand.planned else cand.box)[3]),
               read_tid=tid, read_diag=read_diag, read_jpg=jpg,
               tracker_applied=1, reader_ran=cap_c is not None, reader_s=reader_s,
-              read_jpg_meta=None if cap_c is None else dict(
-                t=round(time.time(), 3),  # noqa: TID251
-                track_id=tid, crop=list(rect) if rect else None,
-                lat=lat if gps_ok else None, lon=lon if gps_ok else None,
-                bearing=bearing if gps_ok else None, gps_ok=bool(gps_ok),
-              ),
+              read_jpg_meta=None if cap_c is None else {
+                "t": round(time.time(), 3),  # noqa: TID251  wall-clock log stamp
+                "track_id": tid, "crop": list(rect) if rect else None,
+                "lat": lat if gps_ok else None, "lon": lon if gps_ok else None,
+                "bearing": bearing if gps_ok else None, "gps_ok": bool(gps_ok),
+              },
             )
             return signs_r, written_r, d
 

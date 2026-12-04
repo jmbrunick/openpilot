@@ -80,7 +80,7 @@ def test_read_target_is_the_box_after_this_frames_proposals():
   assert cand is not None and cand.hits >= 2
   assert abs(cand.crop_box()[0] - 1250) < 1.0
   assert cand.crop_box()[0] < stale[0] - 100
-  x, y, w, h = ts.capture_rect(cand.crop_box())
+  x, _y, w, _h = ts.capture_rect(cand.crop_box())
   assert abs((x + w / 2) - (1250 + 55 / 2)) <= 2
 
 
@@ -102,7 +102,7 @@ def test_bank_covers_a_capture_of_every_strip_corner():
 def test_subcrop_keeps_frame_coordinates():
   from openpilot.selfdrive.speedsignd.nv12 import subcrop_nv12
   bank = ts.frame_bank_rect()
-  bx, by, bw, bh = bank
+  _bx, _by, bw, bh = bank
   parent = Nv12DetectCrop(
     y=np.arange(bh * bw, dtype=np.uint8).reshape(bh, bw),
     uv=np.full((bh // 2, bw), 128, np.uint8),

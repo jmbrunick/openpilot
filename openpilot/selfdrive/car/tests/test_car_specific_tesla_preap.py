@@ -1,6 +1,6 @@
 """Tesla Pre-AP pedal calibration and authority-failure events.
 
-CarSpecificEvents must raise pedalNotCalibrated only when:
+CarEvents must raise pedalNotCalibrated only when:
   carFingerprint == TESLA_MODEL_S_PREAP  (pre-AP car)
   and not pcmCruise                      (pedal mode — we're the longitudinal actuator)
   and nap_conf.pedal_calibrated is False (calibration not trusted)
@@ -10,14 +10,16 @@ All three conditions together.
 The authority-failure regression also crosses the real controller, engagement,
 CarState publication, event-selection, and alert-definition seams.
 """
-from unittest.mock import PropertyMock, patch  # noqa: TID251
+from unittest.mock import PropertyMock, patch
 
-from cereal import car, log
+from opendbc.car.structs import car
+
+from openpilot.cereal import log
 from opendbc.can import CANPacker
 from opendbc.car import CanData
 from opendbc.car.car_helpers import interfaces
 
-from openpilot.selfdrive.car.car_specific import CarSpecificEvents
+from openpilot.selfdrive.car.car_events import CarEvents
 from openpilot.selfdrive.selfdrived.events import ET, EVENTS, pcm_disable_alert, reverse_gear_disable_alert
 
 
@@ -47,7 +49,7 @@ def _make_cs():
 
 def _run(cp, calibrated, cs=None):
   with patch(NAP_CONF_PATH, new_callable=PropertyMock, return_value=calibrated):
-    ce = CarSpecificEvents(cp)
+    ce = CarEvents(cp)
     events = ce.update(cs or _make_cs(), _make_cs(), car.CarControl.new_message())
   return events.names
 
@@ -151,7 +153,7 @@ def test_pedal_acquisition_failure_keeps_lateral_and_surfaces_alert():
     assert not public_state.pedalLongActive
     assert public_state.pedalAuthorityFailed
 
-    events = CarSpecificEvents(cp).update(public_state, _make_cs(), control)
+    events = CarEvents(cp).update(public_state, _make_cs(), control)
     assert EventName.pedalUnavailable in events.names
 
     event_types = EVENTS[EventName.pedalUnavailable]
@@ -184,7 +186,7 @@ def _blinker_cs(*, enabled=True, left=True, stalk=1, steering_disengage=False):
 def test_preap_blinker_held_high_torque_does_not_add_pcm_disable():
   """Keep cruiseEnabled and the HUD stays off. Pedal and no-pedal both pcm_enable."""
   for pcm_cruise, op_long in ((True, False), (False, True)):
-    cse = CarSpecificEvents(_make_cp(pcm_cruise=pcm_cruise, op_long=op_long))
+    cse = CarEvents(_make_cp(pcm_cruise=pcm_cruise, op_long=op_long))
     prev = _blinker_cs(enabled=True, steering_disengage=False)
     for _ in range(50):
       cs = _blinker_cs(enabled=True, steering_disengage=False)
@@ -200,7 +202,7 @@ def test_preap_blinker_held_high_torque_does_not_add_pcm_disable():
 
 def test_preap_pcm_disable_still_fires_when_cruise_already_off():
   """Do not hide the HUD after the FSM has already dropped cruise."""
-  cse = CarSpecificEvents(_make_cp(pcm_cruise=True, op_long=False))
+  cse = CarEvents(_make_cp(pcm_cruise=True, op_long=False))
   events = cse.update(
     _blinker_cs(enabled=False, steering_disengage=True),
     _blinker_cs(enabled=True, steering_disengage=False),
@@ -213,7 +215,7 @@ def test_reverse_user_disables_and_blocks_entry():
   assert ET.USER_DISABLE in EVENTS[EventName.reverseGear]
   assert ET.NO_ENTRY in EVENTS[EventName.reverseGear]
   assert EVENTS[EventName.reverseGear][ET.USER_DISABLE] is reverse_gear_disable_alert
-  cse = CarSpecificEvents(_make_cp())
+  cse = CarEvents(_make_cp())
   prev = _make_cs()
   prev.cruiseState.enabled = True
   prev.gearShifter = "drive"
@@ -235,7 +237,7 @@ def test_drive_after_reverse_rising_edge_can_pcm_enable():
   No leftover reverseGear / controlsMismatch. The FSM must have dropped
   cruiseEnabled during reverse so this rising edge exists.
   """
-  cse = CarSpecificEvents(_make_cp())
+  cse = CarEvents(_make_cp())
   reverse = _make_cs()
   reverse.cruiseState.enabled = False
   reverse.gearShifter = "reverse"

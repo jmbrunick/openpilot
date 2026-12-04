@@ -4,9 +4,10 @@ import os
 import time
 import threading
 
-import cereal.messaging as messaging
+import openpilot.cereal.messaging as messaging
 
-from cereal import car, log
+from openpilot.cereal import log
+from opendbc.car.structs import car
 
 from opendbc.car.common.conversions import Conversions as CV
 from openpilot.common.params import Params
@@ -211,8 +212,8 @@ class Car:
     # polled here). Do not subscribe to controlsState: that 100 Hz socket
     # pinned card/controlsd/selfdrived and dropped controlsd below 100 Hz.
     self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents', 'liveMapDataNAP', 'radarState',
-                                   'livePose'])
-    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'liveTracks'])
+                                   'deviceMotion'])
+    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'radarTracks'])
 
     self.can_rcv_cum_timeout_counter = 0
 
@@ -251,6 +252,7 @@ class Car:
       # continue onto next fingerprinting step in pandad
       self.params.put_bool("FirmwareQueryDone", True, block=True)
     else:
+      assert RI is not None
       self.CI, self.CP = CI, CI.CP
       self.RI = RI
 
@@ -307,7 +309,7 @@ class Car:
     self._refresh_map_speed_params()
 
     self.is_metric = self.params.get_bool("IsMetric")
-    self.experimental_mode = self.params.get_bool("ExperimentalMode")
+    self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
 
     # card is driven by can recv, expected at 100Hz
     self.rk = Ratekeeper(100, print_delay_threshold=None)
@@ -401,7 +403,7 @@ class Car:
         self.v_cruise_helper.update_v_cruise(CS, self.sm['carControl'].enabled, self.is_metric)
         if self.sm['carControl'].enabled and not self.CC_prev.enabled:
           # Use CarState w/ buttons from the step selfdrived enables on
-          self.v_cruise_helper.initialize_v_cruise(self.CS_prev, self.experimental_mode)
+          self.v_cruise_helper.initialize_v_cruise(self.CS_prev, self.initial_cruise_speed)
       else:
         self._update_preap_map_cruise(CS)
     except Exception:
@@ -409,7 +411,7 @@ class Car:
       cloudlog.exception("Pre-AP software cruise target update failed, falling back to VCruiseHelper default")
       self.v_cruise_helper.update_v_cruise(CS, self.sm['carControl'].enabled, self.is_metric)
       if self.sm['carControl'].enabled and not self.CC_prev.enabled:
-        self.v_cruise_helper.initialize_v_cruise(self.CS_prev, self.experimental_mode)
+        self.v_cruise_helper.initialize_v_cruise(self.CS_prev, self.initial_cruise_speed)
 
     # TODO: mirror the carState.cruiseState struct?
     CS.vCruise = float(self.v_cruise_helper.v_cruise_kph)
@@ -687,19 +689,19 @@ class Car:
     self.v_cruise_helper.v_cruise_cluster_kph = preap_v_cruise_kph
 
   def _curve_cornering(self) -> tuple[float | None, float | None]:
-    """Vehicle-model curvature, else livePose yaw rate. None if not yet valid.
+    """Vehicle-model curvature, else deviceMotion yaw rate. None if not yet valid.
 
     controlsd publishes the learned-ratio / angle-offset curvature on
     carControl.currentCurvature (the same value as controlsState.curvature).
     card already receives carControl, so this is a field read, not another
-    100 Hz poll. livePose stays the low-rate yaw fallback only.
+    100 Hz poll. deviceMotion stays the low-rate yaw fallback only.
     """
     curvature = None
     yaw_rate = None
     if self.sm.valid.get('carControl', False):
       curvature = float(self.sm['carControl'].currentCurvature)
-    if self.sm.valid.get('livePose', False):
-      av = self.sm['livePose'].angularVelocityDevice
+    if self.sm.valid.get('deviceMotion', False):
+      av = self.sm['deviceMotion'].angularVelocityDevice
       if bool(getattr(av, 'valid', False)):
         yaw_rate = float(av.z)
     return curvature, yaw_rate
@@ -780,7 +782,7 @@ class Car:
     """
     has_lead = bool(
       self.sm.valid.get("radarState", False)
-      and getattr(self.sm["radarState"].leadOne, "status", False)
+      and getattr(self.sm["radarState"].leadOne, "present", False)
     )
     soft_long = bool(getattr(CS, "enableLongControl", False))
     prev_raw = None
@@ -887,10 +889,11 @@ class Car:
       note_published_car_state(cs_send.carState)
 
     if RD is not None:
-      tracks_msg = messaging.new_message('liveTracks')
-      tracks_msg.valid = not any(RD.errors.to_dict().values())
-      tracks_msg.liveTracks = RD
-      self.pm.send('liveTracks', tracks_msg)
+      tracks_msg = messaging.new_message('radarTracks')
+      # only CAN errors are invalid like carState, selfdrived handles the radar's own errors
+      tracks_msg.valid = not RD.errors.canError
+      tracks_msg.radarTracks = RD
+      self.pm.send('radarTracks', tracks_msg)
 
   def _preap_lat_yield_flag(self, CC: car.CarControl):
     """Host-only 0x561. Widens yield-not-disengage. Never an actuation bit.
@@ -1005,8 +1008,8 @@ class Car:
   def params_thread(self, evt):
     while not evt.is_set():
       self.is_metric = self.params.get_bool("IsMetric")
-      self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
       self._refresh_map_speed_params()
+      self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
       time.sleep(0.1)
 
   def card_thread(self):

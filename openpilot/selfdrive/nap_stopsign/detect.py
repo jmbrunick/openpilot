@@ -114,7 +114,7 @@ def _cells(mask: np.ndarray) -> np.ndarray:
 
 def _boxes(on: np.ndarray) -> list[tuple[int, int, int, int]]:
   """Bounding boxes (r0, r1, c0, c1) of 8-connected cell components, by row-run merging."""
-  h, w = on.shape
+  h, _w = on.shape
   parent: list[int] = []
 
   def find(a):

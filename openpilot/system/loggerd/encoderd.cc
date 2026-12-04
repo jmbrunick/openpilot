@@ -1,9 +1,16 @@
 #include <cassert>
+#ifdef __COMMA_HARDWARE__
+#include <exception>
+#include <stdexcept>
+#endif
 
+#ifdef __COMMA_HARDWARE__
+#include "system/loggerd/clip_encoder.h"
+#endif
 #include "system/loggerd/loggerd.h"
 #include "system/loggerd/encoder/jpeg_encoder.h"
 
-#ifdef __TICI__
+#ifdef __COMMA_HARDWARE__
 #include "system/loggerd/encoder/v4l_encoder.h"
 #define Encoder V4LEncoder
 #else
@@ -44,14 +51,30 @@ bool sync_encoders(EncoderdState *s, VisionStreamType cam_type, uint32_t frame_i
   }
 }
 
+void encoder_set_bitrate(std::unique_ptr<Encoder> &e) {
+  static Params params;
+  std::string val = params.get("LivestreamEncoderBitrate");
+  if (val.empty()) return;
+  int bitrate = std::stoi(val);
+  e->set_bitrate(bitrate);
+}
+
+void encoder_request_keyframe(std::unique_ptr<Encoder> &e) {
+  static Params params;
+  if (!params.getBool("LivestreamRequestKeyframe")) return;
+  e->request_keyframe();
+}
 
 void encoder_thread(EncoderdState *s, const LogCameraInfo &cam_info) {
   util::set_thread_name(cam_info.thread_name);
 
   std::vector<std::unique_ptr<Encoder>> encoders;
+
   VisionIpcClient vipc_client = VisionIpcClient("camerad", cam_info.stream_type, false);
 
   std::unique_ptr<JpegEncoder> jpeg_encoder;
+
+  const bool live = std::all_of(cam_info.encoder_infos.begin(), cam_info.encoder_infos.end(), [](auto &e) { return e.is_live; });
 
   int cur_seg = 0;
   while (!do_exit) {
@@ -78,6 +101,8 @@ void encoder_thread(EncoderdState *s, const LogCameraInfo &cam_info) {
     }
 
     bool lagging = false;
+    bool subscribed = false;
+    int frames_waited = 0;
     while (!do_exit) {
       VisionIpcBufExtra extra;
       VisionBuf* buf = vipc_client.recv(&extra);
@@ -93,14 +118,21 @@ void encoder_thread(EncoderdState *s, const LogCameraInfo &cam_info) {
       }
       lagging = false;
 
-      if (!sync_encoders(s, cam_info.stream_type, extra.frame_id)) {
+      // creating our publishers kicked out any subscriber that was already connected (loggerd), and they lose
+      // everything we send until they reconnect, like the first keyframe. so wait for them, but not forever
+      if (!live && !subscribed) {
+        subscribed = std::all_of(encoders.begin(), encoders.end(), [](auto &e) { return e->subscribed(); }) || ++frames_waited > MAIN_FPS * 2;
+        if (!subscribed) continue;
+      }
+
+      if (!live && !sync_encoders(s, cam_info.stream_type, extra.frame_id)) {
         continue;
       }
       if (do_exit) break;
 
       // do rotation if required
       const int frames_per_seg = SEGMENT_LENGTH * MAIN_FPS;
-      if (cur_seg >= 0 && extra.frame_id >= ((cur_seg + 1) * frames_per_seg) + s->start_frame_id) {
+      if (!live && extra.frame_id >= ((cur_seg + 1) * frames_per_seg) + s->start_frame_id) {
         for (auto &e : encoders) {
           e->encoder_close();
           e->encoder_open();
@@ -110,6 +142,11 @@ void encoder_thread(EncoderdState *s, const LogCameraInfo &cam_info) {
 
       // encode a frame
       for (int i = 0; i < encoders.size(); ++i) {
+        if (cam_info.encoder_infos[i].is_live) {
+          encoder_set_bitrate(encoders[i]);
+          encoder_request_keyframe(encoders[i]);
+        }
+
         int out_id = encoders[i]->encode_frame(buf, &extra);
 
         if (out_id == -1) {
@@ -152,6 +189,37 @@ void encoderd_thread(const LogCameraInfo (&cameras)[N]) {
 }
 
 int main(int argc, char* argv[]) {
+#ifdef __COMMA_HARDWARE__
+  if (argc > 1 && std::string(argv[1]) == "--clip") {
+    if (argc < 6) {
+      fprintf(stderr, "usage: encoderd --clip OUTPUT START DURATION [--bitrate BPS] [--speedup N] "
+                      "[--metadata JSON] SEGMENT [SEGMENT ...]\n");
+      return 2;
+    }
+    try {
+      int bitrate = 5'000'000;
+      int speedup = 1;
+      std::string metadata;
+      int input_arg = 5;
+      while (input_arg < argc && std::string(argv[input_arg]).rfind("--", 0) == 0) {
+        const std::string option = argv[input_arg++];
+        if (option == "--") break;
+        if (input_arg == argc) throw std::invalid_argument("missing clip option value");
+        if (option == "--bitrate") bitrate = std::stoi(argv[input_arg++]);
+        else if (option == "--speedup") speedup = std::stoi(argv[input_arg++]);
+        else if (option == "--metadata") metadata = argv[input_arg++];
+        else throw std::invalid_argument("unknown clip option: " + option);
+      }
+      if (input_arg == argc) throw std::invalid_argument("missing clip input");
+      std::vector<std::string> inputs(argv + input_arg, argv + argc);
+      return encode_clip(inputs, argv[2], std::stod(argv[3]), std::stod(argv[4]),
+                         bitrate, speedup, metadata);
+    } catch (const std::exception &e) {
+      fprintf(stderr, "clip encoding failed: %s\n", e.what());
+      return 1;
+    }
+  }
+#endif
   if (!Hardware::PC()) {
     int ret;
     ret = util::set_realtime_priority(52);

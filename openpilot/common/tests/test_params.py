@@ -1,13 +1,13 @@
-import pytest
 import datetime
 import os
 import threading
 import time
 import uuid
 
+from openpilot.common.test import OpenpilotTestCase
 from openpilot.common.params import Params, ParamKeyFlag, UnknownKeyName
 
-class TestParams:
+class TestParams(OpenpilotTestCase):
   def setup_method(self):
     self.params = Params()
 
@@ -50,17 +50,22 @@ class TestParams:
     assert self.params.get("CarParams", block=True) == b"test"
 
   def test_params_unknown_key_fails(self):
-    with pytest.raises(UnknownKeyName):
+    with self.assertRaises(UnknownKeyName):
       self.params.get("swag")
 
-    with pytest.raises(UnknownKeyName):
+    with self.assertRaises(UnknownKeyName):
       self.params.get_bool("swag")
 
-    with pytest.raises(UnknownKeyName):
+    with self.assertRaises(UnknownKeyName):
       self.params.put("swag", "abc", block=True)
 
-    with pytest.raises(UnknownKeyName):
+    with self.assertRaises(UnknownKeyName):
       self.params.put_bool("swag", True, block=True)
+
+    with self.assertRaises(UnknownKeyName):
+      self.params.put(b"DongleId\0suffix", "abc", block=True)
+
+    assert self.params.get_param_path(b"key\0suffix").endswith("/key\0suffix")
 
   def test_remove_not_there(self):
     assert self.params.get("CarParams") is None
@@ -112,14 +117,14 @@ class TestParams:
   def test_params_default_value(self):
     self.params.remove("LanguageSetting")
     self.params.remove("LongitudinalPersonality")
-    self.params.remove("LiveParameters")
+    self.params.remove("LiveParametersV2")
 
     assert self.params.get("LanguageSetting") is None
     assert self.params.get("LanguageSetting", return_default=False) is None
     assert isinstance(self.params.get("LanguageSetting", return_default=True), str)
     assert isinstance(self.params.get("LongitudinalPersonality", return_default=True), int)
-    assert self.params.get("LiveParameters") is None
-    assert self.params.get("LiveParameters", return_default=True) is None
+    assert self.params.get("LiveParametersV2") is None
+    assert self.params.get("LiveParametersV2", return_default=True) is None
 
   def test_params_get_type(self):
     # json
@@ -145,9 +150,8 @@ def test_nap_wiper_rain_status_key_survives_onroad_for_qlog():
   # loggerd copies Params into qlog InitData at route start. Unknown keys
   # fail put silently; CLEAR_ON_ONROAD would wipe this before that snapshot.
   import re
-  from openpilot.common.basedir import BASEDIR
   from openpilot.common.nap_params import params_keys_text
-  src = params_keys_text(BASEDIR)
+  src = params_keys_text()
   m = re.search(r'\{\s*"NAPWiperRainStatus"\s*,\s*\{([^}]+)\}', src)
   assert m, "NAPWiperRainStatus missing from params_keys.h"
   attrs = m.group(1)

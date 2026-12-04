@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from cereal import log
+from openpilot.cereal import log
 from opendbc.car.tesla.preap.carstate import HANDS_ON_DISENGAGE_LEVEL
 from opendbc.car.tesla.values import STEER_THRESHOLD
 from openpilot.selfdrive.controls.lib.blinker_lateral_pause import (
@@ -1077,11 +1077,11 @@ def test_yield_frees_eps_like_blinker_pause():
   assert not lat_active_after_handoff(False, out.yielded)
   cs = (Path(__file__).resolve().parents[4] / "selfdrive/controls/controlsd.py").read_text()
   assert "lat_active_after_handoff" in cs
-  tesla_cc = (Path(__file__).resolve().parents[4] /
+  tesla_cc = (Path(__file__).resolve().parents[5] /
               "opendbc_repo/opendbc/car/tesla/carcontroller.py").read_text()
   assert "lat_active = CC.latActive" in tesla_cc
   assert "create_steering_control" in tesla_cc
-  tesla_can = (Path(__file__).resolve().parents[4] /
+  tesla_can = (Path(__file__).resolve().parents[5] /
                "opendbc_repo/opendbc/car/tesla/teslacan_legacy.py").read_text()
   assert "DAS_steeringControlType" in tesla_can
   assert "1 if enabled else 0" in tesla_can

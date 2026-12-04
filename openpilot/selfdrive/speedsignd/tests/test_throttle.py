@@ -455,11 +455,11 @@ def test_cpu_share_meter_and_budget():
 
 
 def _sched(**kwargs):
-  base = dict(
-    now=10.0, infer_s=0.627, period_s=1.0, budget_s=0.100, cap_s=0.0, backoff_s=0.0,
-    sign_like=False, window_used=0, window_count=2, burst_left=0, burst_window=0,
-    burst_cluster_s=0.0, spans=[],
-  )
+  base = {
+    "now": 10.0, "infer_s": 0.627, "period_s": 1.0, "budget_s": 0.100, "cap_s": 0.0, "backoff_s": 0.0,
+    "sign_like": False, "window_used": 0, "window_count": 2, "burst_left": 0, "burst_window": 0,
+    "burst_cluster_s": 0.0, "spans": [],
+  }
   base.update(kwargs)
   return schedule_after_read(**base)
 

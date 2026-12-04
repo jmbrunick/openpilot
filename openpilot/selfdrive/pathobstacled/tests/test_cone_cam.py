@@ -28,6 +28,7 @@ import pytest
 
 from openpilot.selfdrive.pathobstacled import cone_cam as cc
 from openpilot.selfdrive.pathobstacled.pathobstacled import _IdleSched as _REAL_IDLE
+import itertools
 
 FIX = Path(__file__).resolve().parent / "cone_frames"
 TOP = 760
@@ -203,7 +204,7 @@ def test_on_cone_logs_at_most_2hz_and_confirms():
       events.append((t, ev))
     t += 0.05
   assert 3 <= len(events) <= 5
-  gaps = [b[0] - a[0] for a, b in zip(events, events[1:], strict=False)]
+  gaps = [b[0] - a[0] for a, b in itertools.pairwise(events)]
   assert min(gaps) >= 0.5 - 1e-6
   assert all(ev["side"] == 1 and ev["radar_count"] == 4 for _, ev in events)
   assert any(ev["confirmed"] and ev["n_hits"] >= 2 for _, ev in events)

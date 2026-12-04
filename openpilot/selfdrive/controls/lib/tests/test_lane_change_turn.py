@@ -1,6 +1,6 @@
 """Tip into a turn lane, then turn at the intersection mid-change.
 
-Harness: card (CarSpecificEvents, Pre-AP) + the controlsd lane-change
+Harness: card (CarEvents, Pre-AP) + the controlsd lane-change
 pieces (TippedLaneChangeTorque, LaneChangeTurnHold, BlinkerLateralHold,
 DriverLateralHandoff with soft-lat On) at 100 Hz, DesireHelper with a
 modelV2-like lane model at 20 Hz. Lamps follow CC.leftBlinker /
@@ -11,10 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from cereal import car, log
+from opendbc.car.structs import car
 
+from openpilot.cereal import log
 from openpilot.common.constants import CV
-from openpilot.selfdrive.car.car_specific import CarSpecificEvents
+from openpilot.selfdrive.car.car_events import CarEvents
 from openpilot.selfdrive.controls.lib.blinker_lateral_pause import (
   BlinkerLateralHold,
   lat_active_with_blinker_pause,
@@ -206,7 +207,7 @@ def _cp():
 
 class Sim:
   def __init__(self, v=V_APPROACH):
-    self.cse = CarSpecificEvents(_cp())
+    self.cse = CarEvents(_cp())
     self.dh = DesireHelper()
     self.lct = TippedLaneChangeTorque()
     self.turn = LaneChangeTurnHold()
@@ -522,8 +523,8 @@ def test_blinker_hold_never_flashes_forever(how):
 
 def test_turn_hold_unit_exit_needs_the_hold_time():
   h = LaneChangeTurnHold()
-  kw = dict(lc_state=LaneChangeState.laneChangeStarting, lc_direction=2, torque_nm=-1.0,
-            lat_active=False, v_ego=V_APPROACH, stalk_state=0, engaged=True, dt=DT)
+  kw = {"lc_state": LaneChangeState.laneChangeStarting, "lc_direction": 2, "torque_nm": -1.0,
+            "lat_active": False, "v_ego": V_APPROACH, "stalk_state": 0, "engaged": True, "dt": DT}
   assert h.update(steering_angle_deg=-90.0, **kw) == 2
   kw["lc_state"] = LaneChangeState.off
   for _ in range(int(TURN_EXIT_HOLD_S / DT) - 5):

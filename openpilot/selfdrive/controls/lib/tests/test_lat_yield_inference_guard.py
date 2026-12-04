@@ -36,9 +36,9 @@ from openpilot.selfdrive.controls.lib.driver_lateral_handoff import (
 )
 
 REPO = Path(__file__).resolve().parents[4]
-HEADER = REPO / "opendbc_repo/opendbc/safety/modes/tesla_preap_latyield.h"
-CARCONTROLLER = REPO / "opendbc_repo/opendbc/car/tesla/carcontroller.py"
-LAT_YIELD_PY = REPO / "opendbc_repo/opendbc/car/tesla/preap/lat_yield.py"
+HEADER = REPO.parent / "opendbc_repo/opendbc/safety/modes/tesla_preap_latyield.h"
+CARCONTROLLER = REPO.parent / "opendbc_repo/opendbc/car/tesla/carcontroller.py"
+LAT_YIELD_PY = REPO.parent / "opendbc_repo/opendbc/car/tesla/preap/lat_yield.py"
 HANDOFF_PY = REPO / "selfdrive/controls/lib/driver_lateral_handoff.py"
 
 UPDATE_FIRST = " ".join((

@@ -476,7 +476,7 @@ def test_map_speed_submenu_wires_params():
       assert key in src
     assert "NAPMapSpeedAccel" not in src
   content = (root / "selfdrive/ui/layouts/settings/nap_content.py").read_text()
-  docs = (root / "docs-nap/map-speed.md").read_text()
+  docs = (root.parent / "docs-nap/map-speed.md").read_text()
   assert "self._scroller.add_widgets" in mici
   assert "Acceleration" not in tici
   assert "acceleration" not in mici
@@ -665,7 +665,7 @@ def test_planner_and_mpc_keep_radar_after_map_cap():
   assert "min(float(output_a_target), a_up)" not in planner_src
   assert "map_climb_replaces_mpc" in planner_src
   assert "has_valid_lead" in planner_src
-  assert "leadOne.status" in planner_src
+  assert "leadOne.present" in planner_src
   mapd = (root / "selfdrive/mapd/mapd.py").read_text()
   osm = (root / "selfdrive/mapd/osm_db.py").read_text()
   constants = (root / "selfdrive/mapd/constants.py").read_text()
@@ -896,7 +896,7 @@ def test_follow_posted_5mph_drop_is_not_a_stalk_step():
   from openpilot.selfdrive.mapd.map_speed_policy import MapCruiseHold, decide_map_cruise, MODE_FOLLOW
   h = MapCruiseHold()
   k60, k55 = 60 * CV.MPH_TO_KPH, 55 * CV.MPH_TO_KPH
-  kw = dict(engaged=True, mode=MODE_FOLLOW, raw_kph=k60, now=0.0, traveled_kph=k60, long_active=True)
+  kw = {"engaged": True, "mode": MODE_FOLLOW, "raw_kph": k60, "now": 0.0, "traveled_kph": k60, "long_active": True}
   decide_map_cruise(h, posted_kph=k60, engage_rising=True, **kw)
   decide_map_cruise(h, posted_kph=k60, engage_rising=False, **kw)
   d = decide_map_cruise(h, posted_kph=k55, engage_rising=False, **kw)

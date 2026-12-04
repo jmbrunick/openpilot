@@ -91,7 +91,7 @@ def test_check_bumps_version_only_on_change(watch):
 
 
 def test_stream_sends_state_on_connect_then_each_change(watch, httpd):
-  w, box = watch
+  _w, box = watch
   s, f, status, headers = _open_stream(httpd)
   try:
     assert b" 200 " in status

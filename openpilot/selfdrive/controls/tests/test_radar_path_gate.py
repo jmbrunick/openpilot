@@ -33,7 +33,7 @@ ROUNDABOUT_ENTRANT_DREL = ROUNDABOUT_EXIT_X_M - RADAR_TO_CAMERA_M
 
 
 def radar(d_rel=40.0, y_rel=0.0, v_rel=0.0, v_lead=None):
-  kw = dict(dRel=d_rel, yRel=y_rel, vRel=v_rel)
+  kw = {"dRel": d_rel, "yRel": y_rel, "vRel": v_rel}
   if v_lead is not None:
     kw["vLead"] = v_lead
   return SimpleNamespace(**kw)

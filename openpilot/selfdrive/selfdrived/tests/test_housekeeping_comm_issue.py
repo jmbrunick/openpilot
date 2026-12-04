@@ -28,8 +28,8 @@ DRIVING_SERVICES = (
   "carControl",
   "carOutput",
   "longitudinalPlan",
-  "livePose",
-  "liveCalibration",
+  "deviceMotion",
+  "extrinsicsCalibration",
 )
 
 
@@ -141,7 +141,7 @@ def test_other_services_timeouts_unchanged():
   # Replay fixtures and the obstacle-chime wiring both grep these literals.
   selfd = (ROOT / "selfdrive" / "selfdrived" / "selfdrived.py").read_text()
   assert "['alertDebug', 'lateralManeuverPlan', 'pathObstacleNAP', 'pathObstacleVisionNAP']" in selfd
-  assert "ignore += ['roadCameraState', 'wideRoadCameraState', 'driverCameraState', 'managerState']" in selfd
+  assert "ignore += ['narrowRoadCameraState', 'wideRoadCameraState', 'cabinCameraState', 'managerState']" in selfd
   assert "ignore += list(HOUSEKEEPING_SERVICES)" in selfd
 
   # Strict failure of any remaining service still raises, at that service's own window.

@@ -281,7 +281,7 @@ def build_chain(way_id: int, from_s: float, d: int, coords, db, max_m: float = C
     spans = [[int(way_id), 0.0, from_s, from_s, 0.0]]
     acc, end = from_s, coords[0]
   if acc >= max_m:
-    s0, s1, a0, a1 = spans[0][1:]
+    s0, s1, _a0, _a1 = spans[0][1:]
     spans[0] = ([way_id, s0, s0 + max_m, 0.0, max_m] if d > 0 else [way_id, s1 - max_m, s1, max_m, 0.0])
     return spans
   info = db.way_info(int(way_id)) if db is not None and hasattr(db, "way_info") else None
@@ -642,7 +642,7 @@ class SpeedOverrides:
 
   def add(self, way_id: int, heading: float, conf: dict, road: str = "", now: float | None = None,
           coords=None, db=None) -> dict:
-    now = time.time() if now is None else now  # noqa: TID251  wall clock in the stored row
+    now = time.time() if now is None else now  # noqa: TID251  wall-clock expiry
     from_s, d = self.span(heading, conf, coords)
     read_pt = (conf.get("lat"), conf.get("lon"))
     sign_pt = read_pt

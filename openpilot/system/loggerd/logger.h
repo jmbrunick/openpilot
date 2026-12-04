@@ -4,9 +4,9 @@
 #include <memory>
 #include <string>
 
-#include "cereal/messaging/messaging.h"
+#include "openpilot/cereal/messaging/messaging.h"
 #include "common/util.h"
-#include "system/hardware/hw.h"
+#include "common/hardware/hw.h"
 #include "system/loggerd/zstd_writer.h"
 
 constexpr int LOG_COMPRESSION_LEVEL = 10;
@@ -34,4 +34,3 @@ protected:
 
 kj::Array<capnp::word> logger_build_init_data(bool route_log = false);
 std::string logger_get_identifier(std::string key);
-std::string zstd_decompress(const std::string &in);

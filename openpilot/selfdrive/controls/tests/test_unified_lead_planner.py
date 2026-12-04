@@ -12,7 +12,9 @@ import time
 import numpy as np
 import pytest
 
-from cereal import car, log, messaging
+from opendbc.car.structs import car
+
+from openpilot.cereal import log, messaging
 from opendbc.car.tesla.preap.constants import PEDAL_LONG_K_BP, PEDAL_LONG_KI_V, PEDAL_LONG_KP_V
 from openpilot.common.constants import CV
 from openpilot.common.swaglog import cloudlog
@@ -49,6 +51,7 @@ class _MutablePlannerParams:
     self.city = nap_follow_dist
     self.hwy = nap_follow_dist
     self.migrated = True
+    self.model_speed = False
     self.curve_follow = 1
     self.sight_cap = 1
 
@@ -86,6 +89,8 @@ class _MutablePlannerParams:
       return True
     if key == "NAPFollowDistanceSplitMigrated":
       return self.migrated
+    if key == "NAPModelSpeed":
+      return self.model_speed
     raise AssertionError(key)
 
   def put_bool(self, key, value):
@@ -144,7 +149,7 @@ def _make_planner_inputs(speed_mps):
   selfdrive = messaging.new_message("selfdriveState").selfdriveState
   car_state = messaging.new_message("carState").carState
   car_control = messaging.new_message("carControl").carControl
-  live_parameters = messaging.new_message("liveParameters").liveParameters
+  live_parameters = messaging.new_message("vehicleParameters").vehicleParameters
   model = messaging.new_message("modelV2").modelV2
 
   controls.longControlState = LongCtrlState.pid
@@ -164,7 +169,7 @@ def _make_planner_inputs(speed_mps):
     "selfdriveState": selfdrive,
     "carState": car_state,
     "carControl": car_control,
-    "liveParameters": live_parameters,
+    "vehicleParameters": live_parameters,
     "modelV2": model,
   })
 
@@ -181,7 +186,7 @@ def _planner(v_ego, *, nap_follow_dist=2, accel=-3.5):
 
 def _own_lead(inputs, d_rel, v_lead, a_lead=0.0, y_rel=0.0, track=1):
   lead = inputs["radarState"].leadOne
-  lead.status = True
+  lead.present = True
   lead.dRel = float(d_rel)
   lead.vLead = float(v_lead)
   lead.aLeadK = float(a_lead)
@@ -292,7 +297,7 @@ def test_no_lead_keeps_the_lead_free_command(monkeypatch):
   planner, inputs, _ = _planner(v_ego, accel=0.40)
   captured = _capture_lead_free(monkeypatch, planner)
   _run(planner, inputs, 10)
-  assert inputs["radarState"].leadOne.status is False
+  assert inputs["radarState"].leadOne.present is False
   assert float(planner.output_a_target) == pytest.approx(captured[-1], abs=1e-9)
   assert float(planner.output_a_target) > 0.1
   assert float(planner.unified_a_target) == pytest.approx(0.0, abs=1e-9)
@@ -465,6 +470,7 @@ from openpilot.selfdrive.controls.lib.approach_accel_trim import (
   TRIM_MIN_MS2,
   TRIM_RATE_MS3,
 )
+import itertools
 
 TRIM_DT = 0.05
 
@@ -485,7 +491,7 @@ def _trim_run(trim, seconds, *, excess=0.3, cmd=-0.2, v_ego=23.5, v_lead=22.0, g
 
 
 def test_trim_no_lead_or_not_closing_is_zero():
-  for kw in (dict(gap=None), dict(v_lead=24.0), dict(v_lead=23.5)):
+  for kw in ({"gap": None}, {"v_lead": 24.0}, {"v_lead": 23.5}):
     tr = ApproachAccelTrim(TRIM_DT)
     assert max(abs(x) for x in _trim_run(tr, 10.0, **kw)) == 0.0
 
@@ -502,7 +508,7 @@ def test_trim_closing_with_excess_accel_trims_bounded_and_smooth():
   assert min(out) >= TRIM_MIN_MS2 - 1e-9
   assert max(out) <= 0.0
   assert out[int(6.0 / TRIM_DT)] <= -0.15  # acts inside an approach, not after it
-  steps = [abs(b - a) for a, b in zip(out, out[1:], strict=False)]
+  steps = [abs(b - a) for a, b in itertools.pairwise(out)]
   assert max(steps) <= TRIM_RATE_MS3 * TRIM_DT + 1e-9
 
 

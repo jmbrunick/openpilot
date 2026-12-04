@@ -33,8 +33,7 @@ becomes turn mode on a turn, and otherwise also ends once back above
 ``HOLD_RESUME_SPEED`` (25 mph), plus the exits above.
 """
 
-from cereal import log
-
+from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.selfdrive.controls.lib.lane_change_nudge import SOFT_YIELD_TRIGGER_NM
 

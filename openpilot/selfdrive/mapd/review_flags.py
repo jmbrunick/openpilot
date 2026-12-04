@@ -112,7 +112,7 @@ class SegmentClock:
   def _root(self) -> str | None:
     if self.root is None:
       try:
-        from openpilot.system.hardware.hw import Paths
+        from openpilot.common.hardware.hw import Paths
         self.root = Paths.log_root()
       except Exception:
         return None

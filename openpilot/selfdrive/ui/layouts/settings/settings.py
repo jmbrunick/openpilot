@@ -1,6 +1,6 @@
 import time
-import pyray as rl
-from dataclasses import dataclass
+import raylib_nb as rl
+from dataclasses import dataclass, field
 from enum import IntEnum
 from collections.abc import Callable
 from openpilot.selfdrive.ui.layouts.settings.developer import DeveloperLayout
@@ -48,7 +48,7 @@ class PanelType(IntEnum):
 class PanelInfo:
   name: str
   instance: Widget
-  button_rect: rl.Rectangle = rl.Rectangle(0, 0, 0, 0)
+  button_rect: rl.Rectangle = field(default_factory=lambda: rl.Rectangle(0, 0, 0, 0))
 
 
 class SettingsLayout(Widget):
@@ -165,7 +165,7 @@ class SettingsLayout(Widget):
 
   def _handle_mouse_release(self, mouse_pos: MousePos) -> None:
     # Check close button
-    if rl.check_collision_point_rec(mouse_pos, self._close_btn_rect):
+    if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self._close_btn_rect):
       self._dismiss_hidden_popup()
       if self._close_callback:
         self._close_callback()
@@ -173,7 +173,7 @@ class SettingsLayout(Widget):
 
     # Check navigation buttons
     for panel_type, panel_info in self._panels.items():
-      if rl.check_collision_point_rec(mouse_pos, panel_info.button_rect):
+      if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), panel_info.button_rect):
         if panel_type == PanelType.NAP:
           self._on_nap_sidebar_tap()
         else:

@@ -1,4 +1,4 @@
-from cereal import log
+from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.selfdrive.controls.lib.desire_helper import (
   DesireHelper,

@@ -235,9 +235,9 @@ def test_vehicle_points_cover_both_model_leads_and_both_radar_leads():
   ]
   leads_v2 = [SimpleNamespace(prob=0.80, xyva=[50.0, -1.0, 12.0, 0.0])]
   radar = [
-    SimpleNamespace(status=True, dRel=22.0 - 1.52, yRel=-0.4, radarTrackId=9, modelProb=0.7),
-    SimpleNamespace(status=False, dRel=10.0, yRel=0.0, radarTrackId=3, modelProb=0.9),
-    SimpleNamespace(status=True, dRel=60.0 - 1.52, yRel=1.0, radarTrackId=-1, modelProb=0.0),
+    SimpleNamespace(present=True, dRel=22.0 - 1.52, yRel=-0.4, radarTrackId=9, modelProb=0.7),
+    SimpleNamespace(present=False, dRel=10.0, yRel=0.0, radarTrackId=3, modelProb=0.9),
+    SimpleNamespace(present=True, dRel=60.0 - 1.52, yRel=1.0, radarTrackId=-1, modelProb=0.0),
   ]
   ids, points = vehicle_exclusion_points(leads_v3, leads_v2, radar)
   assert ids == [9]
@@ -654,12 +654,12 @@ def test_wiring_stays_off_the_control_core_and_off_longitudinal():
   assert radar.count("SubMaster(") == 1
   sound = text("selfdrive/ui/soundd.py")
   thread = sound.split("def soundd_thread", 1)[1]
-  assert thread.find("warningImmediate") < thread.find("floor_volume")
+  assert thread.find("warningImmediateSystem") < thread.find("floor_volume")
   assert "carState" not in thread
   assert "sub_sock('carState'" not in proc and 'sub_sock("carState"' not in proc
   assert "get_gps_location_service" in proc
   assert 'sub_sock("gpsLocationExternal"' not in proc and "sub_sock('gpsLocationExternal'" not in proc
-  assert 'sub_sock("liveCalibration"' not in proc and "sub_sock('liveCalibration'" not in proc
+  assert 'sub_sock("extrinsicsCalibration"' not in proc and "sub_sock('extrinsicsCalibration'" not in proc
   assert "CalibrationParams" in proc
   assert "pathObstacleVisionNAP" in proc
   assert ".copy()" in proc
@@ -676,7 +676,7 @@ def test_wiring_stays_off_the_control_core_and_off_longitudinal():
   assert "pathobstacled" in optional
   assert '"card"' not in optional or "card" not in optional.split("OPTIONAL_PROCESS_NAMES", 1)[1][:200]
   onroad = text("selfdrive/test/test_onroad.py")
-  assert '"selfdrive.pathobstacled.pathobstacled": 1.0' in onroad
+  assert '"openpilot.selfdrive.pathobstacled.pathobstacled": 1.0' in onroad
 
 
 def test_oct7_yaw_curve_does_not_chime_and_stays_roadside():

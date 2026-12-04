@@ -96,6 +96,7 @@ import time
 from dataclasses import dataclass, replace
 
 from openpilot.selfdrive.controls.lib.radar_path_gate import RADAR_TO_CAMERA_M, path_y_at_x
+import itertools
 
 PARAM_OBSTACLE_LOG = "NAPObstacleLog"
 PARAM_OBSTACLE_CHIME = "NAPObstacleChime"
@@ -1095,7 +1096,7 @@ def vehicle_exclusion_points(leads_v3=(), leads_v2=(), radar_leads=()):
     if parsed is not None:
       points.append(parsed)
   for lead in _iter_items(radar_leads):
-    if lead is None or not bool(_field(lead, "status")):
+    if lead is None or not bool(_field(lead, "present")):
       continue
     d_rel = _finite(_field(lead, "dRel", "d_rel"))
     y_rel = _finite(_field(lead, "yRel", "y_rel"))
@@ -1125,7 +1126,7 @@ def _line_lat(cone: ConeHint, x: float) -> float | None:
     return pts[0][1]
   if x >= pts[-1][0]:
     return pts[-1][1]
-  for (x0, y0), (x1, y1) in zip(pts, pts[1:], strict=False):
+  for (x0, y0), (x1, y1) in itertools.pairwise(pts):
     if x0 <= x <= x1 and x1 > x0:
       t = (x - x0) / (x1 - x0)
       return y0 + t * (y1 - y0)
@@ -1217,7 +1218,7 @@ def lively_from_history(hist) -> float:
         run_peak = 0.0
       run_peak = max(run_peak, speed)
       if float(age) - run_start + 1e-9 >= LIVELY_SUSTAIN_S:
-        best = max(best, max(0.5, _ramp(run_peak, SPEED_NOISE_MPS, SPEED_FULL_MPS)))
+        best = max(best, 0.5, _ramp(run_peak, SPEED_NOISE_MPS, SPEED_FULL_MPS))
     else:
       run_start = None
   return best

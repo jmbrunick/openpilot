@@ -37,6 +37,7 @@ from openpilot.selfdrive.controls.tests.test_crossing_vehicle import (
   _e1_y,
   _vlat_at,
 )
+import itertools
 
 # Lead-free command in force the frame before the lead (published +0.30).
 NOV17_EXISTING_A = 0.30
@@ -255,7 +256,7 @@ def test_unverified_exit_handover_does_not_accelerate_toward_a_stop():
       assert guard
       # The target is never softer than the stop; the command only slews toward it.
       assert desired <= need + 1e-6, (desired, need)
-  for prev, cur in zip(later, later[1:], strict=False):
+  for prev, cur in itertools.pairwise(later):
     assert cur[1] <= prev[1] + 1e-6, (prev[1], cur[1])
 
 

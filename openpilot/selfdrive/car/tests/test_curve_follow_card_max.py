@@ -15,7 +15,7 @@ MPH = CV.MPH_TO_KPH
 
 
 def _curve(mode, seconds_in=2.0):
-  h, cs, md, eng = _harness(70.0)
+  h, cs, _md, _eng = _harness(70.0)
   h._curve_follow_mode = mode
   _run(h, cs, 2.0)
   lowest = h.v_cruise_helper.v_cruise_kph
@@ -41,7 +41,7 @@ def test_active_never_touches_max():
 
 
 def test_active_max_is_bit_identical_to_a_straight_drive():
-  a, cs_a, _ = _curve(2, seconds_in=4.0)
+  a, _cs_a, _ = _curve(2, seconds_in=4.0)
   b, cs_b, _md, _eng = _harness(70.0)
   b._curve_follow_mode = 2
   _run(b, cs_b, 2.0)

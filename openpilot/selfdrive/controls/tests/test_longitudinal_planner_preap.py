@@ -1,7 +1,9 @@
 import numpy as np
 import pytest
 
-from cereal import car, log, messaging
+from opendbc.car.structs import car
+
+from openpilot.cereal import log, messaging
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -24,7 +26,7 @@ def make_planner_inputs(*, v_ego, v_cruise, pitch, throttle_probability):
   selfdrive = messaging.new_message("selfdriveState").selfdriveState
   car_state = messaging.new_message("carState").carState
   car_control = messaging.new_message("carControl").carControl
-  live_parameters = messaging.new_message("liveParameters").liveParameters
+  live_parameters = messaging.new_message("vehicleParameters").vehicleParameters
   model = messaging.new_message("modelV2").modelV2
 
   controls.longControlState = LongCtrlState.pid
@@ -50,7 +52,7 @@ def make_planner_inputs(*, v_ego, v_cruise, pitch, throttle_probability):
     "selfdriveState": selfdrive,
     "carState": car_state,
     "carControl": car_control,
-    "liveParameters": live_parameters,
+    "vehicleParameters": live_parameters,
     "modelV2": model,
   }
 

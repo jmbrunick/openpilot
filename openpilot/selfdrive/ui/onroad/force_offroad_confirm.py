@@ -6,7 +6,7 @@ Not a Settings row.
 """
 from collections.abc import Callable
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.params import Params
 from openpilot.system.hardware.nap_force_offroad import (

@@ -4,6 +4,7 @@ import random
 
 from openpilot.selfdrive.controls.lib import lat_low_visibility as lv
 from openpilot.selfdrive.controls.lib.model_sight import path_y_std_at, sight_distance_m
+import itertools
 
 
 def _frozen_path_y_std_at(times, y_stds, t_query=3.0):
@@ -23,7 +24,7 @@ def _frozen_path_y_std_at(times, y_stds, t_query=3.0):
     return pairs[0][1]
   if want >= pairs[-1][0]:
     return pairs[-1][1]
-  for (t0, y0), (t1, y1) in zip(pairs, pairs[1:], strict=False):
+  for (t0, y0), (t1, y1) in itertools.pairwise(pairs):
     if t0 <= want <= t1 and t1 > t0:
       w = (want - t0) / (t1 - t0)
       return y0 + w * (y1 - y0)

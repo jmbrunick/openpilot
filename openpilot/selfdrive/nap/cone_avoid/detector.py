@@ -134,7 +134,7 @@ def camera_cone_candidates(rgb: np.ndarray, *, fx: float, cx: float, cy: float, 
   posts and a lone cone are both returned as individual detections.
   """
   m = cone_mask(rgb)
-  h, w = m.shape
+  _h, _w = m.shape
   cols = np.flatnonzero(m.sum(axis=0) >= 3)
   out: list[ConeObs] = []
   if cols.size == 0:

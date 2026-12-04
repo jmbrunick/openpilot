@@ -115,9 +115,9 @@ def submaster_ignore_services(
     "pathObstacleVisionNAP",
   ]
   if simulation:
-    ignore += ["driverCameraState", "managerState"]
+    ignore += ["cabinCameraState", "managerState"]
   if replay:
-    ignore += ["roadCameraState", "wideRoadCameraState", "driverCameraState", "managerState"]
+    ignore += ["narrowRoadCameraState", "wideRoadCameraState", "cabinCameraState", "managerState"]
   ignore += list(HOUSEKEEPING_SERVICES)
   return ignore
 

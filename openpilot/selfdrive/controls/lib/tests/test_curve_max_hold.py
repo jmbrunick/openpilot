@@ -299,9 +299,9 @@ def test_card_and_docs_wire_curve_max_restore():
   root = Path(__file__).resolve().parents[4]
   card = (root / "selfdrive/car/card.py").read_text()
   planner = (root / "selfdrive/controls/lib/longitudinal_planner.py").read_text()
-  docs = (root / "docs-nap/map-speed.md").read_text()
-  hyper = (root / "docs-nap/hypermile.md").read_text()
-  releases = (root / "RELEASES.md").read_text()
+  docs = (root.parent / "docs-nap/map-speed.md").read_text()
+  hyper = (root.parent / "docs-nap/hypermile.md").read_text()
+  releases = (root.parent / "RELEASES.md").read_text()
   assert "CurveMaxHold" in card
   assert "begin_cycle" in card
   assert "restore_seed_kph" in card
@@ -317,14 +317,14 @@ def test_card_curve_curvature_comes_from_car_control():
   """#239's 100 Hz controlsState socket does not belong on card.
 
   Vehicle-model curvature is already on carControl.currentCurvature.
-  livePose remains the yaw-rate fallback.
+  deviceMotion remains the yaw-rate fallback.
   """
   root = Path(__file__).resolve().parents[4]
   card = (root / "selfdrive/car/card.py").read_text()
   sm = card.split("messaging.SubMaster([", 1)[1].split("])", 1)[0]
   assert "controlsState" not in sm
   assert "currentCurvature" in card
-  assert "livePose" in sm
+  assert "deviceMotion" in sm
 
 
 def test_curvature_lat_accel_not_raw_steer():

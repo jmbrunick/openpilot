@@ -41,12 +41,12 @@ def test_process_param_and_optional():
   assert "only_onroad" in line and 'get_bool("NAPStoplightChime")' in line and "optional=True" in line
   assert '"stoplightd"' in text("system/manager/optional_procs.py")
   assert '{"NAPStoplightChime", {PERSISTENT, BOOL, "1"}}' in text("common/nap_params_keys.h")
-  assert '"selfdrive.stoplightd.stoplightd"' in text("selfdrive/test/test_onroad.py")
+  assert '"openpilot.selfdrive.stoplightd.stoplightd"' in text("selfdrive/test/test_onroad.py")
 
 
 def test_no_carstate_reader():
   src = text("selfdrive/stoplightd/stoplightd.py")
-  assert 'sub_sock("livePose"' in src and 'sub_sock("onroadEvents"' in src
+  assert 'sub_sock("deviceMotion"' in src and 'sub_sock("onroadEvents"' in src
   assert "carState" not in re.sub(r'""".*?"""|#.*', "", src, flags=re.S)
 
 

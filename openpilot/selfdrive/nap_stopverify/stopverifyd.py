@@ -35,9 +35,9 @@ def calib_from_params(params):
   if not raw:
     return _DEFAULT_CALIB
   try:
-    from cereal import log
+    from openpilot.cereal import log
     with log.Event.from_bytes(raw) as msg:
-      cal = msg.liveCalibration
+      cal = msg.extrinsicsCalibration
       rpy = [float(v) for v in cal.rpyCalib]
       heights = [float(v) for v in cal.height]
   except Exception:
@@ -57,7 +57,7 @@ def _publish(pm, messaging, out: dict) -> None:
 
 
 def _run() -> None:
-  import cereal.messaging as messaging
+  import openpilot.cereal.messaging as messaging
   from openpilot.common.params import Params
   from openpilot.selfdrive.stoplightd.stoplightd import RoadCamera
 

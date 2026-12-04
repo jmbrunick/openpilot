@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 class _Params(dict):
   def get_bool(self, k):
-    return bool(self.get(k, False))
+    return bool(self.get(k, k == "IsOffroad"))
 
   def put_bool(self, k, v):
     self[k] = bool(v)
@@ -47,7 +47,7 @@ def _load(monkeypatch):
       self._callback = callback
 
   stubs = {
-    "pyray": types.SimpleNamespace(Color=lambda *a: a, Rectangle=lambda *a: a),
+    "raylib_nb": types.SimpleNamespace(Color=lambda *a: a, Rectangle=lambda *a: a),
     "openpilot.common.params": types.SimpleNamespace(Params=_Params),
     "openpilot.system.ui.lib.application": types.SimpleNamespace(gui_app=app, FontWeight=types.SimpleNamespace(BOLD=0)),
     "openpilot.system.ui.widgets": types.SimpleNamespace(DialogResult=types.SimpleNamespace(CONFIRM=1, CANCEL=0)),
@@ -96,7 +96,7 @@ def test_mcu_no_closes_comma_dialog(monkeypatch):
 
 
 def test_next_request_shows_again(monkeypatch):
-  mod, app, nfo = _load(monkeypatch)
+  mod, _app, nfo = _load(monkeypatch)
   p = _pending(nfo)
   mod.maybe_show_force_offroad_confirm(p, started=True)
   nfo.confirm_force_offroad(p)
@@ -146,14 +146,14 @@ def test_mcu_no_closes_comma_dialog_from_the_nav_tick(monkeypatch):
 def _mcu_pending(nfo, p) -> bool:
   """Same condition as nap_dash force_offroad_api.read_ack."""
   return nfo.needs_driver_confirm(
-    p.get_bool(nfo.PARAM), p.get_bool(nfo.CONFIRMED_PARAM), p.get_bool("IsOnroad"),
+    p.get_bool(nfo.PARAM), p.get_bool(nfo.CONFIRMED_PARAM), (not p.get_bool("IsOffroad")),
   )
 
 
 def test_comma_yes_and_no_clear_the_mcu_prompt(monkeypatch):
   mod, app, nfo = _load(monkeypatch)
   p = _pending(nfo)
-  p.put_bool("IsOnroad", True)
+  p.put_bool("IsOffroad", False)
   _arm_tick(monkeypatch, mod, p)
   mod.maybe_show_force_offroad_confirm(p, started=True)
   assert _mcu_pending(nfo, p) is True
@@ -165,7 +165,7 @@ def test_comma_yes_and_no_clear_the_mcu_prompt(monkeypatch):
   assert p.get_bool(nfo.PARAM) and p.get_bool(nfo.CONFIRMED_PARAM)
 
   p2 = _pending(nfo)
-  p2.put_bool("IsOnroad", True)
+  p2.put_bool("IsOffroad", False)
   _arm_tick(monkeypatch, mod, p2)
   mod.maybe_show_force_offroad_confirm(p2, started=True)
   app.pop_widget()

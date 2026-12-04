@@ -1,7 +1,7 @@
 """2 Hz `radarstat` line (cloudlog -> qlog) for Pre-AP Bosch radar digs.
 
 The Oct 4 2026 SensorDirty soft-disable could not be fully explained from qlog:
-no liveTracks, CAN snapshots only every ~20 s, no 0x501 alert matrix near the
+no radarTracks, CAN snapshots only every ~20 s, no 0x501 alert matrix near the
 event. This line keeps the radar's own status bits and a small track summary in
 qlog (no capnp change) so the next one can be settled from qlog alone:
 

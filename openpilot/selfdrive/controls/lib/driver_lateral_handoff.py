@@ -163,7 +163,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from cereal import log
+from openpilot.cereal import log
 from opendbc.car.tesla.preap.lat_yield import GRACE_DELAY_S, immediate_lat_yield
 from opendbc.car.tesla.values import STEER_THRESHOLD
 from openpilot.common.constants import CV

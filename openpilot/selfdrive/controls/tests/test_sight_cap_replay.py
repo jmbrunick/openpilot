@@ -19,6 +19,7 @@ import pytest
 from openpilot.selfdrive.controls.lib.model_sight import sight_distance_m
 from openpilot.selfdrive.controls.lib.radar_path_gate import path_lateral_m
 from openpilot.selfdrive.controls.lib.sight_cap import DECEL_MS2, JERK_MS3, SightCap, classify_lead
+import itertools
 
 HERE = Path(__file__).parent / "sight_cap_replay"
 MPH = 2.23694
@@ -51,7 +52,7 @@ def _replay(fx, *, follow_cap=False, use_lead=True):
     lead = _lead(f) if use_lead else classify_lead(False, None, None, None)
     sc.update(t=f["t"], dt=dt, v_ego=v, sight_m=sight_distance_m(f["x"], f["ys"]), ks=[k * 1e-4 for k in f["k"]],
               conf_red=f["cn"] == "red", lead=lead, rb_live=False, rb_ahead=False)
-    rows.append(dict(t=f["t"], v=v, fire=sc.would_fire, edge=sc.fired_edge, a=sc.a_cap, why=sc.reason, vc=sc.v_cap, lead=lead))
+    rows.append({"t": f["t"], "v": v, "fire": sc.would_fire, "edge": sc.fired_edge, "a": sc.a_cap, "why": sc.reason, "vc": sc.v_cap, "lead": lead})
     if follow_cap:
       # The car keeps its real speed profile unless the cap asks for less.
       a = sc.a_cap if sc.would_fire else 0.0
@@ -67,7 +68,7 @@ def test_corner_fires_before_the_bend_and_the_cap_reaches_about_25_mph():
   apex = min(r["v"] for r in rows if -1.0 <= r["t"] <= 1.0) * MPH
   assert 20.0 <= apex <= 30.0, apex                     # Justin: 23 mph. Curve follow alone: ~46.
   assert min(r["a"] for r in rows) >= -DECEL_MS2 - 1e-6
-  worst = max((a["a"] - b["a"]) / max(1e-3, b["t"] - a["t"]) for a, b in zip(rows, rows[1:], strict=False)
+  worst = max((a["a"] - b["a"]) / max(1e-3, b["t"] - a["t"]) for a, b in itertools.pairwise(rows)
               if b["a"] < a["a"] and b["a"] < 0.0)
   assert worst <= JERK_MS3 + 1e-6                      # jerk limited: not a wall
 

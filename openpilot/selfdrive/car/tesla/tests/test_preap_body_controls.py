@@ -701,7 +701,7 @@ def test_rain_score_is_monotonic_at_or_above_wetness():
   assert windshield_looks_rainy(heavy)
   assert not windshield_looks_rainy(dry)
 
-  blob, speckle, _sparse, _sat, structure, bokeh_e = _near_features(_band(heavy, _BOKEH_ROWS, _COLS))
+  blob, _speckle, _sparse, _sat, structure, bokeh_e = _near_features(_band(heavy, _BOKEH_ROWS, _COLS))
   assert blob >= BLOB_WET
   assert structure < _STRUCTURE_RAIN
   # Meaningful wet must still score if the old ratio gate would have vetoed it.
@@ -769,7 +769,7 @@ def test_dense_beads_covering_glass_hold_at_least_as_light_bokeh():
   # structure/sat vetoes while bokeh is still rain-like.
   struct_hi = False
   for rows in (_NEAR_ROWS, _BOKEH_ROWS):
-    blob, speckle, sparse, sat, structure, bokeh_e = _near_features(_band(dense, rows, _COLS))
+    blob, speckle, _sparse, sat, structure, bokeh_e = _near_features(_band(dense, rows, _COLS))
     band = _rain_from_band(_band(dense, rows, _COLS))
     if structure > _STRUCTURE_RAIN or sat > _SAT_MAX:
       struct_hi = True
@@ -3335,7 +3335,7 @@ def test_auto_does_not_change_high_beam_hold_path(monkeypatch):
     fake.sent.clear()
     out = body.stock_cc_update_with_overlay(fake, cs, frame, tc, CANBUS.party)
     assert len(out) == 1
-    addr, dat, bus = out[0]
+    addr, dat, _bus = out[0]
     assert addr == STW_ACTN_RQ_ADDR
     assert dat[:3] == bytes.fromhex("00ff04")  # High nibble 4, no TIPWIPE
     assert hibm_nibble(dat) == STW_HIGH_BEAM
@@ -3596,7 +3596,7 @@ def test_auto_collar_last_wins_live_off(monkeypatch):
       cs.msg_stw_actn_req["MC_STW_ACTN_RQ"] = (9 + frame) % 16
       out = body.stock_cc_update_with_overlay(fake, cs, frame * 10, tc, CANBUS.party)
       assert len(out) == 1
-      addr, held, bus = out[0]
+      addr, held, _bus = out[0]
       assert addr == STW_ACTN_RQ_ADDR
       assert stw_collar_posn(held) == STW_COLLAR_INTERVAL1
       assert stw_wash(held) == 0
@@ -3633,7 +3633,7 @@ def test_int_on_still_uses_tipwipe_and_leaves_collar(monkeypatch):
   ))
   monkeypatch.setattr(body, "requested_high_beam_test", lambda: False)
   monkeypatch.setattr(body, "_ORIG_CREATE_ACTION_REQUEST", TeslaCANPreAP.create_action_request)
-  addr, dat, bus = body.create_action_request_with_overlay(
+  addr, dat, _bus = body.create_action_request_with_overlay(
     tc, CruiseButtons.IDLE, CANBUS.party, 6, msg_stw)
   assert addr == STW_ACTN_RQ_ADDR == stock[0]
   # Legacy Int coerces to Off: no TIPWIPE overlay, live collar left alone.
@@ -3648,8 +3648,7 @@ def test_read_cereal_gear_never_subscribes(monkeypatch):
   from pathlib import Path
   from types import SimpleNamespace
 
-  import cereal.messaging as messaging
-
+  import openpilot.cereal.messaging as messaging
   from openpilot.selfdrive.car.tesla import preap_body_controls as body
 
   def _boom(*_args, **_kwargs):

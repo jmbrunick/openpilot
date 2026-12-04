@@ -1,5 +1,4 @@
-from cereal import messaging
-
+from openpilot.cereal import messaging
 from openpilot.selfdrive.test.process_replay.compare_logs import _diff_capnp_values, remove_ignored_fields
 
 

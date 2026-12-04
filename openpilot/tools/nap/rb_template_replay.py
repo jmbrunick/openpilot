@@ -117,12 +117,12 @@ def replay_pass(p: dict, cap_speed: bool = True, ring_offset_m: float = 0.0, dur
     map_ring.lat, map_ring.lon = latlon_from_xy(ring_offset_m, 0.0, ring.lat, ring.lon)
   X, Y = np.array(p["x"]), np.array(p["y"])
   if ring_offset_m:
-    X, Y = X - ring_offset_m, Y      # express the real world in the (wrong) map frame
+    X = X - ring_offset_m      # express the real world in the (wrong) map frame
   T, V, MDK = np.array(p["t"]), np.array(p["v"]), np.array(p["mdk"])
   G = np.array(p["gnss"])
   r = np.hypot(X, Y)
   i0 = int(np.argmax(r <= 110.0)) if (r <= 110.0).any() else 0
-  th_in, leg, exit1 = his_exit(p, ring)
+  _th_in, leg, exit1 = his_exit(p, ring)
   sense = 1.0 if ring.ccw else -1.0
   R = map_ring.radius_m
   vgate = rbt.v_gate_cap(R) if ring_cap else rbt.v_gate(R)

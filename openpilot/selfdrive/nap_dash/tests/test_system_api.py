@@ -31,7 +31,7 @@ class FakeParams:
     return self.values.get(key)
 
   def get_bool(self, key):
-    return bool(self.bools.get(key, False))
+    return bool(self.bools.get(key, key == "IsOffroad"))  # device: manager sets IsOffroad at start
 
   def put(self, key, value, block=False):
     self.writes.append((key, value))
@@ -151,7 +151,7 @@ def test_download_sends_sighup_like_comma_software_panel():
 
 
 def test_check_and_download_blocked_when_updates_paused_or_onroad():
-  for bools, words in (({"DisableUpdates": True}, "paused"), ({"IsOnroad": True}, "car is off")):
+  for bools, words in (({"DisableUpdates": True}, "paused"), ({"IsOffroad": False}, "car is off")):
     params = FakeParams(bools=bools)
     pings: list[str] = []
     for action in ("fetch", "download"):
@@ -237,8 +237,8 @@ def test_install_label_keeps_slash_branch_names():
 def test_install_blocked_onroad_or_without_update():
   ready = {"UpdaterNewDescription": "0.10.1 / nap-dev / abc1234 / 2026-10-08"}
   cases = (
-    ({"UpdateAvailable": True, "IsOnroad": True}, "only downloaded while the car is off"),
-    ({"UpdateAvailable": True, "IsOnroad": True, "IsEngaged": True}, "only downloaded while the car is off"),
+    ({"UpdateAvailable": True, "IsOffroad": False}, "only downloaded while the car is off"),
+    ({"UpdateAvailable": True, "IsOffroad": False, "IsEngaged": True}, "only downloaded while the car is off"),
     ({}, "No downloaded update"),
   )
   for bools, words in cases:
@@ -415,7 +415,7 @@ def test_install_matches_native_offroad_and_update_available():
   snap = read_software(FakeParams(values=dict(ready, UpdaterState="checking..."), bools={"UpdateAvailable": True}), running=True)
   assert snap["can_install"] is True
   # onroad: unavailable, same text as the native panel
-  snap = read_software(FakeParams(values=dict(ready), bools={"UpdateAvailable": True, "IsOnroad": True}), running=True)
+  snap = read_software(FakeParams(values=dict(ready), bools={"UpdateAvailable": True, "IsOffroad": False}), running=True)
   assert snap["can_install"] is False
   assert snap["install_blocked_reason"] == "Updates are only downloaded while the car is off."
   assert snap["blocked_reason"] == "Updates are only downloaded while the car is off."

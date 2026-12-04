@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 import zstandard
-from cereal import car, log as capnp_log
+from opendbc.car.structs import car
+from openpilot.cereal import log as capnp_log
 from openpilot.tools.lib.logreader import LogReader, save_log
 
 from openpilot.selfdrive.test.process_replay import fixture_tool
@@ -208,7 +209,7 @@ def compact_stream(*, pedal: bool = True, private_vin: str = PRIVATE_VIN,
   events.append(model)
 
   pose = stamp(capnp_log.Event.new_message())
-  lp = pose.init("livePose")
+  lp = pose.init("deviceMotion")
   lp.posenetOK = True
   lp.inputsOK = True
   _set_xyz(lp.orientationNED)
@@ -219,13 +220,13 @@ def compact_stream(*, pedal: bool = True, private_vin: str = PRIVATE_VIN,
   events.append(pose)
 
   calib = stamp(capnp_log.Event.new_message())
-  lc = calib.init("liveCalibration")
-  lc.calStatus = capnp_log.LiveCalibrationData.Status.calibrated
+  lc = calib.init("extrinsicsCalibration")
+  lc.calStatus = capnp_log.ExtrinsicsCalibration.Status.calibrated
   lc.rpyCalib = [0.0, 0.0, 0.0]
   events.append(calib)
 
   live_params = stamp(capnp_log.Event.new_message())
-  lpd = live_params.init("liveParameters")
+  lpd = live_params.init("vehicleParameters")
   lpd.valid = True
   lpd.angleOffsetDeg = 0.1
   lpd.steerRatio = 15.0
@@ -234,16 +235,16 @@ def compact_stream(*, pedal: bool = True, private_vin: str = PRIVATE_VIN,
   events.append(live_params)
 
   torque = stamp(capnp_log.Event.new_message())
-  lt = torque.init("liveTorqueParameters")
+  lt = torque.init("lateralTorqueParameters")
   lt.useParams = False
   events.append(torque)
 
   delay = stamp(capnp_log.Event.new_message())
-  delay.init("liveDelay").lateralDelay = 0.05
+  delay.init("lateralDelay").lateralDelay = 0.05
   events.append(delay)
 
   tracks = stamp(capnp_log.Event.new_message())
-  ltks = tracks.init("liveTracks")
+  ltks = tracks.init("radarTracks")
   pts = ltks.init("points", 1)
   pts[0].trackId = 1
   pts[0].dRel = 20.0
@@ -254,13 +255,13 @@ def compact_stream(*, pedal: bool = True, private_vin: str = PRIVATE_VIN,
 
   radar = stamp(capnp_log.Event.new_message())
   rs = radar.init("radarState")
-  rs.leadOne.status = True
+  rs.leadOne.present = True
   rs.leadOne.dRel = 20.0
   rs.leadOne.vLead = 19.0
   rs.leadOne.aLeadK = 0.0
   rs.leadOne.aLeadTau = 1.5
   rs.leadOne.modelProb = 0.8
-  rs.leadTwo.status = False
+  rs.leadTwo.present = False
   events.append(radar)
 
   plan = stamp(capnp_log.Event.new_message())
@@ -403,7 +404,7 @@ def test_nested_list_fields_are_copied(tmp_path: Path):
   assert list(model.velocity.x) == [20.0, 20.0]
   assert len(model.leadsV3) == 2
   assert list(model.leadsV3[0].x) == [10.0]
-  tracks = next(message.liveTracks for message in messages if message.which() == "liveTracks")
+  tracks = next(message.radarTracks for message in messages if message.which() == "radarTracks")
   assert tracks.points[0].dRel == 20.0
 
 
@@ -598,7 +599,7 @@ def test_missing_empty_wrong_hash_deny(tmp_path: Path):
 
 def test_public_and_private_validate_scopes(tmp_path: Path):
   raw = compact_stream()
-  output, private_report, _ = run_sanitize(tmp_path, raw)
+  output, _private_report, _ = run_sanitize(tmp_path, raw)
   public_report = tmp_path / "public.json"
   status = fixture_tool.process(str(tmp_path / "output.zst"), None, str(public_report), str(POLICY), "nap-preap-pedal-v1", None, False)
   assert status["scope"] == "public"
@@ -633,21 +634,21 @@ def test_symlink_hardlink_and_same_path_collisions(tmp_path: Path):
   deny = write_deny(tmp_path / "deny.json", raw)
   report = tmp_path / "report.json"
   # same path output/report
-  with pytest.raises(fixture_tool.FixtureError, match="distinct|collision"):
+  with pytest.raises(fixture_tool.FixtureError, match=r"distinct|collision"):
     fixture_tool.process(str(source), str(report), str(report), str(POLICY), "nap-preap-pedal-v1", str(deny), True)
   # symlink output
   link = tmp_path / "link.zst"
   target = tmp_path / "target.zst"
   target.write_bytes(b"x")
   link.symlink_to(target)
-  with pytest.raises(fixture_tool.FixtureError, match="symlink|alias|collision"):
+  with pytest.raises(fixture_tool.FixtureError, match=r"symlink|alias|collision"):
     fixture_tool.process(str(source), str(link), str(report), str(POLICY), "nap-preap-pedal-v1", str(deny), True)
   # hardlink alias between output and report destinations that already exist as same inode
   hard_a = tmp_path / "hard_a.json"
   hard_b = tmp_path / "hard_b.json"
   hard_a.write_text("{}", encoding="utf-8")
   os.link(hard_a, hard_b)
-  with pytest.raises(fixture_tool.FixtureError, match="inode|alias|collision"):
+  with pytest.raises(fixture_tool.FixtureError, match=r"inode|alias|collision"):
     fixture_tool.process(str(source), str(hard_a), str(hard_b), str(POLICY), "nap-preap-pedal-v1", str(deny), True)
 
 
@@ -796,7 +797,7 @@ def test_accept_six_process_outputs_helper(tmp_path: Path):
       car_params,
       next(message for message in fixture_messages if message.which() == "carState"),
       next(message for message in fixture_messages if message.which() == "carOutput"),
-      next(message for message in fixture_messages if message.which() == "liveTracks"),
+      next(message for message in fixture_messages if message.which() == "radarTracks"),
       with_service("sendcan", list_size=1),
     ],
     "controlsd": [
@@ -812,7 +813,7 @@ def test_accept_six_process_outputs_helper(tmp_path: Path):
       next(message for message in fixture_messages if message.which() == "longitudinalPlan"),
       next(message for message in fixture_messages if message.which() == "driverAssistance"),
     ],
-    "lagd": [next(message for message in fixture_messages if message.which() == "liveDelay")],
+    "lagd": [next(message for message in fixture_messages if message.which() == "lateralDelay")],
   }
   case_params = {
     "NAPPedalEnabled": True,
@@ -842,10 +843,10 @@ def test_accept_six_process_outputs_helper(tmp_path: Path):
 def test_selfdrived_replay_ignores_stripped_services():
   source = Path(__file__).resolve().parents[2] / "selfdrived" / "selfdrived.py"
   text = source.read_text(encoding="utf-8")
-  assert "driverCameraState" in text
+  assert "cabinCameraState" in text
   assert "managerState" in text
   # REPLAY ignore list must include both stripped fixture services.
-  assert "ignore += ['roadCameraState', 'wideRoadCameraState', 'driverCameraState', 'managerState']" in text
+  assert "ignore += ['narrowRoadCameraState', 'wideRoadCameraState', 'cabinCameraState', 'managerState']" in text
 
 
 def test_policy_attestation_rejects_weakened_contract(tmp_path: Path):
@@ -854,7 +855,7 @@ def test_policy_attestation_rejects_weakened_contract(tmp_path: Path):
   policy["pedal"]["minimum_counters"] = 0
   path = tmp_path / "weak.json"
   path.write_text(json.dumps(policy), encoding="utf-8")
-  with pytest.raises(fixture_tool.FixtureError, match="attested release contract|pedal evidence minima"):
+  with pytest.raises(fixture_tool.FixtureError, match=r"attested release contract|pedal evidence minima"):
     fixture_tool.parse_policy(str(path))
 
   policy = json.loads(POLICY.read_text(encoding="utf-8"))
@@ -973,5 +974,5 @@ def test_bounded_zstd_expansion_rejects_bomb(tmp_path: Path):
   path = tmp_path / "bomb.zst"
   path.write_bytes(bomb)
   report = tmp_path / "report.json"
-  with pytest.raises(fixture_tool.FixtureError, match="decompressed size limit|malformed"):
+  with pytest.raises(fixture_tool.FixtureError, match=r"decompressed size limit|malformed"):
     fixture_tool.process(str(path), None, str(report), str(POLICY), "nap-preap-pedal-v1", None, False)

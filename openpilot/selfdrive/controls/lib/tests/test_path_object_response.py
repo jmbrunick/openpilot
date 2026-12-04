@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from openpilot.selfdrive.controls.lib import path_object_response as por
+import itertools
 
 
 def _obs(lat, cls="human", rng=40.0, span=0.5, agree=True, ev=True, vrel=-15.0):
@@ -51,16 +52,16 @@ def test_brake_decel_is_strong_and_clipped_to_the_stack_floor():
 def test_avoid_shift_override_resume_and_release():
   av = por.AvoidShift()
   o = _obj(1.6)
-  kw = dict(v_ego=13.0, gas_pressed=False, lat_active=True, dt=0.01)
+  kw = {"v_ego": 13.0, "gas_pressed": False, "lat_active": True, "dt": 0.01}
   outs = [av.update(o, steering_pressed=False, **kw) for _ in range(300)]
   assert outs[-1] == pytest.approx(por.avoid_target(o), abs=1e-6)
   assert av.update(o, steering_pressed=True, **kw) == 0.0       # wheel overrides at once
   res = [av.update(o, steering_pressed=False, **kw) for _ in range(200)]
-  assert all(abs(b) >= abs(a) - 1e-12 for a, b in zip(res, res[1:], strict=False))
+  assert all(abs(b) >= abs(a) - 1e-12 for a, b in itertools.pairwise(res))
   assert res[-1] == pytest.approx(outs[-1], abs=1e-6)
   gone = [av.update(None, steering_pressed=False, **kw) for _ in range(400)]
   assert gone[50] == pytest.approx(outs[-1], abs=1e-6)          # held ~1 s
-  assert all(abs(b) <= abs(a) + 1e-12 for a, b in zip(gone, gone[1:], strict=False))
+  assert all(abs(b) <= abs(a) + 1e-12 for a, b in itertools.pairwise(gone))
   assert gone[-1] == 0.0
 
 

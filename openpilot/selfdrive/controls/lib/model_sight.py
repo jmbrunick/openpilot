@@ -13,6 +13,7 @@ Both come from modelV2.position (t, x, yStd). Pure functions, no state.
 from __future__ import annotations
 
 import math
+import itertools
 
 SIGHT_STD_M = 2.0
 
@@ -34,7 +35,7 @@ def path_y_std_at(times, y_stds, t_query: float = 3.0) -> float | None:
     return pairs[0][1]
   if want >= pairs[-1][0]:
     return pairs[-1][1]
-  for (t0, y0), (t1, y1) in zip(pairs, pairs[1:], strict=False):
+  for (t0, y0), (t1, y1) in itertools.pairwise(pairs):
     if t0 <= want <= t1 and t1 > t0:
       w = (want - t0) / (t1 - t0)
       return y0 + w * (y1 - y0)
@@ -57,7 +58,7 @@ def sight_distance_m(xs, y_stds, std_m: float = SIGHT_STD_M) -> float | None:
     return None
   if pts[0][1] >= std_m:
     return 0.0
-  for (x0, y0), (x1, y1) in zip(pts, pts[1:], strict=False):
+  for (x0, y0), (x1, y1) in itertools.pairwise(pts):
     if y1 >= std_m:
       if y1 <= y0:
         return x1

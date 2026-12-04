@@ -2,8 +2,8 @@ import jwt
 import os
 import requests
 from datetime import datetime, timedelta, UTC
-from openpilot.system.hardware.hw import Paths
-from openpilot.system.version import get_version
+from openpilot.common.hardware.hw import Paths
+from openpilot.common.version import get_version
 
 API_HOST = os.getenv('API_HOST', 'https://api.commadotai.com')
 
@@ -27,6 +27,8 @@ class Api:
     return api_get(endpoint, method=method, timeout=timeout, access_token=access_token, **params)
 
   def get_token(self, payload_extra=None, expiry_hours=1):
+    if self.private_key is None:
+      raise RuntimeError("private key is not configured")
     now = datetime.now(UTC).replace(tzinfo=None)
     payload = {
       'identity': self.dongle_id,

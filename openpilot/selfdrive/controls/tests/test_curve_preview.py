@@ -77,7 +77,7 @@ def test_restore_rate_is_speed_dependent():
 
 
 def test_path_curvature_reads_model_yaw_rate():
-  planner, inputs, _ = _planner(15.0)
+  _planner_obj, inputs, _ = _planner(15.0)
   _set_model_path(inputs["modelV2"], 15.0, 0.0, (0.0, 500.0, 1.0 / 50.0, 1.0))
   curv = path_curvature(inputs["modelV2"])
   assert curv is not None

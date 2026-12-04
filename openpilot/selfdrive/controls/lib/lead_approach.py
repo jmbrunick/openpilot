@@ -42,7 +42,7 @@ LEAD_APPROACH_MAX_START_M = 200.0
 LEAD_APPROACH_MAX_HOLD_M = 8.0
 
 
-# Inside this, leadOne.status is enough. Beyond it, require radar
+# Inside this, leadOne.present is enough. Beyond it, require radar
 # association so vision-only far flicker cannot own the plan. Radar
 # tracks do not wait on modelProb. LeadData has no track age on Pre-AP.
 LEAD_APPROACH_RELIABLE_M = 140.0
@@ -278,7 +278,7 @@ LEAD_CRUISE_CLIFF_ALEAD_MS2 = -0.35
 LEAD_OPENING_VREL_MS = -0.25
 
 
-# Brief hold of the last in-window lead when `leadOne.status` drops so
+# Brief hold of the last in-window lead when `leadOne.present` drops so
 # cruise punch cannot leak through a radar flicker. ~10 planner frames.
 LEAD_CLOSE_HOLD_S = 0.50
 
@@ -757,7 +757,7 @@ def resolve_lead_close_hold(status, d_rel, v_lead, held_d, held_v, held_age, dt,
   """Lead used for the +a close cap, with a brief hold on status flicker.
 
   Live in-window lead wins, including a far Bosch track (160–200 m).
-  A dropped `leadOne.status` keeps the last in-window lead for `hold_s`
+  A dropped `leadOne.present` keeps the last in-window lead for `hold_s`
   so cruise 1.6 cannot punch through a flicker. Past Bosch, or a
   vision-only far flicker with no hold, drops so empty-road MAX-rise
   is not stuck capped.
@@ -786,7 +786,7 @@ def resolve_lead_close_hold(status, d_rel, v_lead, held_d, held_v, held_age, dt,
 def lead_approach_track_ok(d_rel, model_prob=None, radar=None, active=False) -> bool:
   """Far-track anti-flicker. LeadData has modelProb + radar; no track age.
 
-  Inside RELIABLE_M, `leadOne.status` is enough (planner already gated).
+  Inside RELIABLE_M, `leadOne.present` is enough (planner already gated).
   Beyond it, enter needs a radar-associated lead (`radar=True`) so a
   160–200 m Bosch lock can ease / show immediately. Vision-only far
   flicker stays off. Missing quality args (unit kinematics) are ok.

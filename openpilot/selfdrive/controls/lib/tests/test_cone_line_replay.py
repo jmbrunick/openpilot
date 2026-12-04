@@ -2,7 +2,7 @@
 
 Each fixture is the radar-rate input radard hands the detector, cut from the rlog
 (gzip JSON, base64 so it diffs and pushes as text):
-liveTracks points (pre-filtered to near-stationary returns), vEgo, the model path,
+radarTracks points (pre-filtered to near-stationary returns), vEgo, the model path,
 road edges and yaw rate. `t` is seconds from the start of the cut.
 
   17c_cone_zone   0000017c 17:30:00–17:33:30 CT. Drums in the closed left lane,
@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from openpilot.selfdrive.controls.lib.cone_line import ConeLineDetector
+import itertools
 
 FIX = Path(__file__).resolve().parent / "cone_replay"
 
@@ -42,7 +43,7 @@ def _replay(name):
 
 def _active_s(out):
   total = 0.0
-  for (t0, s0), (t1, _) in zip(out, out[1:], strict=False):
+  for (t0, s0), (t1, _) in itertools.pairwise(out):
     if s0.active:
       total += t1 - t0
   return total

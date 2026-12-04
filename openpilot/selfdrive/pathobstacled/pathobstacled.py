@@ -167,7 +167,7 @@ def _finite_list(values) -> list[float]:
 
 
 def _calibration_from_params(params):
-  """rpy, height, and wide euler from CalibrationParams. No liveCalibration socket."""
+  """rpy, height, and wide euler from CalibrationParams. No extrinsicsCalibration socket."""
   try:
     raw = params.get("CalibrationParams")
   except Exception:
@@ -175,9 +175,9 @@ def _calibration_from_params(params):
   if not raw:
     return _DEFAULT_CALIB
   try:
-    from cereal import log
+    from openpilot.cereal import log
     with log.Event.from_bytes(raw) as msg:
-      cal = msg.liveCalibration
+      cal = msg.extrinsicsCalibration
       rpy = _finite_list(cal.rpyCalib)
       wide = _finite_list(cal.wideFromDeviceEuler)
       heights = _finite_list(cal.height)
@@ -302,7 +302,8 @@ class _Cameras:
 
   def _types(self):
     if self._vipc is None:
-      from msgq.visionipc import VisionIpcClient, VisionStreamType
+      from msgq.visionipc import VisionIpcClient
+      from openpilot.cereal.visionipc import VisionStreamType
       self._vipc = (VisionIpcClient, VisionStreamType)
     return self._vipc
 
@@ -310,7 +311,7 @@ class _Cameras:
     _client, VisionStreamType = self._types()
     if stream == "wide":
       return VisionStreamType.VISION_STREAM_WIDE_ROAD
-    return VisionStreamType.VISION_STREAM_ROAD
+    return VisionStreamType.VISION_STREAM_NARROW_ROAD
 
   def _slot(self, stream: str):
     return self.wide if stream == "wide" else self.road
@@ -356,7 +357,7 @@ class _Cameras:
     if not avail:
       return [prefer, other]
     wanted = {
-      "road": VisionStreamType.VISION_STREAM_ROAD,
+      "road": VisionStreamType.VISION_STREAM_NARROW_ROAD,
       "wide": VisionStreamType.VISION_STREAM_WIDE_ROAD,
     }
     have = [name for name in ("road", "wide") if wanted[name] in list(avail)]
@@ -831,13 +832,13 @@ def _latest_body(messaging, sock):
 
 
 def _run() -> None:
-  import cereal.messaging as messaging
+  import openpilot.cereal.messaging as messaging
   from openpilot.common.params import Params
 
   params = Params()
   from openpilot.common.gps import get_gps_location_service
-  # No carState, modelV2, radarState, liveTracks, deviceState, or
-  # liveCalibration. Those services are at or near the msgq reader cap.
+  # No carState, modelV2, radarState, radarTracks, deviceState, or
+  # extrinsicsCalibration. Those services are at or near the msgq reader cap.
   # Sun uses whichever GPS this device publishes. Calibration is the param.
   gps_service = get_gps_location_service(params)
   # coneLineNAP (radard, 8 Hz) and drivingModelData (modeld frame drops) are
@@ -845,7 +846,7 @@ def _run() -> None:
   sock = messaging.sub_sock("pathObstacleNAP", timeout=RADAR_TIMEOUT_MS)
   cone_sock = messaging.sub_sock("coneLineNAP", conflate=True)
   dmd_sock = messaging.sub_sock("drivingModelData", conflate=True)
-  cam_sock = messaging.sub_sock("roadCameraState", conflate=True)
+  cam_sock = messaging.sub_sock("narrowRoadCameraState", conflate=True)
   gps_sock = messaging.sub_sock(gps_service, conflate=True)
   pm = messaging.PubMaster(["pathObstacleVisionNAP"])
   poller = messaging.Poller()

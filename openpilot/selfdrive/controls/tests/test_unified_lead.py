@@ -27,6 +27,7 @@ from openpilot.selfdrive.controls.lib.unified_lead import (
   unified_follow_desired,
 )
 from openpilot.common.nap_params import params_keys_text
+import itertools
 
 DT = 0.05
 MPH = 0.44704
@@ -432,7 +433,7 @@ SEP25_0921 = (
 def _interp_rows(rows, step_s=0.25):
   n = int(round(step_s / DT))
   out = []
-  for a, b in zip(rows, rows[1:], strict=False):
+  for a, b in itertools.pairwise(rows):
     for k in range(n):
       f = k / n
       out.append(tuple(x + (y - x) * f for x, y in zip(a, b, strict=True)))
@@ -632,7 +633,7 @@ def test_lead_confidence_weights_weak_readings_and_ramps_strong_ones():
       ))
     return out, ctrl
 
-  strong, ctrl_s = run(20, radar=True, model_prob=0.95)
+  strong, _ctrl_s = run(20, radar=True, model_prob=0.95)
   weak, _ = run(20, radar=False, model_prob=0.15)
   assert strong[-1] <= -0.8
   assert abs(weak[-1]) < 0.5 * abs(strong[-1])
@@ -1103,7 +1104,7 @@ def test_gap_set_override_none_matches_time_gap():
   same = unified_follow_desired(gap, v, v, 0.0, tf, v_ceiling=40.0, gap_set_override_m=gap)
   assert none == base
   assert same == pytest.approx(base, abs=1e-9)
-  kw = dict(gap=gap, v_ego=v, v_lead=v, a_lead=0.0, t_follow=tf, v_ceiling=40.0)
+  kw = {"gap": gap, "v_ego": v, "v_lead": v, "a_lead": 0.0, "t_follow": tf, "v_ceiling": 40.0}
   settled, _ = _settle(40, **kw)
   settled_none, _ = _settle(40, gap_set_override_m=None, **kw)
   settled_same, _ = _settle(40, gap_set_override_m=gap, **kw)
@@ -1270,10 +1271,10 @@ def test_far_off_path_rapid_lead_does_not_firm_and_a_one_frame_spike_does_not_dr
   assert min(ghost) > -0.5
 
   held = UnifiedLeadController()
-  kw = dict(
-    dt=DT, present=True, gap=108.1, v_ego=30.1, v_lead=27.9, a_lead=-3.5,
-    t_follow=0.7, lead_id=4, seed_a=0.0, v_ceiling=40.0, radar=True, y_rel=0.2,
-  )
+  kw = {
+    "dt": DT, "present": True, "gap": 108.1, "v_ego": 30.1, "v_lead": 27.9, "a_lead": -3.5,
+    "t_follow": 0.7, "lead_id": 4, "seed_a": 0.0, "v_ceiling": 40.0, "radar": True, "y_rel": 0.2,
+  }
   last = 0.0
   for _ in range(40):
     last = held.step(**kw)

@@ -1142,12 +1142,12 @@ class UnifiedLeadController:
     )
     self.crossing_classified = bool(self._cross.classified)
 
-    law_kw = dict(
-      v_ceiling=v_ceiling, a_map=a_map, y_rel=y_rel, curvature=curvature,
-      path_lat=path_lat, leave_w=leave_w, model_prob=model_prob, radar=radar,
-      gap_set_override_m=gap_set_override_m, v_curve_cap=v_curve_cap,
-      rapid_path_w=path_credit,
-    )
+    law_kw = {
+      "v_ceiling": v_ceiling, "a_map": a_map, "y_rel": y_rel, "curvature": curvature,
+      "path_lat": path_lat, "leave_w": leave_w, "model_prob": model_prob, "radar": radar,
+      "gap_set_override_m": gap_set_override_m, "v_curve_cap": v_curve_cap,
+      "rapid_path_w": path_credit,
+    }
     desired = unified_follow_desired(gap, v_ego, self._v_f, a_eff, t_follow, **law_kw)
     # Slow non-braking close: feed the low-passed gap and closing speed.
     # If that removes braking physics still needs, keep the unfiltered law.

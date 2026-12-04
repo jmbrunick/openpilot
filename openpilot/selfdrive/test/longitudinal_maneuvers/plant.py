@@ -2,8 +2,9 @@
 import time
 import numpy as np
 
-from cereal import car, log
-import cereal.messaging as messaging
+from opendbc.car.structs import car
+from openpilot.cereal import log
+import openpilot.cereal.messaging as messaging
 from openpilot.common.realtime import Ratekeeper, DT_MDL
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -12,8 +13,9 @@ from openpilot.selfdrive.controls.radard import _LEAD_ACCEL_TAU
 
 
 class _ManeuverParams:
-  def __init__(self, nap_follow_dist):
+  def __init__(self, nap_follow_dist, model_speed=False):
     self.nap_follow_dist = nap_follow_dist
+    self.model_speed = model_speed
     self.migrated = True
 
   def get(self, key, return_default=False):
@@ -27,6 +29,8 @@ class _ManeuverParams:
   def get_bool(self, key):
     if key == "NAPAdaptiveAccel":
       return False
+    if key == "NAPModelSpeed":
+      return self.model_speed
     if key == "NAPFollowDistanceSplitMigrated":
       return self.migrated
     raise AssertionError(key)
@@ -90,7 +94,7 @@ class Plant:
       planner_params.pcmCruise = False
       planner_params.steerRatio = 15.75
       planner_params.wheelbase = 2.959
-      params = _ManeuverParams(nap_follow_dist)
+      params = _ManeuverParams(nap_follow_dist, model_speed=e2e)
 
     self.planner = LongitudinalPlanner(planner_params, init_v=self.speed, params=params)
 
@@ -105,7 +109,7 @@ class Plant:
     control = messaging.new_message('controlsState')
     ss = messaging.new_message('selfdriveState')
     car_state = messaging.new_message('carState')
-    lp = messaging.new_message('liveParameters')
+    lp = messaging.new_message('vehicleParameters')
     car_control = messaging.new_message('carControl')
     model = messaging.new_message('modelV2')
     a_lead = (v_lead - self.v_lead_prev)/self.ts
@@ -130,13 +134,12 @@ class Plant:
     lead.dRel = float(d_rel)
     lead.yRel = 0.0
     lead.vRel = float(v_rel)
-    lead.aRel = float(a_lead - self.acceleration)
     lead.vLead = float(v_lead)
     lead.vLeadK = float(v_lead)
     lead.aLeadK = float(a_lead)
     # TODO use real radard logic for this
     lead.aLeadTau = float(_LEAD_ACCEL_TAU)
-    lead.status = status
+    lead.present = status
     lead.modelProb = float(prob_lead)
     if not self.only_lead2:
       radar.radarState.leadOne = lead
@@ -159,7 +162,6 @@ class Plant:
     model.modelV2.meta.disengagePredictions.gasPressProbs = [float(prob_throttle) for _ in range(6)]
 
     control.controlsState.longControlState = LongCtrlState.pid if self.enabled else LongCtrlState.off
-    ss.selfdriveState.experimentalMode = self.e2e
     ss.selfdriveState.personality = self.personality
     control.controlsState.forceDecel = self.force_decel
     car_state.carState.vEgo = float(self.speed)
@@ -173,7 +175,7 @@ class Plant:
           'carControl': car_control.carControl,
           'controlsState': control.controlsState,
           'selfdriveState': ss.selfdriveState,
-          'liveParameters': lp.liveParameters,
+          'vehicleParameters': lp.vehicleParameters,
           'modelV2': model.modelV2}
     self.planner.update(sm)
     self.acceleration = self.planner.output_a_target

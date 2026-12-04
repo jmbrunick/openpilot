@@ -4,7 +4,7 @@ Opened by a triple-tap on the Settings **nap** button. Tap outside the
 card to dismiss. Not shown on Driving Mannerisms or the main NAP list.
 Simulate Look and False Alert Ignore are mutually exclusive.
 """
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.params import Params
 from openpilot.selfdrive.monitoring.dm_toggles import (
@@ -89,7 +89,7 @@ class HiddenTogglesOverlayMici(Widget):
     self._card_rect = rl.Rectangle(x, y, card_w, card_h)
 
   def _handle_mouse_release(self, mouse_pos: MousePos) -> None:
-    if not rl.check_collision_point_rec(mouse_pos, self._card_rect):
+    if not rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self._card_rect):
       self.dismiss()
 
   def _render(self, _):

@@ -7,7 +7,7 @@ Ignore are mutually exclusive — enabling one clears the other.
 """
 from collections.abc import Callable
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.params import Params
 from openpilot.selfdrive.monitoring.dm_toggles import (
@@ -119,7 +119,7 @@ class HiddenTogglesPopup(Widget):
     self.refresh()
 
   def contains_card(self, mouse_pos: MousePos) -> bool:
-    return rl.check_collision_point_rec(mouse_pos, self._card_rect)
+    return rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self._card_rect)
 
   def _dismiss(self):
     self._on_dismiss()

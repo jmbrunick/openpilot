@@ -2,7 +2,7 @@
 
 There is no rain sensor, and this driving model does not publish rainProb.
 Auto looks at the unwarped ROAD camera Y plane (camerad VisionIpc
-VISION_STREAM_ROAD). The 3X looks through the windshield, focused on the
+VISION_STREAM_NARROW_ROAD). The 3X looks through the windshield, focused on the
 far scene, so drops on the glass are large soft defocused bokeh — not
 sharp beads. The model warp crops that near field away, so this does not
 use modelV2.
@@ -905,7 +905,7 @@ class WindshieldRain:
     return hold
 
   def _stream_names(self) -> tuple[str, ...]:
-    return ("VISION_STREAM_ROAD", "VISION_STREAM_WIDE_ROAD")
+    return ("VISION_STREAM_NARROW_ROAD", "VISION_STREAM_WIDE_ROAD")
 
   def _maybe_fallback_stream(self, now: float) -> None:
     if self.n_frames > 0:
@@ -939,7 +939,8 @@ class WindshieldRain:
         if now - self._last_connect_t < CONNECT_RETRY_S and self._last_connect_t > 0:
           return None
         self._last_connect_t = now
-        from msgq.visionipc import VisionIpcClient, VisionStreamType
+        from msgq.visionipc import VisionIpcClient
+        from openpilot.cereal.visionipc import VisionStreamType
         st = getattr(VisionStreamType, self._stream_names()[self._stream_idx])
         self._client = VisionIpcClient("camerad", st, True)
         self._owns_client = True

@@ -122,7 +122,7 @@ def _exit_angle(res, ring):
 
 
 def test_no_blinker_circulates_chimes_at_one_lap_and_hands_back():
-  core, ring, res = _ring_run()
+  _core, _ring, res = _ring_run()
   assert res.states()[:3] == ["idle", "armed", "active"]
   assert "handback" in res.states() and "lap_cap" in res.reasons
   assert rbt.ALERT_LAP in res.alerts and rbt.ALERT_HANDBACK in res.alerts
@@ -190,7 +190,7 @@ def test_blinker_cancelled_before_the_ramp_keeps_circulating():
     ahead = math.radians((90.0 - math.degrees(math.atan2(y, x))) % 360.0) * 20.0
     return 40.0 <= ahead <= 50.0      # on, then off well before the ramp
 
-  core, ring, res = _ring_run(ring=ring, blinker_fn=blink)
+  _core, ring, res = _ring_run(ring=ring, blinker_fn=blink)
   assert "lap_cap" in res.reasons
 
 
@@ -201,19 +201,19 @@ def _refused(res):
 
 
 def test_refuses_above_the_speed_gate():
-  core, ring, res = _ring_run(v=rbt.v_gate(20.0) + 0.3)
+  _core, _ring, res = _ring_run(v=rbt.v_gate(20.0) + 0.3)
   assert _refused(res) and "speed" in res.reasons
   assert rbt.ALERT_REFUSED in res.alerts
 
 
 def test_refuses_with_poor_gps_accuracy():
-  core, ring, res = _ring_run(gnss_err_fn=lambda t: (0.0, 0.0, 6.0))
+  _core, _ring, res = _ring_run(gnss_err_fn=lambda t: (0.0, 0.0, 6.0))
   assert _refused(res) and "gps" in res.reasons
 
 
 def test_qcom_zero_horizontal_accuracy_uses_the_pose_residual():
   # the 3X's qcomgpsd never fills horizontalAccuracy (always 0): a clean fix still activates via the residual proxy
-  core, ring, res = _ring_run(gnss_err_fn=lambda t: (0.3, -0.2, 0.0, 0.3))
+  core, _ring, res = _ring_run(gnss_err_fn=lambda t: (0.3, -0.2, 0.0, 0.3))
   assert any(res.active)
   assert core.hacc_reported is None and core.effective_hacc() < rbt.HACC_MAX
 
@@ -221,21 +221,21 @@ def test_qcom_zero_horizontal_accuracy_uses_the_pose_residual():
 def test_qcom_zero_accuracy_with_noisy_fixes_or_bad_speed_accuracy_refuses():
   def jumpy(t):
     return (4.0 * math.sin(7.3 * t), 4.0 * math.cos(5.1 * t), 0.0, 0.3)
-  core, ring, res = _ring_run(gnss_err_fn=jumpy)
+  _core, _ring, res = _ring_run(gnss_err_fn=jumpy)
   assert _refused(res) and ({"gps", "pose"} & set(res.reasons))
-  core, ring, res = _ring_run(gnss_err_fn=lambda t: (0.0, 0.0, 0.0, 3.0))
+  _core, _ring, res = _ring_run(gnss_err_fn=lambda t: (0.0, 0.0, 0.0, 3.0))
   assert _refused(res) and "gps" in res.reasons
 
 
 def test_refuses_multi_lane_and_large_rings():
   for ring in (S.synthetic_ring(20.0, lanes=2), S.synthetic_ring(32.0)):
-    core, ring, res = _ring_run(ring=ring)
+    _core, ring, res = _ring_run(ring=ring)
     assert _refused(res), ring
 
 
 def test_refuses_after_a_takeover_on_the_approach():
   # a steering press while armed (OP stays engaged) = takeover on this approach
-  core, ring, res = _ring_run(driver_fn=lambda t, x, y, c: (False, 5.0 < t < 5.3))
+  _core, _ring, res = _ring_run(driver_fn=lambda t, x, y, c: (False, 5.0 < t < 5.3))
   assert _refused(res) and "takeover" in res.reasons
 
 
@@ -252,7 +252,7 @@ def test_refuses_when_the_legacy_assist_owns_the_ring():
 
 def test_refuses_when_the_model_disagrees_at_entry():
   ring = S.synthetic_ring(20.0)
-  core, ring, res = _ring_run(ring=ring, model_fn=lambda t, x, y, psi, v: -0.08)
+  _core, ring, res = _ring_run(ring=ring, model_fn=lambda t, x, y, psi, v: -0.08)
   assert not any(res.active)
 
 
@@ -269,12 +269,12 @@ def test_model_disagreement_mid_ring_hands_back():
       return 0.06           # model says hard right (exit) while the template circles left
     return follow(t, x, y, psi, v)
 
-  core, ring, res = _ring_run(ring=ring, model_fn=model)
+  _core, ring, res = _ring_run(ring=ring, model_fn=model)
   assert "model_disagree" in res.reasons and rbt.ALERT_HANDBACK in res.alerts
 
 
 def test_gps_loss_mid_ring_hands_back():
-  core, ring, res = _ring_run(gnss_err_fn=lambda t: (0.0, 0.0, 1.5 if t < 16.0 else 12.0))
+  _core, _ring, res = _ring_run(gnss_err_fn=lambda t: (0.0, 0.0, 1.5 if t < 16.0 else 12.0))
   assert "gps" in res.reasons and rbt.ALERT_HANDBACK in res.alerts
 
 
@@ -296,7 +296,7 @@ def test_takeover_mid_ring_holds_until_20_m_past_the_exit():
       return 0.0
     return S.ring_follower_model(ring)(t, x, y, psi, v)
 
-  core, ring, res = _ring_run(ring=ring, driver_fn=driver, model_fn=model, duration=40.0)
+  _core, ring, res = _ring_run(ring=ring, driver_fn=driver, model_fn=model, duration=40.0)
   assert "taken" in res.states()
   i_taken = res.state.index(rbt.TAKEN)
   assert all(res.hold[i] for i in range(i_taken, i_taken + 100))
@@ -308,7 +308,7 @@ def test_takeover_mid_ring_holds_until_20_m_past_the_exit():
 
 
 def test_lat_off_on_the_approach_is_a_takeover_with_hold():
-  core, ring, res = _ring_run(lat_active_fn=lambda t: not (6.0 < t < 7.0), duration=12.0)
+  _core, _ring, res = _ring_run(lat_active_fn=lambda t: not (6.0 < t < 7.0), duration=12.0)
   assert "taken" in res.states() and any(res.hold)
 
 
@@ -318,7 +318,7 @@ def test_lat_off_on_the_approach_is_a_takeover_with_hold():
 def test_output_respects_accel_jerk_rate_and_panda(radius):
   ring = S.synthetic_ring(radius)
   v = rbt.v_gate(radius) - 0.2
-  core, ring, res = _ring_run(ring=ring, v=v)
+  _core, ring, res = _ring_run(ring=ring, v=v)
   assert any(res.active)
   assert res.max_out_accel <= rbt.A_LIM + 1e-6
   assert res.max_out_jerk <= rbt.J_LIM + 1e-3
@@ -396,8 +396,8 @@ def test_param_cereal_and_events_present():
   assert '{"NAPRoundaboutAssist", {PERSISTENT, BOOL, "0"}}' in keys
   capnp = (REPO / "cereal/log.capnp").read_text()
   for f in ("ringTemplateState @80 :UInt8", "ringTemplateAlert @81 :UInt8", "ringTemplateExitM @82 :Float32",
-            "ringTemplateHold @83 :Bool", "roundaboutTemplateLap @117", "roundaboutTemplateHandback @118",
-            "roundaboutTemplateRefused @119"):
+            "ringTemplateHold @83 :Bool", "roundaboutTemplateLap @124", "roundaboutTemplateHandback @125",  # renumbered on the 0.11.3 rebase
+            "roundaboutTemplateRefused @126"):
     assert f in capnp, f
   ev = (REPO / "selfdrive/selfdrived/events.py").read_text()
   for name in ("roundaboutTemplateLap", "roundaboutTemplateHandback", "roundaboutTemplateRefused"):

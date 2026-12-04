@@ -657,11 +657,11 @@ def _hold_for(engagement):
 
 
 def _hold_kwargs(engagement, dt=None):
-  kwargs = dict(
-    alc_active=bool(getattr(engagement, "_nap_alc_active", False)),
-    v_ego=float(getattr(engagement, "_nap_v_ego", 0.0) or 0.0),
-    stalk_state=int(getattr(engagement, "_nap_stalk_state", 0) or 0),
-  )
+  kwargs = {
+    "alc_active": bool(getattr(engagement, "_nap_alc_active", False)),
+    "v_ego": float(getattr(engagement, "_nap_v_ego", 0.0) or 0.0),
+    "stalk_state": int(getattr(engagement, "_nap_stalk_state", 0) or 0),
+  }
   if dt is not None:
     kwargs["dt"] = dt
   return kwargs

@@ -139,8 +139,8 @@ def test_settings_and_docs_cover_warning_and_reset():
   popup = (ROOT / "selfdrive" / "ui" / "layouts" / "settings" / "hidden_toggles.py").read_text(encoding="utf-8")
   overlay = (ROOT / "selfdrive" / "ui" / "mici" / "layouts" / "settings" / "hidden_toggles.py").read_text(encoding="utf-8")
   content = (ROOT / "selfdrive" / "ui" / "layouts" / "settings" / "nap_content.py").read_text(encoding="utf-8")
-  docs = (ROOT / "docs-nap" / "force-offroad.md").read_text(encoding="utf-8")
-  readme = (ROOT / "docs-nap" / "README.md").read_text(encoding="utf-8")
+  docs = (ROOT.parent / "docs-nap" / "force-offroad.md").read_text(encoding="utf-8")
+  readme = (ROOT.parent / "docs-nap" / "README.md").read_text(encoding="utf-8")
   ui_state = (ROOT / "selfdrive" / "ui" / "ui_state.py").read_text(encoding="utf-8")
 
   assert "apply_nap_factory_defaults" in nap

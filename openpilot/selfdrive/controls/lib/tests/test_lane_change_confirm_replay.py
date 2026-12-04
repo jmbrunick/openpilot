@@ -26,10 +26,11 @@ steeringPressed, else 0. Torque is linearly interpolated to 100 Hz (card
 / controlsd) and 20 Hz (DesireHelper); discrete signals are held.
 """
 
-from cereal import car, log
+from opendbc.car.structs import car
 
+from openpilot.cereal import log
 from openpilot.common.constants import CV
-from openpilot.selfdrive.car.car_specific import CarSpecificEvents
+from openpilot.selfdrive.car.car_events import CarEvents
 from openpilot.selfdrive.controls.lib.desire_helper import (
   LANE_CHANGE_SPEED_MIN,
   DesireHelper,
@@ -379,10 +380,10 @@ def _upsample(trace, hz=100, src_hz=10):
 
 
 class Replay:
-  """card (CarSpecificEvents) + controlsd emergency + DesireHelper at 20 Hz."""
+  """card (CarEvents) + controlsd emergency + DesireHelper at 20 Hz."""
 
   def __init__(self):
-    self.cse = CarSpecificEvents(_cp())
+    self.cse = CarEvents(_cp())
     self.dh = DesireHelper()
     self.yank = EmergencyYankTracker()
     self.lct = TippedLaneChangeTorque()

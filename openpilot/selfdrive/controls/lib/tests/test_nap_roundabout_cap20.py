@@ -33,7 +33,7 @@ def test_cap_is_the_minimum_for_20_mph_on_a_20_m_centerline():
 @pytest.mark.parametrize("radius", [14.0, 17.4, 20.0, 22.0, 30.0])
 def test_20_mph_class_circulation_within_limits(radius):
   v = rbt.v_gate_cap(radius) - 0.2
-  core, res = _run(radius, v)
+  _core, res = _run(radius, v)
   assert any(res.active) and res.cap_frames > 0
   assert res.max_out_accel <= rbt.A_CAP + 1e-6
   assert res.max_out_jerk <= rbt.J_LIM + 1e-3
@@ -42,12 +42,12 @@ def test_20_mph_class_circulation_within_limits(radius):
 
 
 def test_20_mph_on_a_20_m_ring_refuses_without_the_cap():
-  core, res = _run(20.0, 20.0 * MPH, cap=False, duration=20.0)
+  _core, res = _run(20.0, 20.0 * MPH, cap=False, duration=20.0)
   assert "refused" in res.states() and "speed" in res.reasons and res.cap_frames == 0
 
 
 def test_cap_off_is_identical_to_stock():
-  core, res = _run(20.0, rbt.v_gate(20.0) - 0.2, cap=False)
+  _core, res = _run(20.0, rbt.v_gate(20.0) - 0.2, cap=False)
   assert any(res.active) and res.cap_frames == 0
   assert res.max_out_accel <= rbt.A_LIM + 1e-6
 
@@ -114,12 +114,12 @@ def test_wiring():
   card = (REPO / "selfdrive/car/card.py").read_text()
   assert "can_sends.insert(0, self._preap_lat_yield_flag(CC))" in card
   assert "encode_yield_flag(on_rb, under, ring_cap=ring_cap)" in card
-  assert "ringCapNAP @18 :Bool" in (REPO / "opendbc_repo/opendbc/car/car.capnp").read_text()
+  assert "ringCapNAP @19 :Bool"  # @18 taken upstream in (REPO.parent / "opendbc_repo/opendbc/car/car.capnp").read_text()
   assert "ringTemplateCap @84 :Bool" in (REPO / "cereal/log.capnp").read_text()
   assert '{"NAPRoundaboutCap20", {PERSISTENT, BOOL, "1"}}' in (REPO / "common/nap_params_keys.h").read_text()
-  cc = (REPO / "opendbc_repo/opendbc/car/tesla/carcontroller.py").read_text()
+  cc = (REPO.parent / "opendbc_repo/opendbc/car/tesla/carcontroller.py").read_text()
   assert "self.ring_cap.apply(" in cc
-  h = (REPO / "opendbc_repo/opendbc/safety/modes/tesla_preap_tx.h").read_text()
+  h = (REPO.parent / "opendbc_repo/opendbc/safety/modes/tesla_preap_tx.h").read_text()
   assert "preap_steer_angle_cmd_checks(desired_angle" in h
 
 

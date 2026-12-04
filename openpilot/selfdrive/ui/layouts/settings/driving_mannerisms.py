@@ -21,6 +21,8 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   NAP_CONE_LINE_HOLD,
   NAP_OBSTACLE_CHIME,
   NAP_STOPLIGHT_CHIME,
+  NAP_MODEL_SPEED,
+  MODEL_SPEED_DESCRIPTION,
   NAP_DRIVER_LAT_HANDOFF,
   NAP_LOW_VIS_BACKOFF,
   NAP_HYPERMILE,
@@ -143,6 +145,14 @@ class DrivingMannerismsLayout(Widget):
       callback=self._on_stoplight_chime,
     )
     self._all_items.append(self._stoplight_chime)
+
+    self._model_speed = toggle_item(
+      "Model speed (Pre-AP)",
+      description=MODEL_SPEED_DESCRIPTION,
+      initial_state=self._params.get_bool(NAP_MODEL_SPEED),
+      callback=self._on_model_speed,
+    )
+    self._all_items.append(self._model_speed)
 
     self._turn_geom = toggle_item(
       "Turn Geometry Correction",
@@ -278,6 +288,9 @@ class DrivingMannerismsLayout(Widget):
   def _on_stoplight_chime(self, state):
     self._params.put_bool(NAP_STOPLIGHT_CHIME, state)
 
+  def _on_model_speed(self, state):
+    self._params.put_bool(NAP_MODEL_SPEED, state)
+
   def _on_turn_geom(self, state):
     self._params.put_bool(NAP_LAT_TURN_GEOM, state)
 
@@ -330,6 +343,7 @@ class DrivingMannerismsLayout(Widget):
     self._cone_hold.action_item.set_state(self._params.get_bool(NAP_CONE_LINE_HOLD))
     self._obstacle_chime.action_item.set_state(self._params.get_bool(NAP_OBSTACLE_CHIME))
     self._stoplight_chime.action_item.set_state(self._params.get_bool(NAP_STOPLIGHT_CHIME))
+    self._model_speed.action_item.set_state(self._params.get_bool(NAP_MODEL_SPEED))
     self._turn_geom.action_item.set_state(self._params.get_bool(NAP_LAT_TURN_GEOM))
     self._ref_offset_buttons.action_item.set_selected_button(lat_ref_offset_index(self._params))
     self._turn_in_buttons.action_item.set_selected_button(turn_in_delay_index(self._params))

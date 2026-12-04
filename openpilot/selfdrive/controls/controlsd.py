@@ -2,8 +2,9 @@
 import math
 from numbers import Number
 
-from cereal import car, log
-import cereal.messaging as messaging
+from openpilot.cereal import log
+from opendbc.car.structs import car
+import openpilot.cereal.messaging as messaging
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process, DT_CTRL, Priority, Ratekeeper
@@ -40,6 +41,7 @@ from openpilot.selfdrive.controls.lib.nap_roundabout_template import RoundaboutT
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
+from openpilot.selfdrive.controls.lib.latcontrol_curvature import LatControlCurvature
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.gap_lock import slack_for_guard
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
@@ -68,13 +70,14 @@ class Controls:
 
     self.CI = interfaces[self.CP.carFingerprint](self.CP)
 
-    self.sm = messaging.SubMaster(['liveDelay', 'liveParameters', 'liveTorqueParameters', 'modelV2', 'selfdriveState',
-                                   'liveCalibration', 'livePose', 'longitudinalPlan', 'lateralManeuverPlan', 'carState', 'carOutput',
+    self.sm = messaging.SubMaster(['lateralDelay', 'vehicleParameters', 'lateralTorqueParameters', 'modelV2', 'selfdriveState',
+                                   'extrinsicsCalibration', 'deviceMotion', 'longitudinalPlan', 'lateralManeuverPlan', 'carState', 'carOutput',
                                    'driverMonitoringState', 'onroadEvents', 'driverAssistance', 'liveMapDataNAP', 'radarState',
-                                   'gpsLocation', 'gpsLocationExternal', 'roadCameraState', 'coneLineNAP', 'pathObstacleVisionNAP'], poll='selfdriveState',
-                                  ignore_alive=['roadCameraState', 'coneLineNAP', 'pathObstacleVisionNAP'],
-                                  ignore_avg_freq=['roadCameraState', 'coneLineNAP', 'pathObstacleVisionNAP'],
-                                  ignore_valid=['roadCameraState', 'coneLineNAP', 'pathObstacleVisionNAP'])
+                                   'gpsLocation', 'gpsLocationExternal', 'narrowRoadCameraState', 'coneLineNAP', 'pathObstacleVisionNAP'],
+                                  poll='selfdriveState',
+                                  ignore_alive=['narrowRoadCameraState', 'coneLineNAP', 'pathObstacleVisionNAP'],
+                                  ignore_avg_freq=['narrowRoadCameraState', 'coneLineNAP', 'pathObstacleVisionNAP'],
+                                  ignore_valid=['narrowRoadCameraState', 'coneLineNAP', 'pathObstacleVisionNAP'])
     self.pm = messaging.PubMaster(['carControl', 'controlsState'])
 
     self.steer_limited_by_safety = False
@@ -130,6 +133,8 @@ class Controls:
     self.LaC: LatControl
     if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
       self.LaC = LatControlAngle(self.CP, self.CI, DT_CTRL)
+    elif self.CP.steerControlType == car.CarParams.SteerControlType.curvature:
+      self.LaC = LatControlCurvature(self.CP, self.CI, DT_CTRL)
     elif self.CP.lateralTuning.which() == 'pid':
       self.LaC = LatControlPID(self.CP, self.CI, DT_CTRL)
     elif self.CP.lateralTuning.which() == 'torque':
@@ -137,11 +142,11 @@ class Controls:
 
   def update(self):
     self.sm.update(15)
-    if self.sm.updated["liveCalibration"]:
-      self.pose_calibrator.feed_live_calib(self.sm['liveCalibration'])
-    if self.sm.updated["livePose"]:
-      device_pose = Pose.from_live_pose(self.sm['livePose'])
-      self.calibrated_pose = self.pose_calibrator.build_calibrated_pose(device_pose)
+    if self.sm.updated["extrinsicsCalibration"]:
+      self.pose_calibrator.feed_extrinsics_calibration(self.sm['extrinsicsCalibration'])
+    if self.sm.updated["deviceMotion"]:
+      device_motion = Pose.from_device_motion(self.sm['deviceMotion'])
+      self.calibrated_pose = self.pose_calibrator.build_calibrated_pose(device_motion)
 
   def _update_low_visibility(self, engaged: bool):
     """Scale lateral authority when the camera or the model cannot see the road.
@@ -167,9 +172,9 @@ class Controls:
     except Exception:
       path_t, path_y = [], []
     integ = None
-    if self.sm.recv_frame.get('roadCameraState', 0) > 0:
+    if self.sm.recv_frame.get('narrowRoadCameraState', 0) > 0:
       try:
-        integ = int(self.sm['roadCameraState'].integLines)
+        integ = int(self.sm['narrowRoadCameraState'].integLines)
       except Exception:
         integ = None
     sun_ahead = False
@@ -338,7 +343,7 @@ class Controls:
     CS = self.sm['carState']
 
     # Update VehicleModel
-    lp = self.sm['liveParameters']
+    lp = self.sm['vehicleParameters']
     x = max(lp.stiffnessFactor, 0.1)
     sr = max(lp.steerRatio, 0.1)
     self.VM.update_params(x, sr)
@@ -347,10 +352,10 @@ class Controls:
     self.curvature = -self.VM.calc_curvature(steer_angle_without_offset, CS.vEgo, lp.roll)
 
     # Update Torque Params
-    if self.CP.lateralTuning.which() == 'torque':
-      torque_params = self.sm['liveTorqueParameters']
-      if self.sm.all_checks(['liveTorqueParameters']) and torque_params.useParams:
-        self.LaC.update_live_torque_params(torque_params.latAccelFactorFiltered, torque_params.latAccelOffsetFiltered,
+    if isinstance(self.LaC, LatControlTorque):
+      torque_params = self.sm['lateralTorqueParameters']
+      if self.sm.all_checks(['lateralTorqueParameters']) and torque_params.useParams:
+        self.LaC.update_torque_parameters(torque_params.latAccelFactorFiltered, torque_params.latAccelOffsetFiltered,
                                            torque_params.frictionCoefficientFiltered)
 
     long_plan = self.sm['longitudinalPlan']
@@ -499,7 +504,7 @@ class Controls:
     # accel PID loop
     pid_accel_limits = self.CI.get_pid_accel_limits(self.CP, CS.vEgo, CS.vCruise * CV.KPH_TO_MS)
     lead_v_rel = lead_d_rel = lead_slack = lead_a_lead = None
-    if self.sm.valid['radarState'] and self.sm['radarState'].leadOne.status:
+    if self.sm.valid['radarState'] and self.sm['radarState'].leadOne.present:
       lead = self.sm['radarState'].leadOne
       lead_d_rel = float(lead.dRel)
       lead_v_rel = float(CS.vEgo) - float(lead.vLead)
@@ -589,7 +594,7 @@ class Controls:
       self.desired_curvature, curvature_limited = clip_curvature(
         CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll,
         self.rb_template.max_lat_accel_no_roll(MAX_LATERAL_ACCEL_NO_ROLL))  # NAP roundabout cap (stock unless active)
-    lat_delay = self.sm["liveDelay"].lateralDelay + LAT_SMOOTH_SECONDS
+    lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
 
     actuators.curvature = self.desired_curvature
     steer, steeringAngleDeg, lac_log = self.LaC.update(CC.latActive, CS, self.VM, lp,
@@ -607,7 +612,10 @@ class Controls:
       actuators.curvature = float(blended_curvature)
     else:
       actuators.torque = float(steer)
-      actuators.steeringAngleDeg = float(steeringAngleDeg)
+      if self.CP.steerControlType == car.CarParams.SteerControlType.curvature:
+        actuators.curvature = float(steeringAngleDeg)  # LatControlCurvature returns curvature here
+      else:
+        actuators.steeringAngleDeg = float(steeringAngleDeg)
     if low_vis_auth < 1.0:
       actuators.torque = float(actuators.torque) * low_vis_auth
     # Latch what this cycle will tell panda (0x561) for the next hands edge.
@@ -700,12 +708,17 @@ class Controls:
     cs.upAccelCmd = float(self.LoC.pid.p)
     cs.uiAccelCmd = float(self.LoC.pid.i)
     cs.ufAccelCmd = float(self.LoC.pid.f)
-    cs.forceDecel = bool((self.sm['driverMonitoringState'].alertLevel == log.DriverMonitoringState.AlertLevel.three) or
+    cs.forceDecel = bool(self.sm['driverMonitoringState'].noResponseForceDecel or
                          (self.sm['selfdriveState'].state == State.softDisabling))
+
+    # trigger the car's stock driver monitoring escalation
+    CC.driverMonitoringEscalation = cs.forceDecel
 
     lat_tuning = self.CP.lateralTuning.which()
     if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
       cs.lateralControlState.angleState = lac_log
+    elif self.CP.steerControlType == car.CarParams.SteerControlType.curvature:
+      cs.lateralControlState.curvatureState = lac_log
     elif lat_tuning == 'pid':
       cs.lateralControlState.pidState = lac_log
     elif lat_tuning == 'torque':

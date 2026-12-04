@@ -1,7 +1,7 @@
 """Read and write the controls discovered from the on-device settings UI.
 
 No cereal subscriber. Onroad / engaged locks use the Params hardwared
-already maintains (IsOnroad, IsEngaged).
+already maintains (IsOffroad, IsEngaged).
 """
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def _flag(params, key: str) -> bool:
 
 
 def _onroad(params) -> bool:
-  return _flag(params, "IsOnroad")
+  return (not _flag(params, "IsOffroad"))
 
 
 def _engaged(params) -> bool:
@@ -196,8 +196,6 @@ def _needs_confirm(params, ctrl: dict[str, Any], turning_on: bool, confirm: bool
     return True
   if not turning_on:
     return False
-  if ctrl.get("writer") == "experimental" and _flag(params, "ExperimentalModeConfirmed"):
-    return False
   return True
 
 
@@ -214,11 +212,7 @@ def _apply_writer(params, ctrl: dict[str, Any], value: Any) -> None:
     _put(params, param, chosen)
     return
   on = _as_bool(value)
-  if writer == "experimental":
-    _put_bool(params, "ExperimentalMode", on)
-    if on:
-      _put_bool(params, "ExperimentalModeConfirmed", True)
-  elif writer == "dm_sim":
+  if writer == "dm_sim":
     from openpilot.selfdrive.monitoring.dm_toggles import apply_dm_simulate_looking
     apply_dm_simulate_looking(params, on)
   elif writer == "dm_fai":

@@ -6,11 +6,12 @@ import json
 
 import pytest
 
-from cereal import car
+from opendbc.car.structs import car
 from openpilot.selfdrive.controls.lib import longitudinal_planner as lp
 from openpilot.selfdrive.controls.lib.curve_preview import PREVIEW_FREE_A_MS2
 from openpilot.selfdrive.controls.tests.test_curve_preview import _set_model_path
 from openpilot.selfdrive.controls.tests.test_unified_lead_planner import _ConstantAccelerationMpc, _own_lead, _planner
+import itertools
 
 DT = 0.05
 LongCtrlState = car.CarControl.Actuators.LongControlState
@@ -468,7 +469,7 @@ def test_curve_release_with_a_faster_lead_is_smooth_and_no_windup():
   assert max(r[2] - r[1] for r in bound) < 0.30  # no follow +a stored under the bend
   release = [i for i, r in enumerate(rows) if r[1] >= PREVIEW_FREE_A_MS2 - 0.05 and i > 100]
   assert release  # the bend does end
-  jerk = max(abs(b[0] - a[0]) for a, b in zip(rows[100:], rows[101:], strict=False)) / DT
+  jerk = max(abs(b[0] - a[0]) for a, b in itertools.pairwise(rows[100:])) / DT
   assert jerk <= 1.0 + 1e-6  # the exit is the curve's own comfort release, then follow
   assert all(r[0] <= r[1] + 1e-9 for r in rows)
 

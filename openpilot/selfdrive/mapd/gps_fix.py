@@ -159,7 +159,7 @@ def read_live_gnss(
   """Wait for a valid GNSS fix. Returns None if cereal/GPS is unavailable."""
   if sm is None:
     try:
-      import cereal.messaging as messaging
+      import openpilot.cereal.messaging as messaging
       sm = messaging.SubMaster(["gpsLocationExternal", "gpsLocation"])
     except Exception:
       return None

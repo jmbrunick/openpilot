@@ -28,6 +28,7 @@ from openpilot.selfdrive.controls.lib.roundabout_ring_log import LOG_RAW_X, _int
 from openpilot.selfdrive.controls.lib.stalk_tip_turn import PARAM_RING_LATCHED, StalkTipTurn
 from openpilot.selfdrive.mapd.roundabout import roundabout_target_ms
 from openpilot.selfdrive.mapd.roundabout_map import RingGeometry, local_xy, roundabout_comfort_speed_ms
+import itertools
 
 PARAM_ROUNDABOUT_ASSIST = "NAPRoundaboutAssist"
 
@@ -282,7 +283,7 @@ def circle_follow_curvature(x: float, y: float, psi: float, v: float, r_ref: flo
 
 def _dist_to_polyline(x: float, y: float, pts: list[tuple[float, float]]) -> float:
   best = 1e9
-  for (ax, ay), (bx, by) in zip(pts, pts[1:], strict=False):
+  for (ax, ay), (bx, by) in itertools.pairwise(pts):
     dx, dy = bx - ax, by - ay
     L2 = dx * dx + dy * dy
     f = 0.0 if L2 <= 1e-9 else max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / L2))
@@ -322,7 +323,7 @@ def map_match_offset(ring: RingGeometry, x: float, y: float, psi: float) -> tupl
   best = None
   hx, hy = math.sin(psi), math.cos(psi)
   for pts in ring.approaches:
-    for (ax, ay), (bx, by) in zip(pts, pts[1:], strict=False):
+    for (ax, ay), (bx, by) in itertools.pairwise(pts):
       dx, dy = bx - ax, by - ay
       L = math.hypot(dx, dy)
       if L < 1e-3 or (dx * hx + dy * hy) / L < MATCH_COS:   # travel direction (see ring_geometry)
@@ -607,7 +608,7 @@ class RoundaboutGuide:
     self.model_hist.append((t, -sense * model_k))
     while self.model_hist and self.model_hist[0][0] < t - RING_REF_HOLD_S:
       self.model_hist.popleft()
-    self.k_ref = max(0.0, max(m for _, m in self.model_hist))
+    self.k_ref = max(0.0, *(m for _, m in self.model_hist))
     drv = driver or DriverInput()
     drv_active, self.drv_s = RH.driver_wins(drv.stalk_held, drv.pressed, drv.torque, sense, self.drv_s, dt)
     if self.latched and self.phase != EXITING:

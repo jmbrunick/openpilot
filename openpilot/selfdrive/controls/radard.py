@@ -6,7 +6,8 @@ from collections import deque
 from typing import Any
 
 import capnp
-from cereal import messaging, log, car
+from openpilot.cereal import messaging, log
+from opendbc.car.structs import car
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL, Priority, config_realtime_process
@@ -63,7 +64,6 @@ SPEED, ACCEL = 0, 1     # Kalman filter states enum
 # stationary qualification parameters
 V_EGO_STATIONARY = 4.   # no stationary object flag below this speed
 
-RADAR_TO_CENTER = 2.7   # (deprecated) RADAR is ~ 2.7m ahead from center of car
 RADAR_TO_CAMERA = 1.52  # RADAR is ~ 1.5m ahead from center of mesh frame
 
 # Bosch radar updates at 8 Hz; use actual measurement interval for KF
@@ -124,7 +124,7 @@ class Track:
     self.yRel = y_rel   # -LAT_DIST
     self.vRel = v_rel   # REL_SPEED
     self.vLead = v_lead
-    self.measured = measured   # measured or estimate
+    self.measured = measured   # measured or estimate (NAP: early-lead / sensor-dirty gates)
 
     # computed velocity and accelerations
     if measured and kalman_params is not None:
@@ -159,8 +159,7 @@ class Track:
       "vLeadK": float(self.vLeadK),
       "aLeadK": float(self.aLeadK),
       "aLeadTau": float(self.aLeadTau.x),
-      "status": True,
-      "fcw": self.is_potential_fcw(model_prob),
+      "present": True,
       "modelProb": model_prob,
       "radar": True,
       "radarTrackId": self.identifier,
@@ -171,9 +170,6 @@ class Track:
     # stop for stuff in front of you and low speed, even without model confirmation
     # Radar points closer than 0.75, are almost always glitches on toyota radars
     return abs(self.yRel) < 1.0 and (v_ego < V_EGO_STATIONARY) and (0.75 < self.dRel < 25)
-
-  def is_potential_fcw(self, model_prob: float):
-    return model_prob > .9
 
   def __str__(self):
     ret = f"x: {self.dRel:4.1f}  y: {self.yRel:4.1f}  v: {self.vRel:4.1f}  a: {self.aLeadK:4.1f}"
@@ -251,9 +247,8 @@ def get_RadarState_from_vision(lead_msg: capnp._DynamicStructReader, v_ego: floa
     "vLeadK": float(v_ego + lead_v_rel_pred),
     "aLeadK": float(lead_msg.a[0]),
     "aLeadTau": 0.3,
-    "fcw": False,
     "modelProb": float(lead_msg.prob),
-    "status": True,
+    "present": True,
     "radar": False,
     "radarTrackId": -1,
   }
@@ -316,7 +311,7 @@ class LeadTrackAssociation:
 
     vision_prob_min = RAIN_VISION_ONLY_MIN_PROB if radar_prefer else .5
 
-    lead_dict = {'status': False}
+    lead_dict = {'present': False}
     if track is not None:
       lead_dict = track.get_RadarState(lead_msg.prob)
     elif (radar_prefer and self._held_radar_lead is not None and
@@ -332,9 +327,9 @@ class LeadTrackAssociation:
       # Vision-only at |yRel| ≳ 2 is a new association. Do not start one
       # while the path model is collapsed (right-side construction blip).
       if collapse_blocks_new_lead(lead_dict.get("yRel"), collapsed, incumbent=False):
-        lead_dict = {'status': False}
+        lead_dict = {'present': False}
 
-    if not lead_dict['status'] and early:
+    if not lead_dict['present'] and early:
       # Lone fast-closing in-path track, nothing else to follow.
       lead_dict = early[0].get_RadarState(float(lead_msg.prob))
     if self.early is not None:
@@ -345,10 +340,10 @@ class LeadTrackAssociation:
       low_speed_tracks = [candidate for candidate in tracks.values() if candidate.potential_low_speed_lead(v_ego)]
       if low_speed_tracks:
         closest_track = min(low_speed_tracks, key=lambda candidate: candidate.dRel)
-        if (not lead_dict['status']) or (closest_track.dRel < lead_dict['dRel']):
+        if (not lead_dict['present']) or (closest_track.dRel < lead_dict['dRel']):
           lead_dict = closest_track.get_RadarState()
 
-    if lead_dict.get('status'):
+    if lead_dict.get('present'):
       lat = path_lateral_m(lead_dict, path_x, path_y)
       if lat is not None:
         lead_dict["dPath"] = float(lat)
@@ -391,12 +386,12 @@ def _radar_point(pt) -> dict:
 
 def _radar_lead(lead) -> dict | None:
   try:
-    if lead is None or not bool(lead.status):
+    if lead is None or not bool(lead.present):
       return None
     track = _capnp_attr(lead, "radarTrackId")
     prob = _capnp_attr(lead, "modelProb")
     return {
-      "status": True,
+      "present": True,
       "dRel": float(lead.dRel),
       "yRel": float(lead.yRel),
       "modelProb": 1.0 if prob is None else float(prob),
@@ -533,8 +528,8 @@ class RadarD:
 
   def update(self, sm: messaging.SubMaster, rr: car.RadarData):
     self._obstacle_pending = False
-    self.ready = sm.seen['modelV2']
     self.current_time = 1e-9*max(sm.logMonoTime.values())
+    self.ready = sm.seen['modelV2']
 
     if sm.recv_frame['carState'] != self.last_v_ego_frame:
       self.v_ego = sm['carState'].vEgo
@@ -544,8 +539,8 @@ class RadarD:
       self.engaged = bool(getattr(cruise, 'enabled', False))
 
     radar_timed_out = False
-    if sm.updated['liveTracks']:
-      radar_update_time = 1e-9 * sm.logMonoTime['liveTracks']
+    if sm.updated['radarTracks']:
+      radar_update_time = 1e-9 * sm.logMonoTime['radarTracks']
       radar_dt = RADAR_DT
       if self.last_radar_update_time is not None:
         observed_radar_dt = radar_update_time - self.last_radar_update_time
@@ -584,14 +579,13 @@ class RadarD:
       self._update_cone_line(sm, (), RADAR_DT)
 
     # *** publish radarState ***
-    # Exclude liveTracks from validity check: it arrives at radar rate (8Hz for
+    # Exclude radarTracks from validity check: it arrives at radar rate (8Hz for
     # Bosch) not the 20Hz SubMaster expects, so all_checks() would mark it stale
     # between radar updates and cascade valid=False through the whole pipeline.
     self.radar_state_valid = sm.all_checks(service_list=['modelV2', 'carState'])
     self.radar_state = log.RadarState.new_message()
     self.radar_state.mdMonoTime = sm.logMonoTime['modelV2']
     self.radar_state.radarErrors = rr.errors
-    self.radar_state.carStateMonoTime = sm.logMonoTime['carState']
     # SensorDirty is the radar's own obstruction self-report. With live
     # measured tracks it must not soft-disable or lock out re-engage
     # (I-40 gorge, Oct 4 03:03:59 CT). Only that one flag is masked, and only
@@ -626,7 +620,7 @@ class RadarD:
     except (TypeError, AttributeError):
       lane_probs = None
     collapsed = path_model_collapsed(lane_probs, path_x, path_y)
-    lead_one: dict[str, Any] = {'status': False}
+    lead_one: dict[str, Any] = {'present': False}
     if len(leads_v3) > 1:
       lead_one = self.lead_one_association.update(
         self.v_ego, self.ready, self.tracks, leads_v3[0], model_v_ego,
@@ -637,7 +631,7 @@ class RadarD:
         self.v_ego, self.ready, self.tracks, leads_v3[1], model_v_ego,
         rain_hold=radar_prefer, radar_prefer=radar_prefer,
         path_x=path_x, path_y=path_y, collapsed=collapsed)
-    path_lead = bool(lead_one.get('status') and lead_one.get('radar'))
+    path_lead = bool(lead_one.get('present') and lead_one.get('radar'))
     self.reliability.set_path_lead(path_lead)
     self.rain_gate.set_reliable(healthy, alert=self.reliability.should_alert)
     if hasattr(self.radar_state, "radarPreferFallback"):
@@ -711,7 +705,7 @@ class RadarD:
     lead_ids: list = []
     model_leads: list = []
     try:
-      leads_v2 = sm['modelV2'].leads
+      leads_v2: list = []  # modelV2.leads (v2) is deprecated upstream; leadsV3 only
       radar_leads = []
       if self.radar_state is not None:
         radar_leads = [_radar_lead(self.radar_state.leadOne), _radar_lead(self.radar_state.leadTwo)]
@@ -802,7 +796,7 @@ def _cone_lead_xs(model, radar_state) -> list[float]:
   for name in ("leadOne", "leadTwo"):
     try:
       lead = getattr(radar_state, name)
-      if bool(lead.status) and abs(float(lead.yRel)) < 1.8:
+      if bool(lead.present) and abs(float(lead.yRel)) < 1.8:
         out.append(float(lead.dRel) + RADAR_TO_CAMERA_M)
     except Exception:
       continue
@@ -811,7 +805,7 @@ def _cone_lead_xs(model, radar_state) -> list[float]:
 
 # fuses camera and radar data for best lead detection
 def main() -> None:
-  config_realtime_process(5, Priority.CTRL_LOW)
+  config_realtime_process(6, Priority.CTRL_LOW)
 
   # wait for stats about the car to come in from controls
   cloudlog.info("radard is waiting for CarParams")
@@ -819,7 +813,7 @@ def main() -> None:
   cloudlog.info("radard got CarParams")
 
   # *** setup messaging
-  sm = messaging.SubMaster(['modelV2', 'carState', 'liveTracks'], poll='modelV2')
+  sm = messaging.SubMaster(['modelV2', 'carState', 'radarTracks'], poll='modelV2')
   pm = messaging.PubMaster(['radarState', 'coneLineNAP', 'pathObstacleNAP'])
 
   RD = RadarD(CP.radarDelay)
@@ -828,7 +822,7 @@ def main() -> None:
     sm.update()
 
     if sm.updated['modelV2']:
-      RD.update(sm, sm['liveTracks'])
+      RD.update(sm, sm['radarTracks'])
       RD.publish(pm)
       RD.run_obstacle(pm)
 

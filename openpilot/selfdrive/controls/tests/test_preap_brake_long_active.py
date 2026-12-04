@@ -8,7 +8,9 @@ an error event with no alert and no chime.
 from pathlib import Path
 from types import SimpleNamespace
 
-from cereal import car, log
+from opendbc.car.structs import car
+
+from openpilot.cereal import log
 from opendbc.car.tesla.preap.constants import PEDAL_LONG_K_BP, PEDAL_LONG_KI_V, PEDAL_LONG_KP_V
 
 from openpilot.common.realtime import DT_CTRL
@@ -43,29 +45,29 @@ def _cp(**kwargs):
 
 
 def _active(**kwargs):
-  params = dict(
-    enabled=True,
-    longitudinal_override=False,
-    openpilot_longitudinal=True,
-    preap_pedal=True,
-    enable_long_control=True,
-    driver_brake=False,
-  )
+  params = {
+    "enabled": True,
+    "longitudinal_override": False,
+    "openpilot_longitudinal": True,
+    "preap_pedal": True,
+    "enable_long_control": True,
+    "driver_brake": False,
+  }
   params.update(kwargs)
   return preap_longitudinal_active(**params)
 
 
 def _disables(**kwargs):
-  params = dict(
-    preap_pedal=True,
-    driver_brake=False,
-    prev_driver_brake=False,
-    brake_pressed=False,
-    prev_brake_pressed=False,
-    regen_braking=False,
-    prev_regen_braking=False,
-    standstill=False,
-  )
+  params = {
+    "preap_pedal": True,
+    "driver_brake": False,
+    "prev_driver_brake": False,
+    "brake_pressed": False,
+    "prev_brake_pressed": False,
+    "regen_braking": False,
+    "prev_regen_braking": False,
+    "standstill": False,
+  }
   params.update(kwargs)
   return brake_signal_disables(**params)
 

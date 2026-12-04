@@ -4,7 +4,7 @@ import time
 import wave
 
 
-from cereal import car, messaging
+from openpilot.cereal import log, messaging
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import Ratekeeper
@@ -12,7 +12,7 @@ from openpilot.common.utils import retry
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.system import micd
-from openpilot.system.hardware import HARDWARE
+from openpilot.common.hardware import HARDWARE
 from openpilot.selfdrive.ui.obstacle_chime import (
   OBSTACLE_CHIME_FILE,
   OBSTACLE_CHIME_ID,
@@ -30,11 +30,12 @@ SAMPLE_RATE = 48000
 SAMPLE_BUFFER = 4096 # (approx 100ms)
 MAX_VOLUME = 1.0
 MIN_VOLUME = 0.1
-ALERT_RAMP_TIME = 4 # seconds to ramp to max volume for warningImmediate
+ALERT_RAMP_TIME = 4 # seconds to ramp critical alerts to max volume
+ALERT_MAX_TIME = 8 # seconds before critical alerts switch to the max sound
 SELFDRIVE_STATE_TIMEOUT = 5 # 5 seconds
 FILTER_DT = 1. / (micd.SAMPLE_RATE / micd.FFT_SAMPLES)
 
-AMBIENT_DB = 24 # DB where MIN_VOLUME is applied
+AMBIENT_DB = 22 # DB where MIN_VOLUME is applied
 DB_SCALE = 30 # AMBIENT_DB + DB_SCALE is where MAX_VOLUME is applied
 
 VOLUME_BASE = 20
@@ -42,7 +43,10 @@ if HARDWARE.get_device_type() == "tizi":
   AMBIENT_DB = 30
   VOLUME_BASE = 10
 
-AudibleAlert = car.CarControl.HUDControl.AudibleAlert
+AudibleAlert = log.SelfdriveState.AudibleAlert
+# internal sound keys, not AudibleAlerts
+CRITICAL_MAX = -1
+DM_CRITICAL_MAX = -2
 
 
 sound_list: dict[int, tuple[str, int | None, float]] = {
@@ -51,22 +55,32 @@ sound_list: dict[int, tuple[str, int | None, float]] = {
   AudibleAlert.disengage: ("disengage.wav", 1, MAX_VOLUME),
   AudibleAlert.refuse: ("refuse.wav", 1, MAX_VOLUME),
 
-  AudibleAlert.prompt: ("prompt.wav", 1, MAX_VOLUME),
-  AudibleAlert.promptRepeat: ("prompt.wav", None, MAX_VOLUME),
-  AudibleAlert.promptDistracted: ("prompt_distracted.wav", None, MAX_VOLUME),
+  AudibleAlert.prompt: ("warning.wav", 1, MAX_VOLUME),
+  AudibleAlert.promptRepeat: ("warning.wav", None, MAX_VOLUME),
+  AudibleAlert.promptDistracted: ("dm_warning.wav", None, MAX_VOLUME),
 
-  AudibleAlert.warningSoft: ("warning_soft.wav", None, MAX_VOLUME),
-  AudibleAlert.warningImmediate: ("warning_immediate.wav", None, MAX_VOLUME),
+  AudibleAlert.preAlert: ("pre_alert.wav", 1, MAX_VOLUME),
+
+  AudibleAlert.warningSoft: ("critical.wav", None, MAX_VOLUME),
+  AudibleAlert.warningImmediateSystem: ("critical.wav", None, MAX_VOLUME),
+  AudibleAlert.warningImmediateUser: ("dm_critical.wav", None, MAX_VOLUME),
+  CRITICAL_MAX: ("critical_max.wav", None, MAX_VOLUME),
+  DM_CRITICAL_MAX: ("dm_critical_max.wav", None, MAX_VOLUME),
 }
-if HARDWARE.get_device_type() == "tizi":
-  sound_list.update({
-    AudibleAlert.engage: ("engage_tizi.wav", 1, MAX_VOLUME),
-    AudibleAlert.disengage: ("disengage_tizi.wav", 1, MAX_VOLUME),
-  })
-# Negative id: not an AudibleAlert ordinal. Played from alertType obstacleChime/*.
+
+# NAP: negative ids are not AudibleAlert ordinals.
+# Animal / person chime, played from alertType obstacleChime/*.
 sound_list[OBSTACLE_CHIME_ID] = (OBSTACLE_CHIME_FILE, 1, MAX_VOLUME)
-# Stoplight-green ding. Played from stoplightNAP.chime, not from an alert.
+# Stoplight-green ding, played from stoplightNAP.chime, not from an alert.
 sound_list[STOPLIGHT_CHIME_ID] = (STOPLIGHT_CHIME_FILE, 1, MAX_VOLUME)
+NAP_OPTIONAL_SOUNDS = (OBSTACLE_CHIME_ID, STOPLIGHT_CHIME_ID)
+
+# critical alerts ramp up in volume, then switch to their max sound
+critical_max_sounds = {
+  AudibleAlert.warningSoft: CRITICAL_MAX,
+  AudibleAlert.warningImmediateSystem: CRITICAL_MAX,
+  AudibleAlert.warningImmediateUser: DM_CRITICAL_MAX,
+}
 
 def check_selfdrive_timeout_alert(sm):
   ss_missing = time.monotonic() - sm.recv_time['selfdriveState']
@@ -83,6 +97,7 @@ class Soundd:
     self.load_sounds()
 
     self.current_alert = AudibleAlert.none
+    self.current_sound = AudibleAlert.none
     self.current_volume = MIN_VOLUME
     self.current_sound_frame = 0
 
@@ -90,6 +105,7 @@ class Soundd:
     self.ramp_start_time = 0.
 
     self.selfdrive_timeout_alert = False
+    self.pending_stop = False
 
     self.spl_filter_weighted = FirstOrderFilter(0, 2.5, FILTER_DT, initialized=False)
 
@@ -98,10 +114,10 @@ class Soundd:
 
     # Load all sounds
     for sound in sound_list:
-      filename, play_count, volume = sound_list[sound]
+      filename, _, _ = sound_list[sound]
 
       try:
-        with wave.open(BASEDIR + "/selfdrive/assets/sounds/" + filename, 'r') as wavefile:
+        with wave.open(BASEDIR + "/openpilot/selfdrive/assets/sounds/" + filename, 'r') as wavefile:
           assert wavefile.getnchannels() == 1
           assert wavefile.getsampwidth() == 2
           assert wavefile.getframerate() == SAMPLE_RATE
@@ -109,11 +125,9 @@ class Soundd:
           length = wavefile.getnframes()
           self.loaded_sounds[sound] = np.frombuffer(wavefile.readframes(length), dtype=np.int16).astype(np.float32) / (2**16/2)
       except Exception:
-        if sound == OBSTACLE_CHIME_ID:
-          cloudlog.exception("obstacle chime wav failed to load")
-          continue
-        if sound == STOPLIGHT_CHIME_ID:
-          cloudlog.exception("stoplight ding wav failed to load")
+        # NAP chimes are optional: a bad wav must not take down every alert sound
+        if sound in NAP_OPTIONAL_SOUNDS:
+          cloudlog.exception(f"NAP sound {filename} failed to load")
           continue
         raise
 
@@ -121,11 +135,9 @@ class Soundd:
 
     ret = np.zeros(frames, dtype=np.float32)
 
-    if (self.current_alert != AudibleAlert.none
-        and self.current_alert in sound_list
-        and self.current_alert in self.loaded_sounds):
+    if self.current_alert != AudibleAlert.none and self.current_sound in self.loaded_sounds:
       num_loops = sound_list[self.current_alert][1]
-      sound_data = self.loaded_sounds[self.current_alert]
+      sound_data = self.loaded_sounds[self.current_sound]
       written_frames = 0
 
       current_sound_frame = self.current_sound_frame % len(sound_data)
@@ -137,6 +149,12 @@ class Soundd:
         ret[written_frames:written_frames+frames_to_write] = sound_data[current_sound_frame:current_sound_frame+frames_to_write]
         written_frames += frames_to_write
         self.current_sound_frame += frames_to_write
+        current_sound_frame = self.current_sound_frame % len(sound_data)
+        loops = self.current_sound_frame // len(sound_data)
+        if self.pending_stop and current_sound_frame == 0:
+          self.current_alert = AudibleAlert.none
+          self.pending_stop = False
+          break
 
     return ret * self.current_volume
 
@@ -146,17 +164,23 @@ class Soundd:
     data_out[:frames, 0] = self.get_sound_data(frames)
 
   def update_alert(self, new_alert):
-    loaded = self.current_alert in self.loaded_sounds
-    current_alert_played_once = (
-      self.current_alert == AudibleAlert.none
-      or not loaded
-      or self.current_sound_frame > len(self.loaded_sounds[self.current_alert])
-    )
+    current_alert_played_once = (self.current_alert == AudibleAlert.none or self.current_sound not in self.loaded_sounds or
+                                 self.current_sound_frame >= len(self.loaded_sounds[self.current_sound]))
+    # let looping sounds finish the current loop instead of cutting off mid tone
+    if new_alert == AudibleAlert.none and self.current_alert != AudibleAlert.none and sound_list[self.current_alert][1] is None:
+      if current_alert_played_once:
+        self.pending_stop = True
+      else:
+        self.current_alert = AudibleAlert.none
+        self.current_sound_frame = 0
+      return
+    self.pending_stop = False
     if self.current_alert != new_alert and (new_alert != AudibleAlert.none or current_alert_played_once):
-      if new_alert == AudibleAlert.warningImmediate:
+      if new_alert in critical_max_sounds:
         self.ramp_start_volume = self.current_volume
         self.ramp_start_time = time.monotonic()
       self.current_alert = new_alert
+      self.current_sound = new_alert
       self.current_sound_frame = 0
 
   def get_audible_alert(self, sm):
@@ -165,7 +189,7 @@ class Soundd:
       new_alert = alert_sound_id(ss.alertSound.raw, getattr(ss, "alertType", ""))
       self.update_alert(new_alert)
     elif check_selfdrive_timeout_alert(sm):
-      self.update_alert(AudibleAlert.warningImmediate)
+      self.update_alert(AudibleAlert.warningImmediateSystem)
       self.selfdrive_timeout_alert = True
     elif self.selfdrive_timeout_alert:
       self.update_alert(AudibleAlert.none)
@@ -176,8 +200,9 @@ class Soundd:
     # one full play); a real alert sound still takes over.
     if sm.updated.get('stoplightNAP', False) and stoplight_should_ding(sm['stoplightNAP']):
       if self.current_alert == AudibleAlert.none or self.current_alert == STOPLIGHT_CHIME_ID:
-        self.current_alert = STOPLIGHT_CHIME_ID
+        self.current_alert = self.current_sound = STOPLIGHT_CHIME_ID
         self.current_sound_frame = 0
+        self.pending_stop = False
 
   def calculate_volume(self, weighted_db):
     volume = ((weighted_db - AMBIENT_DB) / DB_SCALE) * (MAX_VOLUME - MIN_VOLUME) + MIN_VOLUME
@@ -204,20 +229,24 @@ class Soundd:
       while True:
         sm.update(0)
 
-        # Always update volume, even when alert is playing
+        # freeze volume during alerts to avoid mic feedback increasing volume
         if sm.updated['soundPressure']:
           self.spl_filter_weighted.update(sm["soundPressure"].soundPressureWeightedDb)
-          self.current_volume = self.calculate_volume(float(self.spl_filter_weighted.x))
+          if self.current_alert == AudibleAlert.none:
+            self.current_volume = self.calculate_volume(float(self.spl_filter_weighted.x))
 
         self.get_audible_alert(sm)
 
-        # Ramp up immediate warning sound over 4s
-        if self.current_alert == AudibleAlert.warningImmediate:
+        if self.current_alert in critical_max_sounds:
           elapsed = time.monotonic() - self.ramp_start_time
           ramp_vol = float(np.interp(elapsed, [0, ALERT_RAMP_TIME], [self.ramp_start_volume, MAX_VOLUME]))
           self.current_volume = max(self.current_volume, ramp_vol)
+          max_sound = critical_max_sounds[self.current_alert]
+          if elapsed >= ALERT_MAX_TIME and self.current_sound != max_sound:
+            self.current_sound = max_sound
+            self.current_sound_frame = 0
 
-        # Quiet cabin cannot drop the obstacle chime below 0.7. Other sounds stay scaled.
+        # Quiet cabin cannot drop the NAP chimes below 0.7. Other sounds stay scaled.
         self.current_volume = floor_volume(self.current_alert, self.current_volume)
         self.current_volume = stoplight_floor_volume(self.current_alert, self.current_volume)
 

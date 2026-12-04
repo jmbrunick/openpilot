@@ -703,7 +703,7 @@ def test_park_then_drive_allows_fresh_engage_not_sticky_resume():
 
 def test_panda_gear_out_clears_cruise_latch():
   """Panda must pcm_cruise_check(false) on gear-out, not controls_allowed=false alone."""
-  rx = (Path(__file__).resolve().parents[4] /
+  rx = (Path(__file__).resolve().parents[5] /
         "opendbc_repo/opendbc/safety/modes/tesla_preap_rx.h").read_text()
   assert "if (preap_gear != 4)" in rx
   gear_block = rx.split("if (preap_gear != 4)")[1].split("preap_gear_prev = preap_gear")[0]
@@ -715,7 +715,7 @@ def test_panda_gear_out_clears_cruise_latch():
 
 def test_panda_drive_set_matches_stalk_cancel_rearm():
   """Drive SET while !allowed must pulse pcm_cruise_check(false) then true."""
-  rx = (Path(__file__).resolve().parents[4] /
+  rx = (Path(__file__).resolve().parents[5] /
         "opendbc_repo/opendbc/safety/modes/tesla_preap_rx.h").read_text()
   set_block = rx.split("if (lever == 2)")[1].split("else if (lever == 1)")[0]
   assert "if (!controls_allowed)" in set_block
@@ -725,7 +725,7 @@ def test_panda_drive_set_matches_stalk_cancel_rearm():
 
 def test_panda_tx_cancel_clears_latch_when_disallowed():
   """TX-only CANCEL spoof must re-arm the latch without dropping an engaged session."""
-  tx = (Path(__file__).resolve().parents[4] /
+  tx = (Path(__file__).resolve().parents[5] /
         "opendbc_repo/opendbc/safety/modes/tesla_preap_tx.h").read_text()
   assert "msg->addr == 0x45U" in tx
   cancel_block = tx.split("msg->addr == 0x45U")[1].split("DAS_steeringControl")[0]

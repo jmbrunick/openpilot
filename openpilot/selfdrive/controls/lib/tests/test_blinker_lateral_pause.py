@@ -15,15 +15,15 @@ from openpilot.selfdrive.controls.lib.stalk_tip_turn import (
 
 
 def _lat_kwargs(**overrides):
-  kwargs = dict(
-    active=True,
-    steer_fault_temporary=False,
-    steer_fault_permanent=False,
-    standstill=False,
-    steer_at_standstill=False,
-    left_blinker=False,
-    right_blinker=False,
-  )
+  kwargs = {
+    "active": True,
+    "steer_fault_temporary": False,
+    "steer_fault_permanent": False,
+    "standstill": False,
+    "steer_at_standstill": False,
+    "left_blinker": False,
+    "right_blinker": False,
+  }
   kwargs.update(overrides)
   return kwargs
 

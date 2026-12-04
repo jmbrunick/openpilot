@@ -5,7 +5,7 @@ from openpilot.selfdrive.selfdrived.helpers import (
   EXCESSIVE_LONG_ACCEL_NEG,
   EXCESSIVE_LONG_ACCEL_POS,
   MIN_EXCESSIVE_ACTUATION_COUNT,
-  MIN_LATERAL_ENGAGE_BUFFER,
+  MIN_ENGAGE_BUFFER,
   PREAP_EXCESSIVE_LAT_ACCEL,
   PREAP_EXCESSIVE_LONG_ACCEL_NEG,
   PREAP_EXCESSIVE_LONG_ACCEL_POS,
@@ -34,10 +34,13 @@ def _pose(*, ax=0.0, yaw_rate=0.0):
   )
 
 
-def _sm(*, lat_active=True, long_active=False, roll=0.0):
+def _sm(*, lat_active=True, long_active=False, roll=0.0, lat_mps2=0.0):
+  # upstream 0.11.3: the steering angle (controlsState.curvature) must agree with the yaw rate,
+  # and paramsd must be valid, before a lateral trip counts.
   return {
     "carControl": SimpleNamespace(latActive=lat_active, longActive=long_active),
-    "liveParameters": SimpleNamespace(roll=roll),
+    "vehicleParameters": SimpleNamespace(roll=roll, valid=True),
+    "controlsState": SimpleNamespace(curvature=lat_mps2 / V_EGO ** 2),
   }
 
 
@@ -48,7 +51,7 @@ def _cs(*, v_ego=V_EGO, a_ego=0.0, steering_pressed=False):
 def _run(check, *, frames, lat_mps2=0.0, ax=0.0, lat_active=True, long_active=False,
          steering_pressed=False):
   yaw = 0.0 if V_EGO == 0 else lat_mps2 / V_EGO
-  sm = _sm(lat_active=lat_active, long_active=long_active)
+  sm = _sm(lat_active=lat_active, long_active=long_active, lat_mps2=lat_mps2)
   cs = _cs(a_ego=ax, steering_pressed=steering_pressed)
   pose = _pose(ax=ax, yaw_rate=yaw)
   last = None
@@ -58,11 +61,12 @@ def _run(check, *, frames, lat_mps2=0.0, ax=0.0, lat_active=True, long_active=Fa
 
 
 def _lat_frames_to_trip():
-  return MIN_LATERAL_ENGAGE_BUFFER + MIN_EXCESSIVE_ACTUATION_COUNT + 2
+  return MIN_ENGAGE_BUFFER + MIN_EXCESSIVE_ACTUATION_COUNT + 2
 
 
 def _long_frames_to_trip():
-  return MIN_EXCESSIVE_ACTUATION_COUNT + 2
+  # upstream 0.11.3 also needs 1 s of longActive before a long trip counts
+  return MIN_ENGAGE_BUFFER + MIN_EXCESSIVE_ACTUATION_COUNT + 2
 
 
 def test_threshold_constants_document_old_vs_new():

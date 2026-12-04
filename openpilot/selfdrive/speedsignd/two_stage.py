@@ -780,11 +780,11 @@ def current_segment_dir(root: str | None = None, now: float | None = None) -> st
   """Newest loggerd segment folder under realdata, if written in the last 5 min."""
   if root is None:
     try:
-      from openpilot.system.hardware.hw import Paths
+      from openpilot.common.hardware.hw import Paths
       root = Paths.log_root()
     except Exception:
       return None
-  now = time.time() if now is None else now  # noqa: TID251  compare with file mtimes
+  now = time.time() if now is None else now  # noqa: TID251  wall-clock expiry
   best, best_m = None, -1.0
   try:
     with os.scandir(root) as it:
@@ -835,7 +835,7 @@ def record_answer(displayed_mph: int, yes: bool, d: str | None = None, now: floa
   answer = "temp" if str(answer or "").lower() == "temp" else ("yes" if yes else "no")
   yes = answer == "yes"
   d = d or feedback_dir()
-  now = time.time() if now is None else now  # noqa: TID251  wall clock for feedback rows
+  now = time.time() if now is None else now  # noqa: TID251  wall-clock expiry
   try:
     os.makedirs(d, exist_ok=True)
     meta: dict = {}
@@ -1053,7 +1053,7 @@ def exit_distance_m(box, d_now: float, strip=None, frame_w: int = 1928) -> float
   top and its right edge reaches the strip / frame right. Signs only grow up
   and right as they approach, so those are the exits. 0 when it never exits.
   """
-  x, y, w, h = (float(v) for v in box)
+  x, y, w, _h = (float(v) for v in box)
   sx, sy, sw, _sh = strip if strip is not None else STRIP_RECT
   right = min(float(frame_w), float(sx + sw))
   d = max(1.0, float(d_now))

@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import replace
 import math
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.selfdrive.ui.radar.bosch_status import (
   ALIGN_D_MAX,
@@ -238,8 +238,6 @@ def vin_refs(status: BoschRadarStatus) -> tuple[str, str, str]:
         f190 = _extract_vin(raw)
       if not chassis and getattr(ui_state, "CP", None) is not None:
         chassis = _extract_vin(getattr(ui_state.CP, "carVin", "") or "")
-      if not chassis:
-        chassis = _extract_vin(ui_state.params.get("CarVin"))
     except Exception:
       pass
   return feed, f190, chassis
@@ -576,7 +574,7 @@ class RadarMonitorDialog(Widget):
 
     mode = "2.5–14.5 m" if self._align_only else "All tracks"
     mode_color = health_color("LIVE") if self._align_only else MUTED
-    mw, mh = chip_size(mode, body)
+    mw, _mh = chip_size(mode, body)
     mode_x = rect.x + rect.width - pad - mw
     mode_y = rect.y + 20
     draw_chip(mode_x, mode_y, mode, mode_color, body,

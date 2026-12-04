@@ -1,18 +1,19 @@
 """Pin that the comma device build compiles tinygrad models for the QCOM GPU.
 
 Regression: #416 ported comma master's modeld SConscript, which keys the QCOM flags on
-arch == 'comma_arm64'. NAP's SConstruct still names the device arch 'larch64', so the device
+arch == 'comma_arm64'. NAP's SConstruct then named the device arch 'larch64', so the device
 silently compiled CPU:LLVM models (~8.9 s per modeld frame, 30%+ frame drops, DM starved).
 """
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[4]  # the openpilot/ package dir
+REPO = ROOT.parent
 
 
 def _sconstruct_device_arch() -> str:
-  src = (ROOT / 'SConstruct').read_text()
-  m = re.search(r'elif arch == "aarch64" and TICI:\s*\n\s*arch = "(\w+)"', src)
+  src = (REPO / 'SConstruct').read_text()
+  m = re.search(r'elif arch == "aarch64" and COMMA_HARDWARE:\s*\n\s*arch = "(\w+)"', src)
   assert m, 'could not find the device arch assignment in SConstruct'
   return m.group(1)
 

@@ -6,7 +6,7 @@ the road camera frame about 4 times a second. A confirmed red raises the
 HUD red flag. When that red goes out and a new green comes on in the same
 signal head, publish stoplightNAP.chime once; soundd plays the ding.
 
-Gate inputs are livePose (speed) and onroadEvents (gear), not carState:
+Gate inputs are deviceMotion (speed) and onroadEvents (gear), not carState:
 carState is at the msgq reader cap. Nothing here brakes, steers, or
 changes engagement. Manager starts this process as optional, so a crash
 cannot block engage.
@@ -103,8 +103,9 @@ class RoadCamera:
     self._next = now + self._backoff
     self._backoff = min(CONNECT_BACKOFF_MAX_S, self._backoff * 2.0)
     try:
-      from msgq.visionipc import VisionIpcClient, VisionStreamType
-      client = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_ROAD, True)
+      from msgq.visionipc import VisionIpcClient
+      from openpilot.cereal.visionipc import VisionStreamType
+      client = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_NARROW_ROAD, True)
       if client.connect(False) is not True:
         return False
     except Exception:
@@ -197,12 +198,12 @@ def _publish(pm, messaging, out: dict) -> None:
 
 
 def _run() -> None:
-  import cereal.messaging as messaging
+  import openpilot.cereal.messaging as messaging
   from openpilot.common.params import Params
 
   params = Params()
-  # livePose and onroadEvents are far below the msgq reader cap; carState is at it.
-  pose_sock = messaging.sub_sock("livePose", conflate=True)
+  # deviceMotion and onroadEvents are far below the msgq reader cap; carState is at it.
+  pose_sock = messaging.sub_sock("deviceMotion", conflate=True)
   events_sock = messaging.sub_sock("onroadEvents", conflate=True)
   pm = messaging.PubMaster(["stoplightNAP"])
   core = Stoplight()
@@ -219,7 +220,7 @@ def _run() -> None:
     pose = messaging.recv_one_or_none(pose_sock)
     if pose is not None:
       try:
-        vel = pose.livePose.velocityDevice
+        vel = pose.deviceMotion.velocityDevice
         core.gate.on_pose(start, speed_from_pose(vel.x, vel.y, bool(vel.valid)))
       except Exception:
         core.gate.on_pose(start, None)

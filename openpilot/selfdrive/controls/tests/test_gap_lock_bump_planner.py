@@ -2,7 +2,7 @@
 import types
 from types import SimpleNamespace
 
-from cereal import car
+from opendbc.car.structs import car
 from openpilot.selfdrive.controls.lib.gap_lock import GapLockLatch
 from openpilot.selfdrive.controls.lib.gap_lock_bump import (
   BUMP_CLOSER,
@@ -54,7 +54,7 @@ def _sm(seq, press=None):
   return {"carState": cs}
 
 
-LEAD = SimpleNamespace(status=True, radar=True, radarTrackId=7, dRel=30.0, yRel=0.0)
+LEAD = SimpleNamespace(present=True, radar=True, radarTrackId=7, dRel=30.0, yRel=0.0)
 
 
 def _lock(p):

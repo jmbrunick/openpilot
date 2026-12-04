@@ -172,12 +172,12 @@ def test_one_pedal_wires_carstate_after_interceptor_gas():
   """Pause must use interceptor gasPressed, published after GAS_SENSOR parse."""
   from pathlib import Path
   root = Path(__file__).resolve().parents[3]
-  cs = (root / "opendbc_repo/opendbc/car/tesla/preap/carstate.py").read_text()
+  cs = (root.parent / "opendbc_repo/opendbc/car/tesla/preap/carstate.py").read_text()
   gas_at = cs.find("ret.gasPressed = cs.pedal.gas_pressed")
   kick_at = cs.find("maybe_one_pedal_gas_kick")
   assert 0 <= gas_at < kick_at
   assert "nap_conf.one_pedal_long" in cs
-  eng = (root / "opendbc_repo/opendbc/car/tesla/preap/engagement.py").read_text()
+  eng = (root.parent / "opendbc_repo/opendbc/car/tesla/preap/engagement.py").read_text()
   fn = eng.split("def maybe_one_pedal_gas_kick", 1)[1]
   body = fn.split('"""', 2)[2].split("\n  def ", 1)[0]
   assert "_drop_longitudinal_keep_lateral" in body
@@ -201,9 +201,9 @@ def test_one_pedal_wires_carstate_after_interceptor_gas():
   assert "PEDAL_DI_PRESSED_STOCK = 2.0" in overlay
   assert "interceptor_value" in overlay
   assert "_one_pedal_gas_falling_edge" in overlay
-  nap_conf = (root / "opendbc_repo/opendbc/car/tesla/preap/nap_conf.py").read_text()
+  nap_conf = (root.parent / "opendbc_repo/opendbc/car/tesla/preap/nap_conf.py").read_text()
   assert "ONE_PEDAL_GAS_DI_PRESSED = 1.0" in nap_conf
-  carstate = (root / "opendbc_repo/opendbc/car/tesla/preap/carstate.py").read_text()
+  carstate = (root.parent / "opendbc_repo/opendbc/car/tesla/preap/carstate.py").read_text()
   assert "interceptor_di=" in carstate or "interceptor_di =" in carstate
 
 

@@ -608,7 +608,7 @@ def test_mici_plate_sits_on_left():
   x, y = mici_sign_origin(0, 0)
   assert x < 536 / 2
   assert x < 20
-  yes, no = accuracy_button_rects(x, y, 108, 128, beside=True)
+  yes, _no = accuracy_button_rects(x, y, 108, 128, beside=True)
   assert yes[0] > x
   assert yes[0] + yes[2] < 536 / 2
 

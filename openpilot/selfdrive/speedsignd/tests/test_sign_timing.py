@@ -108,7 +108,7 @@ def test_bank_and_union_cover_upper():
   main, upper = T.STRIP_RECT, (1200, 350, 482, 175)
   u = T.union_rect(main, upper)
   assert u[1] == 350 and u[1] + u[3] == main[1] + main[3]
-  bx, by, bw, bh = T.frame_bank_rect(1928, 1208, u)
+  bx, by, _bw, _bh = T.frame_bank_rect(1928, 1208, u)
   assert by <= 350 and bx <= 964
 
 
@@ -124,7 +124,7 @@ def test_v21_scan_floor_2hz_below_55mph():
 
 def test_v21_reader_next_after():
   from openpilot.selfdrive.speedsignd import two_stage as ts
-  kw = dict(end=10.0, infer_s=0.8, steady=13.2, duty_t=11.0)
+  kw = {"end": 10.0, "infer_s": 0.8, "steady": 13.2, "duty_t": 11.0}
   assert ts.reader_next_after(exempt=True, empty=False, **kw) == 10.8
   assert ts.reader_next_after(exempt=True, empty=True, **kw) == 10.0
   assert ts.reader_next_after(exempt=False, empty=True, **kw) == 11.0

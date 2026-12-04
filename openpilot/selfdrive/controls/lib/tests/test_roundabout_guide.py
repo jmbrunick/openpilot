@@ -24,6 +24,7 @@ from openpilot.selfdrive.controls.lib import roundabout_ring_hold as RH
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.selfdrive.mapd.roundabout_map import RingGeometry, latlon_from_xy
 from openpilot.common.nap_params import params_keys_text
+import itertools
 
 ROOT = Path(__file__).resolve().parents[4]
 FIXTURE = Path(__file__).parent / "data" / "roundabout_passes_sep28.json"
@@ -167,7 +168,7 @@ def test_ring_follow_keeps_the_passes_in_the_ring_band(name, max_beyond, min_inb
 
 def test_unreliable_pose_pass_is_model_only_and_unchanged():
   """0000012f (Scallywag 11:57): bearing accuracy 13-52° the whole way in, the guide never latches and never touches the pass."""
-  before, ring = simulate("0000012f", "before", pool=PASSES_ALL)
+  before, _ring = simulate("0000012f", "before", pool=PASSES_ALL)
   after, _ = simulate("0000012f", "after", pool=PASSES_ALL)
   assert not _LAST["guide"].latch_t
   assert all(a[6] == b[6] for a, b in zip(after, before, strict=False))
@@ -191,7 +192,7 @@ def test_right_entry_held_until_turn_distance(name, monkeypatch):
 def test_left_transition_within_jerk_limit(name):
   rows, _ = simulate(name, "after", pool=PASSES_ALL)
   t_latch = _LAST["guide"].latch_t or 1e9
-  for a, b in zip(rows, rows[1:], strict=False):
+  for a, b in itertools.pairwise(rows):
     if abs(b[0] - t_latch) < 1e-6:
       continue        # the one sample where an over-cap entry curl meets the 1.15x cap (clip_curvature rate-limits it downstream)
     corr_rate = abs((b[6] - b[5]) - (a[6] - a[5])) / DT
@@ -335,7 +336,7 @@ def test_stale_ring_does_not_engage(monkeypatch):
   assert all(out == mk for mk, out in pairs)
 
 
-@pytest.mark.parametrize("kw", [dict(lat_active=False), dict(maneuver=True), dict(lane_change=True)])
+@pytest.mark.parametrize("kw", [{"lat_active": False}, {"maneuver": True}, {"lane_change": True}])
 def test_identity_when_driver_has_wheel_or_maneuver(kw):
   for mk, out in _drive_assist(_assist(), "00000128", **kw):
     assert out == mk
@@ -400,7 +401,7 @@ def test_map_match_bias_removes_gnss_offset_beyond_a_lane():
   # Inbound on the lower Soco branch (travel direction stored in the ring JSON), driven along its polyline.
   app = min((a for a in ring.approaches if math.hypot(*a[-1]) < math.hypot(*a[0]) and a[0][1] < -5.0),
             key=lambda a: a[0][0])
-  segs = list(zip(app, app[1:], strict=False))
+  segs = list(itertools.pairwise(app))
   bias = 5.0
   lefts = []
   i = 0
@@ -508,9 +509,9 @@ def _sep29(**patch):
 
 def _old_constants(monkeypatch):
   """The Sep 29 behavior: 3.0 m/s² left cap, fast slews, no curl hold, latch whatever the pose, no ring cap."""
-  for k, v in dict(A_LAT_CIRC_MAX=3.0, OUT_SLEW=0.07, TARGET_SLEW=0.07, OUT_SLEW_GOOD=0.07, TARGET_SLEW_GOOD=0.07, SPEED_HOLD_MS=1e9,
-                   BEARING_ACC_UNRELIABLE_DEG=1e9, BIAS_UNRELIABLE_M=1e9, BIAS_LATCH_DRIFT_M=1e9, RING_CAP_RATIO=1e3, RING_A_LAT_MAX=1e3,
-                   RING_SLEW=0.07).items():
+  for k, v in {"A_LAT_CIRC_MAX": 3.0, "OUT_SLEW": 0.07, "TARGET_SLEW": 0.07, "OUT_SLEW_GOOD": 0.07, "TARGET_SLEW_GOOD": 0.07, "SPEED_HOLD_MS": 1e9,
+                   "BEARING_ACC_UNRELIABLE_DEG": 1e9, "BIAS_UNRELIABLE_M": 1e9, "BIAS_LATCH_DRIFT_M": 1e9, "RING_CAP_RATIO": 1e3, "RING_A_LAT_MAX": 1e3,
+                   "RING_SLEW": 0.07}.items():
     monkeypatch.setattr(RG, k, v)
 
 
@@ -538,7 +539,7 @@ def test_sep29_left_transition_accel_and_rate_stay_low():
   rows, _ = _sep29()
   win = [r for r in rows if 24.5 <= r[0] <= 30.2]
   assert max(abs(r[3]) * r[1] ** 2 for r in win if r[3] < 0) <= 2.2
-  assert max(abs((b[3] - b[2]) - (a[3] - a[2])) / (b[0] - a[0]) for a, b in zip(win, win[1:], strict=False)) <= 0.035   # correction rate
+  assert max(abs((b[3] - b[2]) - (a[3] - a[2])) / (b[0] - a[0]) for a, b in itertools.pairwise(win)) <= 0.035   # correction rate
 
 
 def test_gps_latency_is_the_measured_one():
@@ -587,7 +588,7 @@ def test_curl_is_held_until_within_3_mph_of_ring_speed():
   g = RG.RoundaboutGuide()
   g.set_ring(ring)
   assert g.ring_v == pytest.approx(18.0 * MPH_MS, abs=0.05)   # RB_RING_SPEED_MPH
-  rows, g2 = _sep29()
+  _rows, g2 = _sep29()
   assert any(e.startswith("curl held") for e in g2.events) and any(e.startswith("curl released") for e in g2.events)
 
 
@@ -631,14 +632,14 @@ def test_unreliable_or_unsettled_pose_does_not_latch():
 
 def _with_poor_pose(monkeypatch, name):
   monkeypatch.setattr(RG, "pose_quality", lambda *a: (False, True))
-  rows, ring = simulate(name, "after")
+  rows, _ring = simulate(name, "after")
   return rows, _LAST["guide"]
 
 
 @pytest.mark.parametrize("name", sorted(PASSES))
 def test_poor_pose_uses_the_slow_slews(monkeypatch, name):
   rows, _ = _with_poor_pose(monkeypatch, name)
-  for a, b in zip(rows, rows[1:], strict=False):
+  for a, b in itertools.pairwise(rows):
     assert abs((b[6] - b[5]) - (a[6] - a[5])) / DT <= RG.OUT_SLEW + 1e-6 or abs(b[6] - a[6]) / DT <= RG.OUT_SLEW + 1e-6   # or held
     assert abs(b[6] - a[6]) / DT <= max(RG.OUT_SLEW, RG.RING_CAP_RATIO * abs(b[5] - a[5]) / DT) + 1e-6   # the cap follows the model at 1.15x
 
@@ -654,7 +655,7 @@ def test_poor_pose_target_slew(monkeypatch, name):
     return out
   monkeypatch.setattr(RG.RoundaboutGuide, "update", spy)
   _with_poor_pose(monkeypatch, name)
-  steps = [(b[0] - a[0], abs(b[1] - a[1])) for a, b in zip(seen, seen[1:], strict=False) if a[1] is not None and b[1] is not None and 0 < b[0] - a[0] < 0.05]
+  steps = [(b[0] - a[0], abs(b[1] - a[1])) for a, b in itertools.pairwise(seen) if a[1] is not None and b[1] is not None and 0 < b[0] - a[0] < 0.05]
   assert len(steps) > 500
   jumps = [d / dt for dt, d in steps if d / dt > RG.TARGET_SLEW + 1e-6]
   assert len(jumps) <= 3    # only re-seeds when lat/the model reset the target
@@ -700,7 +701,7 @@ def test_ring_output_slews_at_most_0_035_after_the_latch():
   g = _LAST["guide"]
   win = [r for r in rows if g.latch_t <= r[0] <= g.latch_t + 8.0]
   assert len(win) > 500
-  for a, b in zip(win, win[1:], strict=False):
+  for a, b in itertools.pairwise(win):
     assert abs((b[6] - b[5]) - (a[6] - a[5])) / DT <= RG.RING_SLEW + 1e-6 or abs(b[6] - a[6]) / DT <= RG.RING_SLEW + 1e-6   # or held
 
 
@@ -792,7 +793,7 @@ def test_off_stays_bit_identical_on_the_sep29_pass():
 
 def _on_ring(**kw):
   """Latched guide on the ring (east point, heading north, CCW), a few updates in, model curving left (-0.02)."""
-  g, ring = _tangent_guide(5.0, 0.3)
+  g, _ring = _tangent_guide(5.0, 0.3)
   assert g.latched and g.phase == RG.ACTIVE
   return g
 

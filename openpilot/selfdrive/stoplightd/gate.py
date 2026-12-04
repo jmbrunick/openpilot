@@ -3,7 +3,7 @@
 carState is at the msgq reader cap (test_msgq_reader_budget), so the gate
 reads two low-reader services instead:
 
-  speed  livePose.velocityDevice (locationd, 20 Hz). At a stop it sits at
+  speed  deviceMotion.velocityDevice (locationd, 20 Hz). At a stop it sits at
          |v| < 0.02 m/s on Scallywag's qlogs.
   gear   onroadEvents (selfdrived, on change and 1 Hz). card raises
          wrongGear for Park / Neutral / unknown and reverseGear for R, so

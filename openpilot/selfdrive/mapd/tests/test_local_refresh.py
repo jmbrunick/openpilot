@@ -432,7 +432,7 @@ def test_refresh_cli_from_json(tmp_path):
 
 def test_docs_and_ui_say_100_miles_not_published_pack():
   root = Path(__file__).resolve().parents[3]
-  docs = (root / "docs-nap/map-speed.md").read_text()
+  docs = (root.parent / "docs-nap/map-speed.md").read_text()
   assert "100 miles" in docs
   assert "~160.9 km" in docs
   tici = (root / "selfdrive/ui/layouts/settings/map_speed.py").read_text()

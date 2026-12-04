@@ -8,8 +8,7 @@ weak. A refused lock keeps the change armed and retries, then says "Lane lines u
 
 import pytest
 
-from cereal import log
-
+from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.selfdrive.controls.lib.desire_helper import (
   DT_MDL,

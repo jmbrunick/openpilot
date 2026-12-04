@@ -255,7 +255,7 @@ def _db_with_ring_and_approach(tmp_path, *, tagged=False, corner=False, ring_hig
   path = str(tmp_path / "speed_limits.sqlite")
   con = OsmSpeedLimitDB.create(path)
   west_lat, west_lon = _offset(RB_LAT, RB_LON, 270.0, RB_R_M)
-  approach_lat, approach_lon = _offset(west_lat, west_lon, 270.0, 160.0)
+  _approach_lat, approach_lon = _offset(west_lat, west_lon, 270.0, 160.0)
   OsmSpeedLimitDB.insert_way(
     con, 1, "30th St SW", "residential", 30.0 * CV.MPH_TO_MS,
     _eastbound_way(west_lat, approach_lon, west_lon),

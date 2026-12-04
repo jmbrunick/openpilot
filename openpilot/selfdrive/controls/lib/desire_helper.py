@@ -1,6 +1,6 @@
 import math
 
-from cereal import log
+from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.selfdrive.controls.lib.driver_lateral_handoff import cs_hands_on_level
 from openpilot.selfdrive.controls.lib.lane_change_nudge import (

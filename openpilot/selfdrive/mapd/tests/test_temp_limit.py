@@ -98,7 +98,7 @@ def test_temp_is_the_limit_until_an_end(tmp_path):
   tl = T.TempLimit()
   st = start(tl, car)
   assert st is not None and st.chain       # chain from the sign, same rule as a confirmed sign
-  x, out = drive(tl, car, 210, 1900)
+  _x, out = drive(tl, car, 210, 1900)
   assert out == 45 * MPH_TO_MS and tl.active
   # Same seq again (param re-read) does not restart it.
   assert start(tl, car) is None
@@ -145,7 +145,7 @@ def test_same_mph_repeat_sign_is_a_cue_not_an_end(tmp_path):
   drive(tl, car, 210, 900)
   tl.note_sign(NS(proposedMph=45, proposedSeq=9, signMph=0, signSeq=0))
   assert tl.active and tl.no_cue_m_now() < 1.0
-  x, out = drive(tl, car, 900, 1800)
+  _x, out = drive(tl, car, 900, 1800)
   assert out is not None                    # 1000 m counted from the repeat, not the first sign
 
 
@@ -159,7 +159,7 @@ def test_end_map_limit_change_debounced(tmp_path):
   tl.advance(1000.0, 25.0)
   assert tl.tick(m, m.coords, lat, lon, 90.0, 25.0, 40 * MPH_TO_MS, 60) is not None
   assert tl.tick(m, m.coords, lat, lon, 90.0, 25.0, 60 * MPH_TO_MS, 60) is not None
-  x, out = drive(tl, car, 420, 900, under=40, osm=40)
+  _x, out = drive(tl, car, 420, 900, under=40, osm=40)
   assert out is None and tl.end_reason == "map"
 
 
@@ -169,7 +169,7 @@ def test_end_tesla_base_change(tmp_path):
   start(tl, car)
   drive(tl, car, 210, 400, tesla=55, tesla_valid=True)
   assert tl.active
-  x, out = drive(tl, car, 410, 900, tesla=45, tesla_valid=True)
+  _x, out = drive(tl, car, 410, 900, tesla=45, tesla_valid=True)
   assert out is None and tl.end_reason == "map"
 
 
@@ -178,7 +178,7 @@ def test_osm_change_ends_even_under_a_confirmed_section(tmp_path):
   tl = T.TempLimit()
   start(tl, car)
   drive(tl, car, 210, 400, under=50, osm=60)       # confirmed 50 section on a 60 road
-  x, out = drive(tl, car, 410, 900, under=50, osm=45)
+  _x, out = drive(tl, car, 410, 900, under=50, osm=45)
   assert out is None and tl.end_reason == "map"
 
 
@@ -230,7 +230,7 @@ def test_junction_mismatch_flicker_does_not_end(tmp_path):
     m = NS(way_id=4, coords=side["coords"], road_name="Main St", highway="primary")
     tl.tick(m, m.coords, lat, lon, 90.0, 13.0, 30 * MPH_TO_MS, 30)
   assert tl.active and tl.state.off_ticks == 6
-  x, out = drive(tl, car, 1540, 2500, v=13.0)
+  _x, out = drive(tl, car, 1540, 2500, v=13.0)
   assert out is not None and tl.active and tl.state.off_ticks == 0
 
 
@@ -239,7 +239,7 @@ def test_end_turn_around(tmp_path):
   tl = T.TempLimit()
   start(tl, car)
   drive(tl, car, 210, 800)
-  x, out = drive(tl, car, 800, 400, bearing=270.0)
+  _x, out = drive(tl, car, 800, 400, bearing=270.0)
   assert out is None and tl.end_reason == "road"
 
 
@@ -268,7 +268,7 @@ def test_end_no_construction_seen_measured_from_sign(tmp_path):
   tl = T.TempLimit()
   assert T.NO_CUE_END_M == 5000.0
   # Read at x=0, tapped 300 m later: the 5000 m runs from the sign.
-  m, (lat, lon) = car.match(0)
+  _m, (lat, lon) = car.match(0)
   m2, (lat2, lon2) = car.match(300)
   tl.consume({"mph": 55, "seq": 1.0, "read_seq": 1, "way_id": 1, "heading": 90.0, "lat": lat, "lon": lon},
              m2, lat2, lon2, 90.0, db=db)
@@ -286,7 +286,8 @@ def test_cones_keep_it_alive_through_a_quiet_gap(tmp_path):
   m, (lat, lon) = car.match(0)
   tl.consume({"mph": 55, "seq": 1.0, "read_seq": 1, "way_id": 1, "heading": 90.0, "lat": lat, "lon": lon},
              m, lat, lon, 90.0, db=db)
-  cones = lambda x: 4000 <= x <= 4600 or 7600 <= x <= 8200    # noqa: E731
+  def cones(x):
+    return 4000 <= x <= 4600 or 7600 <= x <= 8200
   x, out = drive(tl, car, 0, 20000, under=70, osm=70, cones=cones)
   assert out is None and tl.end_reason == "clear" and 13100 <= x <= 13300
 

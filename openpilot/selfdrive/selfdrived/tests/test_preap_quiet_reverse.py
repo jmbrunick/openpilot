@@ -1,11 +1,12 @@
 """Pre-AP reverse is a quiet USER_DISABLE, not TAKE CONTROL IMMEDIATELY.
 
 EventName.reverseGear still drops OP (USER_DISABLE) and blocks re-entry
-(NO_ENTRY). Stock ImmediateDisableAlert / warningImmediate is Pre-AP-only
+(NO_ENTRY). Stock ImmediateDisableAlert / warningImmediateSystem is Pre-AP-only
 muted so a parking-lot R does not sound like an emergency. FCW/AEB and the
 #163 leave-Drive mismatch clear are unchanged.
 """
-from cereal import car, log
+from opendbc.car.structs import car
+from openpilot.cereal import log
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
 from openpilot.selfdrive.selfdrived.events import (
@@ -72,7 +73,7 @@ def test_stock_reverse_disable_is_still_immediate_take_control():
   assert isinstance(alert, ImmediateDisableAlert)
   assert alert.alert_text_1 == "TAKE CONTROL IMMEDIATELY"
   assert alert.alert_text_2 == "Reverse Gear"
-  assert alert.audible_alert == AudibleAlert.warningImmediate
+  assert alert.audible_alert == AudibleAlert.warningImmediateSystem
   assert alert.visual_alert == VisualAlert.steerRequired
   assert alert.priority == Priority.HIGHEST
 
@@ -126,7 +127,7 @@ def test_quiet_reverse_outranks_pcm_disable_takeover_chime():
   for frame in range(1, pcm_frames + 1):
     am.process_alerts(frame, set())
     shown = am.current_alert
-    assert shown.audible_alert != AudibleAlert.warningImmediate
+    assert shown.audible_alert != AudibleAlert.warningImmediateSystem
     assert shown.alert_text_1 != "TAKE CONTROL IMMEDIATELY"
     if frame <= int(1.0 / DT_CTRL):
       assert shown.audible_alert != AudibleAlert.disengage

@@ -297,7 +297,7 @@ def test_single_pull_rolling_seeds_posted_or_traveled():
   _buttons(eng, prev=CruiseButtons.MAIN, t_ms=1100, v_ego=v_ego)
   chimes, _ = _chime_for(eng, prev)
   assert not chimes.lat_engage and not chimes.long_engage
-  cc = (Path(__file__).resolve().parents[4] /
+  cc = (Path(__file__).resolve().parents[5] /
         "opendbc_repo/opendbc/car/tesla/preap/carcontroller.py").read_text()
   assert "requested_long_rising or pedal_long_falling or pedal_button_press" in cc
 

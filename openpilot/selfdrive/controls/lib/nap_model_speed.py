@@ -198,6 +198,21 @@ class BlendOutput:
   extra: dict = field(default_factory=dict)
 
 
+MODEL_SPEED_PARAM = "NAPModelSpeed"
+
+
+def model_speed_param_enabled(params) -> bool:
+  """NAPModelSpeed (default On, replaces comma's removed ExperimentalMode gate).
+
+  True only for a real bool True. MagicMock and a missing key stay off, same
+  as gap_lock_param_enabled.
+  """
+  try:
+    return params.get_bool(MODEL_SPEED_PARAM) is True
+  except Exception:
+    return False
+
+
 def plan_stop_intent(v_ego: float, v_plan) -> tuple[bool, float]:
   """(stop intent, minimum planned speed) for one model frame."""
   if v_plan is None or len(v_plan) == 0:

@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include "cereal/messaging/messaging.h"
+#include "openpilot/cereal/messaging/messaging.h"
 #include "msgq/visionipc/visionbuf.h"
 
 extern "C" {

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import time
 
-import pyray as rl
+import raylib_nb as rl
 from openpilot.selfdrive.mapd.temp_limit import END_NOTE_S, end_text
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 

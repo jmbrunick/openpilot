@@ -2,9 +2,9 @@ import os
 import operator
 import platform
 
-from cereal import car
+from opendbc.car.structs import car
 from openpilot.common.params import Params
-from openpilot.system.hardware import PC, TICI
+from openpilot.common.hardware import PC, COMMA_HARDWARE
 from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
 from openpilot.system.manager.optional_procs import nap_dash_enabled
 
@@ -56,12 +56,24 @@ def always_run(started: bool, params: Params, CP: car.CarParams) -> bool:
 def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started
 
+def navigation(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return started and params.get_bool("NavigationEnabled")
+
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
+
+def livestream(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return params.get_bool("IsLiveStreaming")
 
 def speed_sign_log(started: bool, params: Params, CP: car.CarParams) -> bool:
   # Default-off MUTCD JSONL logger. Does not start unless NAPSpeedSignLog is on.
   return started and params.get_bool("NAPSpeedSignLog")
+
+def nap_model_speed(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # NAP model-speed blend inputs (stop verification camera check, stop-sign map).
+  # Replaces the old Experimental Mode gate; NAPModelSpeed defaults on, Pre-AP only.
+  return (started and params.get_bool("NAPModelSpeed") and CP.brand == "tesla"
+          and CP.carFingerprint == "TESLA_MODEL_S_PREAP" and CP.openpilotLongitudinalControl)
 
 def or_(*fns):
   return lambda *args: operator.or_(*(fn(*args) for fn in fns))
@@ -70,72 +82,69 @@ def and_(*fns):
   return lambda *args: operator.and_(*(fn(*args) for fn in fns))
 
 procs = [
-  DaemonProcess("manage_athenad", "system.athena.manage_athenad", "AthenadPid"),
+  DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid", always_run),
 
-  NativeProcess("loggerd", "system/loggerd", ["./loggerd"], logging),
-  NativeProcess("encoderd", "system/loggerd", ["./encoderd"], only_onroad),
-  NativeProcess("stream_encoderd", "system/loggerd", ["./encoderd", "--stream"], notcar),
-  PythonProcess("logmessaged", "system.logmessaged", always_run),
+  NativeProcess("loggerd", "openpilot/system/loggerd", ["./loggerd"], logging),
+  NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], only_onroad),
+  NativeProcess("stream_encoderd", "openpilot/system/loggerd", ["./encoderd", "--stream"], or_(livestream, notcar)),
+  PythonProcess("logmessaged", "openpilot.system.logmessaged", always_run),
 
-  NativeProcess("camerad", "system/camerad", ["./camerad"], driverview, enabled=not WEBCAM),
-  PythonProcess("webcamerad", "tools.webcam.camerad", driverview, enabled=WEBCAM),
-  PythonProcess("proclogd", "system.proclogd", only_onroad, enabled=platform.system() != "Darwin"),
-  PythonProcess("journald", "system.journald", only_onroad, platform.system() != "Darwin"),
-  PythonProcess("micd", "system.micd", iscar),
-  PythonProcess("timed", "system.timed", always_run, enabled=not PC),
+  NativeProcess("camerad", "openpilot/system/camerad", ["./camerad"], or_(driverview, livestream), enabled=not WEBCAM),
+  PythonProcess("webcamerad", "openpilot.system.camerad.webcam.camerad", driverview, enabled=WEBCAM),
+  PythonProcess("proclogd", "openpilot.system.proclogd", only_onroad, enabled=platform.system() != "Darwin"),
+  PythonProcess("journald", "openpilot.system.journald", only_onroad, platform.system() != "Darwin"),
+  PythonProcess("micd", "openpilot.system.micd", iscar),
+  PythonProcess("timed", "openpilot.system.timed", always_run, enabled=not PC),
 
-  PythonProcess("modeld", "selfdrive.modeld.modeld", only_onroad),
-  PythonProcess("dmonitoringmodeld", "selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),
+  PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", only_onroad),
+  PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation),
+  PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation),
+  PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),
 
-  PythonProcess("sensord", "system.sensord.sensord", only_onroad, enabled=not PC),
-  PythonProcess("ui", "selfdrive.ui.ui", always_run, restart_if_crash=True),
-  PythonProcess("nap_dash", "selfdrive.nap_dash.server", nap_dash_enabled, restart_if_crash=True, optional=True),
-  PythonProcess("soundd", "selfdrive.ui.soundd", only_onroad),
-  PythonProcess("locationd", "selfdrive.locationd.locationd", only_onroad),
-  NativeProcess("_pandad", "selfdrive/pandad", ["./pandad"], always_run, enabled=False),
-  PythonProcess("calibrationd", "selfdrive.locationd.calibrationd", only_onroad),
-  PythonProcess("torqued", "selfdrive.locationd.torqued", only_onroad),
-  PythonProcess("controlsd", "selfdrive.controls.controlsd", and_(not_joystick, iscar)),
-  PythonProcess("joystickd", "tools.joystick.joystickd", or_(joystick, notcar)),
-  PythonProcess("selfdrived", "selfdrive.selfdrived.selfdrived", only_onroad),
-  PythonProcess("card", "selfdrive.car.card", only_onroad),
-  PythonProcess("deleter", "system.loggerd.deleter", always_run),
-  PythonProcess("dmonitoringd", "selfdrive.monitoring.dmonitoringd", driverview, enabled=(WEBCAM or not PC)),
-  PythonProcess("qcomgpsd", "system.qcomgpsd.qcomgpsd", qcomgps, enabled=TICI),
-  PythonProcess("pandad", "selfdrive.pandad.pandad", always_run),
-  PythonProcess("paramsd", "selfdrive.locationd.paramsd", only_onroad),
-  PythonProcess("lagd", "selfdrive.locationd.lagd", only_onroad),
-  PythonProcess("ubloxd", "system.ubloxd.ubloxd", ublox, enabled=TICI),
-  PythonProcess("pigeond", "system.ubloxd.pigeond", ublox, enabled=TICI),
-  PythonProcess("plannerd", "selfdrive.controls.plannerd", not_long_maneuver),
-  PythonProcess("mapd", "selfdrive.mapd.mapd", only_onroad),
-  PythonProcess("speedsignd", "selfdrive.speedsignd.speedsignd", speed_sign_log),
-  PythonProcess("maneuversd", "tools.longitudinal_maneuvers.maneuversd", long_maneuver),
-  PythonProcess("lateral_maneuversd", "tools.lateral_maneuvers.lateral_maneuversd", lat_maneuver),
-  PythonProcess("radard", "selfdrive.controls.radard", only_onroad),
-  PythonProcess("pathobstacled", "selfdrive.pathobstacled.pathobstacled", and_(only_onroad, lambda s, p, cp: p.get_bool("NAPObstacleLog")), optional=True),
+  PythonProcess("sensord", "openpilot.system.sensord.sensord", only_onroad, enabled=not PC),
+  PythonProcess("ui", "openpilot.selfdrive.ui.ui", always_run, restart_if_crash=True),
+  PythonProcess("nap_dash", "openpilot.selfdrive.nap_dash.server", nap_dash_enabled, restart_if_crash=True, optional=True),
+  PythonProcess("soundd", "openpilot.selfdrive.ui.soundd", driverview),
+  PythonProcess("locationd", "openpilot.selfdrive.locationd.locationd", only_onroad),
+  NativeProcess("_pandad", "openpilot/selfdrive/pandad", ["./pandad"], always_run, enabled=False),
+  PythonProcess("calibrationd", "openpilot.selfdrive.locationd.calibrationd", only_onroad),
+  PythonProcess("torqued", "openpilot.selfdrive.locationd.torqued", only_onroad),
+  PythonProcess("controlsd", "openpilot.selfdrive.controls.controlsd", and_(not_joystick, iscar)),
+  PythonProcess("joystickd", "openpilot.tools.joystick.joystickd", or_(joystick, notcar)),
+  PythonProcess("selfdrived", "openpilot.selfdrive.selfdrived.selfdrived", only_onroad),
+  PythonProcess("card", "openpilot.selfdrive.car.card", only_onroad),
+  PythonProcess("deleter", "openpilot.system.loggerd.deleter", always_run),
+  PythonProcess("dmonitoringd", "openpilot.selfdrive.monitoring.dmonitoringd", driverview, enabled=(WEBCAM or not PC)),
+  PythonProcess("qcomgpsd", "openpilot.system.qcomgpsd.qcomgpsd", qcomgps, enabled=COMMA_HARDWARE),
+  PythonProcess("pandad", "openpilot.selfdrive.pandad.pandad", always_run),
+  PythonProcess("paramsd", "openpilot.selfdrive.locationd.paramsd", only_onroad),
+  PythonProcess("lagd", "openpilot.selfdrive.locationd.lagd", only_onroad),
+  PythonProcess("ubloxd", "openpilot.system.ubloxd.ubloxd", ublox, enabled=COMMA_HARDWARE),
+  PythonProcess("pigeond", "openpilot.system.ubloxd.pigeond", ublox, enabled=COMMA_HARDWARE),
+  PythonProcess("plannerd", "openpilot.selfdrive.controls.plannerd", not_long_maneuver),
+  PythonProcess("mapd", "openpilot.selfdrive.mapd.mapd", only_onroad),
+  PythonProcess("speedsignd", "openpilot.selfdrive.speedsignd.speedsignd", speed_sign_log),
+  PythonProcess("maneuversd", "openpilot.tools.longitudinal_maneuvers.maneuversd", long_maneuver),
+  PythonProcess("lateral_maneuversd", "openpilot.tools.lateral_maneuvers.lateral_maneuversd", lat_maneuver),
+  PythonProcess("radard", "openpilot.selfdrive.controls.radard", only_onroad),
+  PythonProcess("pathobstacled", "openpilot.selfdrive.pathobstacled.pathobstacled",
+                and_(only_onroad, lambda s, p, cp: p.get_bool("NAPObstacleLog")), optional=True),
   # Stoplight-green ding (camera only, reads frames only while stopped in Drive).
-  PythonProcess("stoplightd", "selfdrive.stoplightd.stoplightd", and_(only_onroad, lambda s, p, cp: p.get_bool("NAPStoplightChime")), optional=True),
-  # NAP stop verification: camera check on demand for the model-speed blend (Experimental Mode only;
+  PythonProcess("stoplightd", "openpilot.selfdrive.stoplightd.stoplightd", and_(only_onroad, lambda s, p, cp: p.get_bool("NAPStoplightChime")), optional=True),
+  # NAP stop verification: camera check on demand for the model-speed blend (NAPModelSpeed;
   # it reads the camera only while the planner has a stop request up).
-  PythonProcess("stopverifyd", "selfdrive.nap_stopverify.stopverifyd", and_(only_onroad, lambda s, p, cp: p.get_bool("ExperimentalMode")), optional=True),
-  # NAP stop-sign map: OSM + learned stop signs ahead for the blend's mapped-stop input (Experimental Mode only).
-  PythonProcess("stopmapd", "selfdrive.nap_stopmap.stopmapd", and_(only_onroad, lambda s, p, cp: p.get_bool("ExperimentalMode")), optional=True),
-  PythonProcess("hardwared", "system.hardware.hardwared", always_run),
-  PythonProcess("modem", "system.hardware.tici.modem", always_run, enabled=TICI),
-  PythonProcess("tombstoned", "system.tombstoned", always_run, enabled=not PC),
-  PythonProcess("updated", "system.updated.updated", only_offroad, enabled=not PC),
-  PythonProcess("uploader", "system.loggerd.uploader", always_run),
-  PythonProcess("statsd", "system.statsd", always_run),
+  PythonProcess("stopverifyd", "openpilot.selfdrive.nap_stopverify.stopverifyd", nap_model_speed, optional=True),
+  # NAP stop-sign map: OSM + learned stop signs ahead for the blend's mapped-stop input (NAPModelSpeed).
+  PythonProcess("stopmapd", "openpilot.selfdrive.nap_stopmap.stopmapd", nap_model_speed, optional=True),
+  PythonProcess("hardwared", "openpilot.system.hardware.hardwared", always_run),
+  PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),
+  PythonProcess("updated", "openpilot.system.updated.updated", only_offroad, enabled=not PC),
+  PythonProcess("uploader", "openpilot.system.loggerd.uploader", always_run),
   PythonProcess("bookmarkd", "openpilot.selfdrive.nap.bookmark.bookmarkd", only_onroad),  # NAP: replaces feedbackd
 
   # debug procs
-  NativeProcess("bridge", "cereal/messaging", ["./bridge"], notcar),
-  # AGNOS 19.x dropped aiohttp/aiortc from the device venv (upstream moved to
-  # libdatachannel). Body-only processes; keep them from blocking manager startup.
-  PythonProcess("webrtcd", "system.webrtc.webrtcd", notcar, optional=True),
-  PythonProcess("webjoystick", "tools.bodyteleop.web", notcar, optional=True),
-  PythonProcess("joystick", "tools.joystick.joystick_control", and_(joystick, iscar)),
+  PythonProcess("webrtcd", "openpilot.system.webrtc.webrtcd", or_(livestream, notcar)),
+  PythonProcess("joystick", "openpilot.tools.joystick.joystick_control", and_(joystick, iscar)),
 ]
 
 managed_processes = {p.name: p for p in procs}

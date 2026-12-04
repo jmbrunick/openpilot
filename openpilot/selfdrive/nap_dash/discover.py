@@ -449,9 +449,6 @@ def _analyze_callback(fn: ast.AST | None, env: _Env, n_choices: int) -> dict[str
       info["confirm"] = True
     if isinstance(child, ast.Call) and _call_name(child.func) == "_show_reboot_modal":
       info["reboot_hint"] = True
-    if isinstance(child, ast.Call) and _call_name(child.func) == "_handle_experimental_mode_toggle":
-      info["writer"] = "experimental"
-      info["confirm"] = True
   names = [_call_name(c.func) for c in ast.walk(fn) if isinstance(c, ast.Call)]
   if "apply_dm_simulate_looking" in names:
     info["writer"] = "dm_sim"
@@ -461,9 +458,6 @@ def _analyze_callback(fn: ast.AST | None, env: _Env, n_choices: int) -> dict[str
     info["writer"] = "force_offroad"
   elif "apply_hypermile_toggle" in names:
     info["writer"] = "hypermile"
-  if info["writer"] == "" and _mentions(fn, "ExperimentalModeConfirmed"):
-    info["writer"] = "experimental"
-    info["confirm"] = True
 
   clears: list[str] = []
   for param_node, value_node, op in _puts(fn):
@@ -472,10 +466,6 @@ def _analyze_callback(fn: ast.AST | None, env: _Env, n_choices: int) -> dict[str
       continue
     if param == "OnroadCycleRequested":
       info["needs_restart"] = True
-      continue
-    if param == "ExperimentalModeConfirmed":
-      info["writer"] = "experimental"
-      info["confirm"] = True
       continue
     value = _eval(value_node, env)
     if op == "put_bool" and value is False:
@@ -721,10 +711,6 @@ class _Builder:
       ctrl["lock_engaged"] = needs_restart
       ctrl["writer"] = "bool"
       ctrl["lock_param"] = param + "Lock"
-      if param == "ExperimentalMode":
-        ctrl["writer"] = "experimental"
-        ctrl["confirm"] = True
-        ctrl["description"] = ctrl["description"] or _experimental_blurb(self.methods.get("_update_toggles"), self.env)
       if needs_restart and "restart openpilot" not in ctrl["description"]:
         ctrl["description"] = (ctrl["description"] + " " if ctrl["description"] else "") + (
           "Changing this setting will restart openpilot if the car is powered on."
@@ -879,19 +865,6 @@ class _Builder:
     ctrl["writable"] = False
     ctrl["writer"] = ""
     return ctrl
-
-
-def _experimental_blurb(fn: ast.AST | None, env: _Env) -> str:
-  if fn is None:
-    return ""
-  for stmt in fn.body:
-    if isinstance(stmt, ast.Assign):
-      for target in stmt.targets:
-        if isinstance(target, ast.Name) and target.id == "e2e_description":
-          text = _eval(stmt.value, env)
-          if isinstance(text, str):
-            return text
-  return ""
 
 
 def _apply_later_locks(class_node: ast.ClassDef, by_attr: dict[str, dict[str, Any]]) -> None:

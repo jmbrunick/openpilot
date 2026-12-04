@@ -44,7 +44,7 @@ def _raw(path):
 
 
 def read_rlog(path):
-  from cereal import log
+  from openpilot.cereal import log
   out = {"model": [], "calib": None, "idx": {}, "gps": [], "rlp": [], "v": []}
   for e in log.Event.read_multiple_bytes(_raw(path)):
     w = e.which()
@@ -53,10 +53,10 @@ def read_rlog(path):
       if w == "modelV2":
         p = e.modelV2.position
         out["model"].append((t, list(p.x), list(p.y), list(p.z)))
-      elif w == "liveCalibration" and out["calib"] is None and e.liveCalibration.calStatus == 1:
-        out["calib"] = tuple(float(x) for x in e.liveCalibration.rpyCalib)
-      elif w == "roadEncodeIdx":
-        ix = e.roadEncodeIdx
+      elif w == "extrinsicsCalibration" and out["calib"] is None and e.extrinsicsCalibration.calStatus == 1:
+        out["calib"] = tuple(float(x) for x in e.extrinsicsCalibration.rpyCalib)
+      elif w == "narrowRoadEncodeIdx":
+        ix = e.narrowRoadEncodeIdx
         out["idx"][int(ix.segmentId)] = ix.timestampEof * 1e-9
       elif w in ("gpsLocationExternal", "gpsLocation"):
         g = getattr(e, w)

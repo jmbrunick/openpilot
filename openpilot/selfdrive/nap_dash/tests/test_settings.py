@@ -18,7 +18,7 @@ class FakeParams:
     return None
 
   def get_bool(self, key):
-    return bool(self.bools.get(key, False))
+    return bool(self.bools.get(key, key == "IsOffroad"))  # device: manager sets IsOffroad at start
 
   def put(self, key, value, block=False):
     self.writes.append((key, value))
@@ -52,20 +52,19 @@ def test_metric_round_trip_and_unknown_name_rejected():
       write_setting(params, name, 1)
 
 
-def test_experimental_requires_confirmation_then_sets_confirmed():
+def test_model_speed_round_trip_without_confirm():
   params = FakeParams()
-  with pytest.raises(SettingError, match="confirmation"):
+  snap = write_setting(params, "NAPModelSpeed", False)
+  assert snap["values"]["NAPModelSpeed"] is False
+  assert params.bools["NAPModelSpeed"] is False
+  write_setting(params, "NAPModelSpeed", True)
+  assert params.bools["NAPModelSpeed"] is True
+  with pytest.raises(SettingError):
     write_setting(params, "ExperimentalMode", True)
-  assert "ExperimentalMode" not in params.bools
-  snap = write_setting(params, "ExperimentalMode", True, confirm=True)
-  assert snap["values"]["ExperimentalMode"] is True
-  assert params.bools["ExperimentalModeConfirmed"] is True
-  write_setting(params, "ExperimentalMode", False)
-  assert params.bools["ExperimentalMode"] is False
 
 
 def test_onroad_and_engaged_locks():
-  params = FakeParams(bools={"IsOnroad": True})
+  params = FakeParams(bools={"IsOffroad": False})
   with pytest.raises(SettingError, match="car is on"):
     write_setting(params, "AdbEnabled", True)
   assert "AdbEnabled" not in params.bools

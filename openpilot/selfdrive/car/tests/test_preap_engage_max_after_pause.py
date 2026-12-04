@@ -161,7 +161,7 @@ def test_resume_with_gas_after_pause_turn_publishes_held_max_first_frame():
 
 def test_paused_long_curve_does_not_rewrite_hud_max():
   """The driver owns speed in a pause. A bend does not drag HUD MAX down."""
-  h, cs, md, eng = _harness(70.0)
+  h, cs, _md, eng = _harness(70.0)
   _run(h, cs, 2.0)
   cs.enableLongControl = False
   cs.pedalLongActive = False
@@ -179,7 +179,7 @@ def test_paused_long_curve_does_not_rewrite_hud_max():
 
 def test_engaged_curve_still_caps_and_restores():
   """Under OP long the temporary bend cap still lowers MAX and restores it."""
-  h, cs, md, eng = _harness(70.0)
+  h, cs, _md, _eng = _harness(70.0)
   _run(h, cs, 2.0)
   _run(h, cs, 2.0, 40.0, 40.0, steer=lambda _x: 30.0)
   assert h.v_cruise_helper.v_cruise_kph < 60.0 * MPH

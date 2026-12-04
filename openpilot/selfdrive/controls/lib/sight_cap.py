@@ -44,6 +44,7 @@ from collections import deque
 from dataclasses import dataclass
 
 from openpilot.common.constants import CV
+import itertools
 
 PARAM_KEY = "NAPSightCap"
 MODE_OFF = 0
@@ -115,7 +116,7 @@ def crest_ahead(xs, zs) -> tuple[bool, float | None]:
       return False, None
 
     def z_at(d):
-      for (x0, z0), (x1, z1) in zip(pts, pts[1:], strict=False):
+      for (x0, z0), (x1, z1) in itertools.pairwise(pts):
         if x0 <= d <= x1 and x1 > x0:
           return z0 + (d - x0) / (x1 - x0) * (z1 - z0)
       return pts[-1][1]

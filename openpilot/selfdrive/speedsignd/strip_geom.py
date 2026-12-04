@@ -4,7 +4,7 @@ The proposer input is a fixed 352x128 (2.75:1), trained on the 964x350
 lower-right strip at a 2.74x downscale. Two areas keep that scale:
 
   main   964x350, the legacy strip, shifted vertically so its horizon line
-         follows liveCalibration (clamped to +-HORIZON_MAX_DY px).
+         follows extrinsicsCalibration (clamped to +-HORIZON_MAX_DY px).
   upper  482x175 directly above main (top ~y350 at nominal calibration),
          placed at the right road edge projected from modelV2.roadEdges[1].
          This covers urban signs (bottom 2.1 m) that leave the main strip

@@ -161,7 +161,7 @@ def slack_for_guard(d_rel, v_lead, t_follow, gap_lock_m):
 def stalk_follow_exit(cs) -> bool:
   """Up/down stalk edge (tip or 2nd detent). Both are `accelCruise` / `decelCruise`."""
   try:
-    from cereal import car
+    from opendbc.car.structs import car
     accel = int(car.CarState.ButtonEvent.Type.accelCruise)
     decel = int(car.CarState.ButtonEvent.Type.decelCruise)
     events = cs.buttonEvents

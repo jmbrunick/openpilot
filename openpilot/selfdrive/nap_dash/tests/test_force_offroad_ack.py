@@ -18,7 +18,7 @@ class FakeParams:
     self.writes: list[tuple[str, bool]] = []
 
   def get_bool(self, key):
-    return bool(self.bools.get(key, False))
+    return bool(self.bools.get(key, key == "IsOffroad"))  # device: manager sets IsOffroad at start
 
   def put_bool(self, key, value):
     self.writes.append((key, bool(value)))
@@ -26,14 +26,14 @@ class FakeParams:
 
 
 def waiting():
-  return FakeParams(NAPForceOffroad=True, NAPForceOffroadConfirmed=False, IsOnroad=True)
+  return FakeParams(NAPForceOffroad=True, NAPForceOffroadConfirmed=False, IsOffroad=False)
 
 
 def test_prompt_shows_on_native_condition():
   assert read_ack(waiting()) == {"pending": True, "prompt": CONFIRM_PROMPT, "yes": "Yes", "no": "No"}
-  assert read_ack(FakeParams(NAPForceOffroad=True, IsOnroad=False))["pending"] is False   # parked
-  assert read_ack(FakeParams(NAPForceOffroad=True, NAPForceOffroadConfirmed=True, IsOnroad=True))["pending"] is False
-  assert read_ack(FakeParams(IsOnroad=True))["pending"] is False
+  assert read_ack(FakeParams(NAPForceOffroad=True, IsOffroad=True))["pending"] is False   # parked
+  assert read_ack(FakeParams(NAPForceOffroad=True, NAPForceOffroadConfirmed=True, IsOffroad=False))["pending"] is False
+  assert read_ack(FakeParams(IsOffroad=False))["pending"] is False
 
 
 def test_yes_writes_confirmed_only_and_needs_confirm():
@@ -54,7 +54,7 @@ def test_no_writes_native_resets():
 
 
 def test_refuses_when_not_pending_or_bad_answer():
-  for p in (FakeParams(), FakeParams(NAPForceOffroad=True, NAPForceOffroadConfirmed=True, IsOnroad=True)):
+  for p in (FakeParams(), FakeParams(NAPForceOffroad=True, NAPForceOffroadConfirmed=True, IsOffroad=False)):
     for payload in ({"answer": "yes", "confirm": True}, {"answer": "no"}):
       with pytest.raises(AckError, match="Nothing to confirm"):
         handle_ack(payload, p)
@@ -113,7 +113,7 @@ def test_force_offroad_tap_has_no_generic_confirm_and_returns_prompt():
       self.writes.append((key, value))
 
   for onroad, pending in ((False, False), (True, True)):
-    p = Full(IsOnroad=onroad)
+    p = Full(IsOffroad=not onroad)
     out = ui_api.write_setting(p, "NAPForceOffroad", True, confirm=False)
     assert p.bools["NAPForceOffroad"] is True
     assert p.bools["NAPForceOffroadConfirmed"] is (not onroad)

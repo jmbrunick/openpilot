@@ -28,6 +28,9 @@ EXCLUDE_FILES = {
 }
 
 
+OP_DIR = os.path.join(BASEDIR, "openpilot")  # BASEDIR is the repo root since the openpilot/ nesting
+
+
 def _read(path: str) -> str:
   with open(path) as f:
     return f.read()
@@ -48,7 +51,7 @@ def num_readers() -> int:
 
 
 def _services():
-  src = _read(os.path.join(BASEDIR, "cereal/services.py"))
+  src = _read(os.path.join(OP_DIR, "cereal/services.py"))
   out = {}
   for name, should_log in re.findall(r'^\s*"(\w+)":\s*\((True|False)', src, re.M):
     out[name] = should_log == "True"
@@ -254,10 +257,10 @@ def count_readers():
   dynamic_gps = []
 
   for top in ("selfdrive", "system"):
-    for root, _, files in os.walk(os.path.join(BASEDIR, top)):
+    for root, _, files in os.walk(os.path.join(OP_DIR, top)):
       for fn in files:
         path = os.path.join(root, fn)
-        rel = os.path.relpath(path, BASEDIR)
+        rel = os.path.relpath(path, OP_DIR)
         if _skip(rel):
           continue
         if fn.endswith(".py"):

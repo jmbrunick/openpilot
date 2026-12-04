@@ -19,6 +19,7 @@ Pure functions, no state, cheap: run from mapd only.
 from __future__ import annotations
 
 import math
+import itertools
 
 MOTORWAY = frozenset({"motorway", "motorway_link"})
 TRUNK = frozenset({"trunk", "trunk_link"})
@@ -65,7 +66,7 @@ def ring_touches_way(ring_coords, way_coords, tol_m: float = RING_TOUCH_M) -> bo
       if math.hypot(px - way[0][0], py - way[0][1]) <= tol_m:
         return True
       continue
-    for (ax, ay), (bx, by) in zip(way[:-1], way[1:], strict=True):
+    for (ax, ay), (bx, by) in itertools.pairwise(way):
       if _seg_dist(px, py, ax, ay, bx, by) <= tol_m:
         return True
   return False

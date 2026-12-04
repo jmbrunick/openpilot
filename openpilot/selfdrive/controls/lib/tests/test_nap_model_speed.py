@@ -71,7 +71,7 @@ def test_noise_ratchet_is_gone():
     x += (0.02 - x) * DT / tau + 0.2 * math.sqrt(2 * DT / tau) * rng.gauss(0.0, 1.0)
     noise.append(max(-0.9, min(0.8, x)))
   b = ModelSpeedBlend()
-  v, vmin, _, _ = closed_loop(b, lambda t: noise[int(t / DT)], 900)
+  _v, vmin, _, _ = closed_loop(b, lambda t: noise[int(t / DT)], 900)
   assert (LIM - vmin) / MPH <= 5.5
   # Shipped Experimental Mode (raw min with the same command) ratchets far below.
   v_s = LIM
@@ -104,7 +104,7 @@ def test_hysteresis_enter_and_release():
 
 def test_uncorroborated_pull_is_capped_at_5_mph_and_minus_half():
   b = ModelSpeedBlend()
-  v, vmin, ceil, outs = closed_loop(b, lambda t: -1.5, 120)
+  _v, vmin, ceil, outs = closed_loop(b, lambda t: -1.5, 120)
   assert (LIM - vmin) / MPH <= 5.1
   assert min(c for c in ceil if c is not None) >= nms.A_UNCORR - 1e-6
   assert outs[-1].why == "uncorr_hold"
@@ -255,7 +255,7 @@ def test_stop_request_is_raised_at_once_and_pending_holds_the_5_mph_allowance():
 
 
 def test_camera_red_verifies_and_stops_at_the_line_without_a_map():
-  b, v, x, outs = _approach(d0=200.0, verifier=FakeVerifier(_red, rng_m=110.0), node=False)
+  _b, v, x, outs = _approach(d0=200.0, verifier=FakeVerifier(_red, rng_m=110.0), node=False)
   assert any(o.verify_state == nms.VERIFY_LIGHT and o.verify_why == "red" for o in outs)
   assert any(o.why == "cam_stop" for o in outs)
   assert v < 0.3 and outs[-1].should_stop and outs[-1].indication == IND_RED_LIGHT
@@ -265,7 +265,7 @@ def test_camera_red_verifies_and_stops_at_the_line_without_a_map():
 
 def test_no_verdict_rejects_and_holds_speed():
   """Phantom stop intent with nothing on camera: never more than the allowance, then ignored."""
-  _, v, x, outs = _approach(d0=170.0, verifier=FakeVerifier(), seconds=12.0, node=False)
+  _, v, _x, outs = _approach(d0=170.0, verifier=FakeVerifier(), seconds=12.0, node=False)
   assert any(o.verify_state == nms.VERIFY_REJECTED for o in outs)
   assert {o.verify_why for o in outs if o.verify_state == nms.VERIFY_REJECTED} <= {"timeout", "too_close"}
   assert all(not o.should_stop and o.indication == IND_NONE for o in outs)
@@ -274,7 +274,7 @@ def test_no_verdict_rejects_and_holds_speed():
 
 
 def test_green_rejects_at_once():
-  _, v, _, outs = _approach(d0=100.0, verifier=FakeVerifier(lambda t: nms.LIGHT_GREEN), seconds=6.0, node=False)
+  _, _v, _, outs = _approach(d0=100.0, verifier=FakeVerifier(lambda t: nms.LIGHT_GREEN), seconds=6.0, node=False)
   rej = [o for o in outs if o.verify_state == nms.VERIFY_REJECTED]
   assert rej and rej[0].verify_why == "green"
   assert all(not o.should_stop for o in outs)

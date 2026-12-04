@@ -38,6 +38,7 @@ from openpilot.selfdrive.controls.lib.nap_model_speed import (
 )
 from openpilot.selfdrive.mapd.constants import LOOKAHEAD_NORMAL, map_accel_a_ms2, map_brake_a_ms2
 from openpilot.selfdrive.mapd.map_speed_policy import map_track_accel_ms2, map_track_decel_ms2
+import itertools
 
 A_CLIMB = map_accel_a_ms2(LOOKAHEAD_NORMAL, 1)  # NAPMapSpeedAccel = 1
 A_BRAKE = map_brake_a_ms2(LOOKAHEAD_NORMAL)
@@ -49,7 +50,8 @@ SUB_DT = 0.05
 
 def load(d):
   X = pickle.load(open(os.path.join(d, "ctx.pkl"), "rb"))
-  c = lambda k: X["c_" + k]  # noqa: E731
+  def c(k):
+    return X["c_" + k]
   X["vm"] = np.c_[c("vm1"), c("vm2"), c("vm3"), c("vm4"), c("vm6"), c("vm8"), c("vm10")]
   da = X["dist_ahead"]
   sig, stp = np.asarray(da["signal"]), np.asarray(da["stop"])
@@ -165,7 +167,7 @@ def open_road_mask(X):
 def reversals_per_h(X, a, mask):
   idx = np.where(mask & (np.abs(a) > 0.3))[0]
   flips = 0
-  for p, q in zip(idx[:-1], idx[1:], strict=True):
+  for p, q in itertools.pairwise(idx):
     if X["drive"][p] == X["drive"][q] and np.sign(a[p]) != np.sign(a[q]):
       flips += 1
   hours = float(X["dt"][mask].sum() / 3600.0)
@@ -192,7 +194,7 @@ def approach(X, i_end, mode, stop_at=None, lim_override=None):
       ss = float(s[i] - s[w[0]])
       continue
     sa = float(s[i - 1] - s[w[0]])
-    vs, a, why, ind, stop, trav = sim.step(i, float(X["dt"][i]), vs, lim0, node_shift=sa - ss)
+    vs, _a, why, ind, _stop, trav = sim.step(i, float(X["dt"][i]), vs, lim0, node_shift=sa - ss)
     ss += trav
     vmin = min(vmin, vs)
     for key in ("map_stop", "cam_stop", "uncorr", "curve", "limit_drop", "rejected"):
@@ -202,13 +204,13 @@ def approach(X, i_end, mode, stop_at=None, lim_override=None):
       first["ind"] = float(t[i_end] - t[i])
     if stop_at is not None:
       if vs < 0.5:
-        return dict(res="stopped", margin_m=round(float(stop_at - ss), 1), first=first, vmin=vmin)
+        return {"res": "stopped", "margin_m": round(float(stop_at - ss), 1), "first": first, "vmin": vmin}
       if ss > stop_at:
-        return dict(res="overran", v_mph=round(vs * MPH, 1), first=first, vmin=vmin)
+        return {"res": "overran", "v_mph": round(vs * MPH, 1), "first": first, "vmin": vmin}
   # Drop below min(start speed, limit): a start above the limit braking back to it is NAP, not the model.
   ref = min(float(v[w[0]]), lim0)
-  return dict(res="none", drop_mph=round(float(max(0.0, ref - vmin) * MPH), 1),
-              drop_from_start_mph=round(float((v[w[0]] - vmin) * MPH), 1), first=first, vmin=vmin)
+  return {"res": "none", "drop_mph": round(float(max(0.0, ref - vmin) * MPH), 1),
+              "drop_from_start_mph": round(float((v[w[0]] - vmin) * MPH), 1), "first": first, "vmin": vmin}
 
 
 def stage_timing(X, S, mode, cam=None):
@@ -230,13 +232,13 @@ def stage_timing(X, S, mode, cam=None):
       out = b.step(x)
     for key in ("map_stop", "cam_stop", "stopped", "rejected"):
       if out.why.startswith(key) and key not in first:
-        first[key] = dict(s_before=round(float(t[i0] - t[i]), 1), v_mph=round(vs * MPH, 1))
+        first[key] = {"s_before": round(float(t[i0] - t[i]), 1), "v_mph": round(vs * MPH, 1)}
     if out.verify_req and "request" not in first:
-      first["request"] = dict(s_before=round(float(t[i0] - t[i]), 1), v_mph=round(vs * MPH, 1))
+      first["request"] = {"s_before": round(float(t[i0] - t[i]), 1), "v_mph": round(vs * MPH, 1)}
     if out.verify_state in (2, 3, 4) and "verified" not in first:
-      first["verified"] = dict(s_before=round(float(t[i0] - t[i]), 1), v_mph=round(vs * MPH, 1), why=out.verify_why)
+      first["verified"] = {"s_before": round(float(t[i0] - t[i]), 1), "v_mph": round(vs * MPH, 1), "why": out.verify_why}
     if out.state == STATE_ON and "on" not in first:
-      first["on"] = dict(s_before=round(float(t[i0] - t[i]), 1), v_mph=round(vs * MPH, 1))
+      first["on"] = {"s_before": round(float(t[i0] - t[i]), 1), "v_mph": round(vs * MPH, 1)}
   return first
 
 
@@ -258,8 +260,8 @@ def main():
     r = {}
     for x in (5, 10, 15):
       ev = runs(X, om & ((lim - vs) * MPH >= x))
-      r[f"ge{x}"] = dict(n=len(ev), seconds=round(float(sum(t[b] - t[a_] for a_, b in ev))),
-                         per100mi=round(len(ev) / miles * 100, 1))
+      r[f"ge{x}"] = {"n": len(ev), "seconds": round(float(sum(t[b] - t[a_] for a_, b in ev))),
+                         "per100mi": round(len(ev) / miles * 100, 1)}
     r["hold_std_mph"] = round(float(np.std((lim - vs)[om]) * MPH), 2)
     r["reversals_per_h"] = reversals_per_h(X, a, om)
     j = np.diff(a) / np.maximum(dt[1:], 1e-3)
@@ -268,10 +270,10 @@ def main():
     if mode != "shipped":
       r["why_open_road_s"] = {k: round(float(dt[om & (np.array(why) == k)].sum())) for k in set(why) if k}
       ev5 = runs(X, om & ((lim - vs) * MPH >= 5))
-      r["events_ge5"] = [dict(
-        when=time.strftime("%b %d %I:%M:%S %p", time.localtime(t[a_])), dur=round(float(t[b] - t[a_]), 1),
-        max_def_mph=round(float(np.max((lim - vs)[a_:b + 1]) * MPH), 1), road=str(X["road"][a_]),
-        why=collections.Counter(why[a_:b + 1]).most_common(2)) for a_, b in ev5]
+      r["events_ge5"] = [{
+        "when": time.strftime("%b %d %I:%M:%S %p", time.localtime(t[a_])), "dur": round(float(t[b] - t[a_]), 1),
+        "max_def_mph": round(float(np.max((lim - vs)[a_:b + 1]) * MPH), 1), "road": str(X["road"][a_]),
+        "why": collections.Counter(why[a_:b + 1]).most_common(2)} for a_, b in ev5]
     r["runtime_s"] = round(time.monotonic() - t0, 1)
     R[mode] = r
     print(mode, json.dumps({k: r[k] for k in r if k != "events_ge5"}), flush=True)
@@ -296,19 +298,19 @@ def main():
       continue
     f = stage_timing(X, S, "blend_map")
     f0 = stage_timing(X, S, "blend")
-    st[S["cat"]].append(dict(when=S["when"], red=bool(S.get("sl_red")), brake_onset_s=S.get("brake_onset_s"),
-                             with_map=f, nap_alpha_today=f0))
+    st[S["cat"]].append({"when": S["when"], "red": bool(S.get("sl_red")), "brake_onset_s": S.get("brake_onset_s"),
+                             "with_map": f, "nap_alpha_today": f0})
   summ = {}
   for cat, L in st.items():
     def med(key, src="with_map", L=L):
       xs = [e[src][key]["s_before"] for e in L if key in e[src]]
-      return dict(n=len(xs), median_s_before=round(float(np.median(xs)), 1) if xs else None)
+      return {"n": len(xs), "median_s_before": round(float(np.median(xs)), 1) if xs else None}
     before = sum(1 for e in L if "verified" in e["with_map"] and e["brake_onset_s"] is not None
                  and e["with_map"]["verified"]["s_before"] > e["brake_onset_s"])
-    summ[cat] = dict(n=len(L), request=med("request"), map_verified=med("verified"), map_stop=med("map_stop"),
-                     verified_before_braking=before, nap_alpha_request=med("request", "nap_alpha_today"),
-                     nap_alpha_rejected=med("rejected", "nap_alpha_today"),
-                     nap_alpha_verified=med("verified", "nap_alpha_today"))
+    summ[cat] = {"n": len(L), "request": med("request"), "map_verified": med("verified"), "map_stop": med("map_stop"),
+                     "verified_before_braking": before, "nap_alpha_request": med("request", "nap_alpha_today"),
+                     "nap_alpha_rejected": med("rejected", "nap_alpha_today"),
+                     "nap_alpha_verified": med("verified", "nap_alpha_today")}
   R["stops"] = summ
   R["stops_detail"] = st
   print("stops", json.dumps(summ), flush=True)

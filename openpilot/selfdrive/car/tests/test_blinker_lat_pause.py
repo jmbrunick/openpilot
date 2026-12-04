@@ -1,9 +1,11 @@
 """Blinker-lamp lateral pause: events, cruise, and Tesla FSM."""
 
-from cereal import car, log
+from opendbc.car.structs import car
+
+from openpilot.cereal import log
 from opendbc.car.toyota.values import CAR as TOYOTA
 
-from openpilot.selfdrive.car.car_specific import CarSpecificEvents
+from openpilot.selfdrive.car.car_events import CarEvents
 from openpilot.selfdrive.controls.lib.blinker_lateral_pause import (
   LAMP_OFF_DEBOUNCE_S,
   blinker_pauses_lateral,
@@ -48,7 +50,7 @@ def _cs(*, left=False, right=False, steering_disengage=False, steering_pressed=F
 
 
 def _events(cs, cs_prev=None, cse=None, cc=None):
-  helper = cse or CarSpecificEvents(_cp())
+  helper = cse or CarEvents(_cp())
   return helper.update(cs, cs_prev or _cs(), cc or car.CarControl.new_message())
 
 
@@ -83,7 +85,7 @@ def test_blinker_pause_predicate():
 
 
 def test_lamp_off_hand_still_on_does_not_user_disable():
-  cse = CarSpecificEvents(_cp())
+  cse = CarEvents(_cp())
   _events(_cs(left=True), _cs(left=True), cse=cse)
   # Lamp just cleared on the same frame the wheel is grabbed.
   events = _events(_cs(steering_disengage=True, steering_pressed=True),
@@ -92,7 +94,7 @@ def test_lamp_off_hand_still_on_does_not_user_disable():
 
 
 def test_flash_gap_without_hand_does_not_user_disable():
-  cse = CarSpecificEvents(_cp())
+  cse = CarEvents(_cp())
   _events(_cs(left=True), _cs(), cse=cse)
   # Dark between flashes, no steeringPressed, then a grab.
   _events(_cs(), _cs(left=True), cse=cse)
@@ -102,7 +104,7 @@ def test_flash_gap_without_hand_does_not_user_disable():
 
 
 def test_hand_on_after_turn_complete_does_not_user_disable():
-  cse = CarSpecificEvents(_cp())
+  cse = CarEvents(_cp())
   _events(_cs(left=True), _cs(), cse=cse)
   cse.blinker_lat_hold.update(False, False, True, dt=LAMP_OFF_DEBOUNCE_S)
   events = _events(_cs(steering_disengage=True, steering_pressed=True), _cs(), cse=cse)
@@ -112,7 +114,7 @@ def test_hand_on_after_turn_complete_does_not_user_disable():
 
 
 def test_steer_disengage_after_hand_release_still_fires():
-  cse = CarSpecificEvents(_cp())
+  cse = CarEvents(_cp())
   _events(_cs(left=True, steering_disengage=True, steering_pressed=True),
           _cs(left=True), cse=cse)
   # Turn complete (~1s dark) with the wheel released, then a new grab.
@@ -122,7 +124,7 @@ def test_steer_disengage_after_hand_release_still_fires():
 
 
 def test_alc_keep_alive_lamps_do_not_steer_disengage():
-  cse = CarSpecificEvents(_cp())
+  cse = CarEvents(_cp())
   cc = car.CarControl.new_message()
   cc.leftBlinker = True
   _events(_cs(left=True), _cs(), cse=cse, cc=cc)
@@ -134,7 +136,7 @@ def test_alc_keep_alive_lamps_do_not_steer_disengage():
 
 
 def test_highway_stalk_tap_lamps_do_not_steer_disengage():
-  cse = CarSpecificEvents(_cp())
+  cse = CarEvents(_cp())
   events = _events(_cs(left=True, steering_disengage=True, steering_pressed=True,
                        v_ego=30.0, stalk=1), _cs(), cse=cse)
   assert EventName.steerDisengage not in events.names
@@ -142,7 +144,7 @@ def test_highway_stalk_tap_lamps_do_not_steer_disengage():
 
 
 def test_held_flashing_corner_keeps_block_and_hides_preap_mismatch():
-  cse = CarSpecificEvents(_cp())
+  cse = CarEvents(_cp())
   dt = 0.01
   period = 0.66
   on_s = 0.33
@@ -161,7 +163,7 @@ def test_held_flashing_corner_keeps_block_and_hides_preap_mismatch():
 
 
 def test_faster_corner_disengage_without_steering_pressed_does_not_cancel():
-  cse = CarSpecificEvents(_cp())
+  cse = CarEvents(_cp())
   prev = _cs()
   for _ in range(50):
     cs = _cs(left=True, stalk=1)

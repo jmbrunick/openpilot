@@ -3,7 +3,7 @@
 Params only, through the same system/hardware/nap_force_offroad helpers the
 native dialog uses. Yes writes NAPForceOffroadConfirmed=True (card then runs
 the stock-CC handoff); No drops all Force Offroad intent. No cereal: "started"
-is the IsOnroad param hardwared writes from deviceState.started.
+is the inverse of the IsOffroad param manager writes from deviceState.started.
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def _flag(params, key: str) -> bool:
 
 def read_ack(params) -> dict:
   """Same condition as maybe_show_force_offroad_confirm()."""
-  pending = needs_driver_confirm(_flag(params, PARAM), _flag(params, CONFIRMED_PARAM), _flag(params, "IsOnroad"))
+  pending = needs_driver_confirm(_flag(params, PARAM), _flag(params, CONFIRMED_PARAM), (not _flag(params, "IsOffroad")))
   return {"pending": bool(pending), "prompt": CONFIRM_PROMPT, "yes": CONFIRM_YES, "no": CONFIRM_NO}
 
 

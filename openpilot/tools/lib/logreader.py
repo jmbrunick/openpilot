@@ -15,7 +15,7 @@ import zstandard as zstd
 from collections.abc import Iterable, Iterator
 from urllib.parse import parse_qs, urlparse
 
-from cereal import log as capnp_log
+from openpilot.cereal import log as capnp_log
 from openpilot.common.swaglog import cloudlog
 from openpilot.tools.lib.filereader import FileReader
 from openpilot.tools.lib.file_sources import comma_api_source, internal_source, openpilotci_source, comma_car_segments_source, Source
@@ -50,7 +50,7 @@ def decompress_stream(data: bytes):
 
 
 class CachedEventReader:
-  __slots__ = ('_evt', '_enum')
+  __slots__ = ('_enum', '_evt')
 
   def __init__(self, evt: capnp._DynamicStructReader, _enum: str | None = None):
     """All capnp attribute accesses are expensive, and which() is often called multiple times"""
@@ -184,7 +184,7 @@ def auto_source(identifier: str, sources: list[Source], default_mode: ReadMode) 
           raise FileNotFoundError(f"Did not find {fn} for seg idxs {needed_seg_idxs} of {sr.route_name}")
 
       except Exception as e:
-        exceptions[source.__name__] = e
+        exceptions[getattr(source, '__name__', repr(source))] = e
 
     if fn == try_fns[0]:
       missing_logs = len(needed_seg_idxs)

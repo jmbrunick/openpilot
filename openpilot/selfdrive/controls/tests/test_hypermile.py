@@ -627,9 +627,9 @@ def test_settings_and_docs_wire_hypermile():
   card = (root / "selfdrive/car/card.py").read_text()
   events = (root / "selfdrive/selfdrived/events.py").read_text()
   selfdrived = (root / "selfdrive/selfdrived/selfdrived.py").read_text()
-  docs = (root / "docs-nap/hypermile.md").read_text()
-  readme = (root / "docs-nap/README.md").read_text()
-  releases = (root / "RELEASES.md").read_text()
+  docs = (root.parent / "docs-nap/hypermile.md").read_text()
+  readme = (root.parent / "docs-nap/README.md").read_text()
+  releases = (root.parent / "RELEASES.md").read_text()
 
   for src in (tici, mici):
     assert "Hypermile" in src or "hypermile" in src

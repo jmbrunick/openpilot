@@ -142,7 +142,7 @@ def test_process_config_wires_default_off_gate():
 def test_settings_and_docs_cover_enable_and_log_path():
   root = Path(__file__).resolve().parents[3]
   nap = (root / "selfdrive" / "ui" / "layouts" / "settings" / "nap.py").read_text(encoding="utf-8")
-  docs = (root / "docs-nap" / "speed-sign-log.md").read_text(encoding="utf-8")
+  docs = (root.parent / "docs-nap" / "speed-sign-log.md").read_text(encoding="utf-8")
   assert "Speed Sign Logger" in nap
   assert "NAPSpeedSignLog" in nap or "NAP_SPEED_SIGN_LOG" in nap
   # Logger sits at the top of NAP (before Force Offroad / Longitudinal).

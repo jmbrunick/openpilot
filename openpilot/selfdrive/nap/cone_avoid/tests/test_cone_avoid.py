@@ -97,7 +97,7 @@ def test_hook_safety_gates():
   ca = ConeAvoid()
   ca.mode = MODE_ACTIVE
   cones = fuse([ConeObs(20, -1.5, CAMERA)])
-  kw = dict(cones=cones, v_ego=V, blinker=False, lane_change=False, torque_nm=0.0, dt=DT)
+  kw = {"cones": cones, "v_ego": V, "blinker": False, "lane_change": False, "torque_nm": 0.0, "dt": DT}
   for _ in range(300):
     k = ca.step(0.0, lat_active=True, steering_pressed=False, **kw)
   assert 0 < k <= 0.02

@@ -256,7 +256,7 @@ def test_fetch_and_install_never_hashes_dest_sqlite(tmp_path, monkeypatch):
 
 
 def test_empty_sha256_skips_verification(tmp_path, monkeypatch):
-  src, zst = _make_zst(tmp_path)
+  _src, zst = _make_zst(tmp_path)
   dest = str(tmp_path / "osm" / "speed_limits.sqlite")
   hashed = _track_hashed_paths(monkeypatch)
   install_from_file(zst, dest, sha256="")

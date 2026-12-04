@@ -15,10 +15,10 @@ import time
 import wave
 import datetime
 
-import cereal.messaging as messaging  # becomes openpilot.cereal at the nested-layout port (step 14)
+import openpilot.cereal.messaging as messaging
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.system.hardware.hw import Paths
+from openpilot.common.hardware.hw import Paths
 from openpilot.system.micd import SAMPLE_RATE, SAMPLE_BUFFER
 
 VOICE_NOTE_MAX_DURATION = 30.0

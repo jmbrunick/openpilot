@@ -17,7 +17,23 @@ from openpilot.selfdrive.ui.radar.bosch_status import BoschRadarStatus, RadarTra
 from openpilot.selfdrive.ui.radar.radar_view import RadarHudOverlay, RadarMonitorDialog, radar_hud_rect
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app
-import pyray as rl
+import raylib_nb as rl
+
+
+def _save_screen(path: str) -> None:
+  # raylib_nb has no take_screenshot; read the framebuffer and write a PNG.
+  import struct
+  import zlib
+  img = rl.load_image_from_screen()
+  w, h = img.width, img.height
+  data = img.to_bytes(w * h * 4)
+  rl.unload_image(img)
+  rows = b"".join(b"\x00" + data[y * w * 4:(y + 1) * w * 4] for y in range(h))
+  def chunk(tag: bytes, body: bytes) -> bytes:
+    return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag + body) & 0xffffffff)
+  png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+  png += chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+  Path(path).write_bytes(png)
 
 
 def _status(label_tracks=True) -> BoschRadarStatus:
@@ -65,13 +81,13 @@ def main() -> None:
   overlay.render(hud)
   rl.end_drawing()
   overlay_path = str(out / "radar_hud.png")
-  rl.take_screenshot(overlay_path)
+  _save_screen(overlay_path)
 
   rl.begin_drawing()
   dialog.render(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
   rl.end_drawing()
   dialog_path = str(out / "radar_monitor.png")
-  rl.take_screenshot(dialog_path)
+  _save_screen(dialog_path)
 
   ui_state.radar_status = replace(
     _status(),
@@ -92,7 +108,7 @@ def main() -> None:
   overlay.render(hud)
   rl.end_drawing()
   live_path = str(out / "radar_hud_live.png")
-  rl.take_screenshot(live_path)
+  _save_screen(live_path)
 
   gui_app.close()
   print(overlay_path)

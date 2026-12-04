@@ -60,8 +60,8 @@ class FakeParams:
 
 def _latch_kw(**kw):
   # seq 1 is the arm that _locked_latch already consumed.
-  base = dict(enabled=True, long_on=True, seq=1, status=True, radar=True,
-              track_id=4, d_rel=28.0, holding=False, y_rel=0.0)
+  base = {"enabled": True, "long_on": True, "seq": 1, "status": True, "radar": True,
+              "track_id": 4, "d_rel": 28.0, "holding": False, "y_rel": 0.0}
   base.update(kw)
   return base
 

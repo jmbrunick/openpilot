@@ -178,7 +178,7 @@ def install_label(snap: dict) -> str:
 # button is shown and enabled whenever ui_state.is_offroad() and UpdateAvailable.
 # It has no engaged or updater-busy check. While onroad it is hidden and the panel
 # shows this line instead. is_offroad() is "not deviceState.started", which
-# hardwared publishes as IsOnroad.
+# manager publishes as IsOffroad (upstream single param).
 ONROAD_TEXT = "Updates are only downloaded while the car is off."
 
 
@@ -291,7 +291,7 @@ def read_software(params, running=None) -> dict:
         "last_update_exception": _as_str(_get(params, "LastUpdateException")).strip(),
         "current_description": _as_str(_get(params, "UpdaterCurrentDescription")).strip(),
         "new_description": _as_str(_get(params, "UpdaterNewDescription")).strip(),
-        "onroad": _flag(params, "IsOnroad"),
+        "onroad": (not _flag(params, "IsOffroad")),
         "engaged": _flag(params, "IsEngaged"),
         "updater_running": alive,
         "disable_updates": offline,
@@ -368,7 +368,7 @@ def handle_software(payload: dict, params, pinger=ping_updated, running=None) ->
         # Same signals as the comma Software panel: SIGUSR1 checks, SIGHUP downloads.
         if _flag(params, "DisableUpdates"):
             raise SoftwareError("Updates are paused (DisableUpdates is on), so Check and Download are blocked.")
-        if _flag(params, "IsOnroad"):
+        if (not _flag(params, "IsOffroad")):
             raise SoftwareError(ONROAD_TEXT)
         pinger("HUP" if action == "download" else "USR1")
     return read_software(params, running=running)

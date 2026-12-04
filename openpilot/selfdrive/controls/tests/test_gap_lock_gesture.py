@@ -265,5 +265,5 @@ def test_second_pull_inside_the_window_is_still_take_speed_now():
 
 
 def test_in_session_cancel_tx_does_not_drop_lateral():
-  header = (ROOT / "opendbc_repo/opendbc/safety/modes/tesla_preap_tx.h").read_text()
-  assert "(lever == 1) && !controls_allowed" in header
+  header = (ROOT.parent / "opendbc_repo/opendbc/safety/modes/tesla_preap_tx.h").read_text()
+  assert "(lever == 1) && !safety.controls_allowed" in header

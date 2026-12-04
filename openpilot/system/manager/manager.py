@@ -6,20 +6,19 @@ import sys
 import time
 import traceback
 
-from cereal import log
-import cereal.messaging as messaging
-import openpilot.system.sentry as sentry
+from openpilot.cereal import log
+import openpilot.cereal.messaging as messaging
 from openpilot.common.utils import atomic_write
 from openpilot.common.params import Params, ParamKeyFlag
 from openpilot.common.text_window import TextWindow
-from openpilot.system.hardware import HARDWARE
-from openpilot.system.manager.helpers import unblock_stdout, write_onroad_params, save_bootlog
+from openpilot.common.hardware import HARDWARE
+from openpilot.system.manager.helpers import unblock_stdout, save_bootlog
 from openpilot.system.manager.process import ensure_running
 from openpilot.system.manager.process_config import managed_processes
 from openpilot.system.athena.registration import register, UNREGISTERED_DONGLE_ID
 from openpilot.common.swaglog import cloudlog, add_file_handler
-from openpilot.system.version import get_build_metadata, terms_version, training_version
-from openpilot.system.hardware.hw import Paths
+from openpilot.common.version import get_build_metadata, terms_version, training_version
+from openpilot.common.hardware.hw import Paths
 
 
 def manager_init() -> None:
@@ -37,6 +36,9 @@ def manager_init() -> None:
 
   if params.get_bool("RecordFrontLock"):
     params.put_bool("RecordFront", True, block=True)
+
+  if params.get_bool("AlwaysOnDMLock"):
+    params.put_bool("AlwaysOnDM", True, block=True)
 
   # set unset params to their default value
   for k in params.all_keys():
@@ -84,7 +86,6 @@ def manager_init() -> None:
     os.environ['CLEAN'] = '1'
 
   # init logging
-  sentry.init(sentry.SentryProject.SELFDRIVE)
   cloudlog.bind_global(dongle_id=dongle_id,
                        version=build_metadata.openpilot.version,
                        origin=build_metadata.openpilot.git_normalized_origin,
@@ -92,11 +93,6 @@ def manager_init() -> None:
                        commit=build_metadata.openpilot.git_commit,
                        dirty=build_metadata.openpilot.is_dirty,
                        device=HARDWARE.get_device_type())
-
-  # preimport all processes
-  for p in managed_processes.values():
-    p.prepare()
-
 
 def manager_cleanup() -> None:
   # send signals to kill all procs
@@ -127,7 +123,7 @@ def manager_thread() -> None:
   sm = messaging.SubMaster(['deviceState', 'carParams', 'pandaStates'], poll='deviceState')
   pm = messaging.PubMaster(['managerState'])
 
-  write_onroad_params(False, params)
+  params.put_bool("IsOffroad", True, block=True)
   ensure_running(managed_processes.values(), False, params=params, CP=sm['carParams'], not_run=ignore)
 
   started_prev = False
@@ -147,9 +143,9 @@ def manager_thread() -> None:
     if ignition and not ignition_prev:
       params.clear_all(ParamKeyFlag.CLEAR_ON_IGNITION_ON)
 
-    # update onroad params, which drives pandad's safety setter thread
+    # update offroad state for services that don't subscribe to deviceState
     if started != started_prev:
-      write_onroad_params(started, params)
+      params.put_bool("IsOffroad", not started, block=True)
 
     started_prev = started
     ignition_prev = ignition
@@ -205,7 +201,7 @@ def main() -> None:
     manager_thread()
   except Exception:
     traceback.print_exc()
-    sentry.capture_exception()
+    cloudlog.exception("crash")
   finally:
     manager_cleanup()
 

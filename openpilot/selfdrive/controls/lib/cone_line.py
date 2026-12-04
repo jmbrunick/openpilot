@@ -854,8 +854,6 @@ class ConeLineDetector:
       self._active = True
 
     shown = self._last_group
-    if shown is not None and shown.kind != "cones" and not self._active:
-      shown = shown
     if self._active and (shown is None or shown.kind != "cones"):
       shown = self._last_group
     persist = 0.0 if CONFIRM_S <= 0 else min(1.0, self._seen_s / CONFIRM_S)
@@ -1132,8 +1130,7 @@ def publish_cone_line(pm, sample: ConeLineSample | None) -> None:
   """
   if sample is None or pm is None or "coneLineNAP" not in getattr(pm, "sock", {}):
     return
-  import cereal.messaging as messaging
-
+  import openpilot.cereal.messaging as messaging
   msg = messaging.new_message("coneLineNAP")
   msg.valid = True
   dest = msg.coneLineNAP

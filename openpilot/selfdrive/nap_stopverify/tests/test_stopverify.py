@@ -149,23 +149,25 @@ def test_slow_scans_pause_the_camera(monkeypatch):
 
 
 def _read(rel):
-  with open(os.path.join(BASEDIR, rel)) as f:
+  with open(os.path.join(BASEDIR, "openpilot", rel)) as f:
     return f.read()
 
 
-def test_wiring_experimental_mode_only_and_optional():
+def test_wiring_model_speed_only_and_optional():
   pc = _read("system/manager/process_config.py")
   line = next(ln for ln in pc.splitlines() if '"stopverifyd"' in ln)
-  assert 'p.get_bool("ExperimentalMode")' in line and "optional=True" in line and "only_onroad" in line
+  assert "nap_model_speed" in line and "optional=True" in line
+  gate = pc[pc.index("def nap_model_speed"):].split("\n\n")[0]
+  assert 'params.get_bool("NAPModelSpeed")' in gate and "started" in gate and "TESLA_MODEL_S_PREAP" in gate
   from openpilot.system.manager.optional_procs import OPTIONAL_PROCESS_NAMES
   assert "stopverifyd" in OPTIONAL_PROCESS_NAMES
-  from cereal.services import SERVICE_LIST
+  from openpilot.cereal.services import SERVICE_LIST
   assert "stopVerifyNAP" in SERVICE_LIST
   assert "'stopVerifyNAP'" in _read("selfdrive/controls/plannerd.py")
 
 
 def test_publish_fills_every_message_field():
-  from cereal import messaging
+  from openpilot.cereal import messaging
   from openpilot.selfdrive.nap_stopverify.stopverifyd import _publish
 
   class PM:

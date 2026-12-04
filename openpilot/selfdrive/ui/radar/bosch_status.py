@@ -1,4 +1,4 @@
-"""Live Bosch radar health from cereal CAN + liveTracks.
+"""Live Bosch radar health from cereal CAN + radarTracks.
 
 The radar interface already owns track lifecycle. This module only
 decodes what a driver needs to see: ECU lamps, the 0x501 alert matrix,

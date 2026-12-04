@@ -7,19 +7,20 @@ nothing (B); longitudinal stays engaged. "Yielded" is inferred from the
 mirrored by panda tesla_preap_latyield.h).
 
 These tests run the real CarController.apply, the real card CarState path and
-the real CarSpecificEvents. CarController.apply needs cereal, so the two
+the real CarEvents. CarController.apply needs cereal, so the two
 CarController obligations (stamp the frames it sends; refuse type 1 while
 blocked) are pinned here and mutation-tested in
 .github/ci/tesla_preap_lat_yield_mutations.py.
 """
-from cereal import car, log
+from opendbc.car.structs import car
+from openpilot.cereal import log
 from opendbc.can import CANPacker, CANParser
 from opendbc.car import CanData
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.tesla.preap import lat_yield as ly
 from opendbc.car.tesla.preap.lat_yield import LatYieldTracker
 
-from openpilot.selfdrive.car.car_specific import CarSpecificEvents
+from openpilot.selfdrive.car.car_events import CarEvents
 from openpilot.selfdrive.car.tesla.preap_blinker_lat_pause import install_blinker_lat_pause
 from openpilot.selfdrive.controls.lib.driver_lateral_handoff import cs_hands_on_level
 
@@ -54,7 +55,7 @@ class Rig:
     self.eng = self.itf.CS.engagement
     self.eng.lat_yield = LatYieldTracker(clock=self.clk)
     self.counter = 0
-    self.events = CarSpecificEvents(cp)
+    self.events = CarEvents(cp)
     self.prev = None
     self.nanos = 0
     self.steer_types = []
@@ -176,13 +177,13 @@ def test_B_after_blend_grace_is_still_B_and_A_returns_after_grace():
   r.drive(0.2, lat_active=True)
   r.drive(0.4, lat_active=False)
   r.drive(0.5, lat_active=True)  # mid take-back blend: type 1 flows
-  ret, ev = r.hands(2)
+  _ret, ev = r.hands(2)
   assert r.eng.cruiseEnabled and EventName.steerDisengage not in ev.names
   r2 = Rig()
   r2.drive(0.2, lat_active=True)
   r2.drive(0.4, lat_active=False)
   r2.drive(ly.GRACE_S + 0.2, lat_active=True)  # blend done, OP steering again
-  ret, ev = r2.hands(2)
+  _ret, ev = r2.hands(2)
   assert not r2.eng.cruiseEnabled
   assert EventName.steerDisengage in ev.names
 

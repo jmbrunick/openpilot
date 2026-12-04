@@ -24,6 +24,7 @@ from openpilot.selfdrive.controls.lib.follow_distance import (
 )
 from openpilot.selfdrive.controls.lib.lead_approach import nap_t_follow
 from openpilot.common.nap_params import params_keys_text
+import itertools
 
 
 class FakeParams:
@@ -145,7 +146,7 @@ def test_blend_creeps_to_hwy_from_30_when_max_is_highway_intent():
       break
   assert dist == 2
   assert times[-1] == pytest.approx(t_hwy, abs=1e-6)
-  steps = [s - t for s, t in zip(times, times[1:], strict=False)]
+  steps = [s - t for s, t in itertools.pairwise(times)]
   assert max(steps) <= FOLLOW_T_SLEW_CREEP_PER_S * dt + 1e-9
 
 
@@ -196,7 +197,7 @@ def test_blend_opens_gradually_to_city_then_holds():
   assert times[0] == pytest.approx(nap_t_follow(2))
   assert times[-1] == pytest.approx(t_city, abs=1e-6)
   assert any(a is not None and a < 0.0 for a in extras)
-  assert max(t - s for s, t in zip(times, times[1:], strict=False)) <= FOLLOW_T_SLEW_OPEN_PER_S * dt + 1e-9
+  assert max(t - s for s, t in itertools.pairwise(times)) <= FOLLOW_T_SLEW_OPEN_PER_S * dt + 1e-9
   t, dist, extra = b.update(v_lead, dt, engaged=True, has_lead=True, v_lead=v_lead)
   assert t == pytest.approx(t_city)
   assert extra is None
@@ -220,7 +221,7 @@ def test_blend_creeps_toward_hwy_without_a_step():
       break
   assert dist == 2
   assert times[-1] == pytest.approx(t_hwy, abs=1e-6)
-  steps = [s - t for s, t in zip(times, times[1:], strict=False)]
+  steps = [s - t for s, t in itertools.pairwise(times)]
   assert max(steps) <= FOLLOW_T_SLEW_CREEP_PER_S * dt + 1e-9
   assert min(steps) >= 0.0 or times[-1] == pytest.approx(t_hwy)
 
@@ -406,7 +407,7 @@ def test_planner_and_ui_wire_city_hwy_follow():
   mici = (root / "selfdrive/ui/mici/layouts/settings/driving_mannerisms.py").read_text()
   keys = params_keys_text(root)
   content = (root / "selfdrive/ui/layouts/settings/nap_content.py").read_text()
-  nap_params = (root / "opendbc_repo/opendbc/car/tesla/preap/nap_params.py").read_text()
+  nap_params = (root.parent / "opendbc_repo/opendbc/car/tesla/preap/nap_params.py").read_text()
   assert "FollowDistanceBlend" in planner
   assert "v_cruise=follow_max_ms" in planner
   assert "NAPFollowDistanceCity" in keys

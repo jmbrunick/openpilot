@@ -305,7 +305,7 @@ def limit_infer_threads(n: int | None = None) -> int:
 def paint_digit(canvas: np.ndarray, digit: int, r0: int, c0: int, scale: int = 2, ink: int = 20) -> None:
   """Blit a template onto a uint8 Y image (for tests and ONNX fixtures)."""
   t = DIGIT_TEMPLATES[int(digit)]
-  h, w = t.shape
+  _h, _w = t.shape
   block = np.repeat(np.repeat(t, scale, axis=0), scale, axis=1)
   r1 = r0 + block.shape[0]
   c1 = c0 + block.shape[1]
@@ -1433,7 +1433,7 @@ class _TinyOrtSession:
     dev = str(getattr(val, "device", self._nap_device) or self._nap_device)
     if not _device_is_cpu(dev):
       raise AssertionError("speedsignd realized on " + dev + ", not CPU")
-    self._nap_device = dev.split(":")[0].upper()
+    self._nap_device = dev.split(":", maxsplit=1)[0].upper()
     return val.numpy() if hasattr(val, "numpy") else np.asarray(val)
 
   def _jit_call(self, blob):

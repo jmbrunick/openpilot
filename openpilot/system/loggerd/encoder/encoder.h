@@ -14,7 +14,7 @@
 #include <thread>
 #include <vector>
 
-#include "cereal/messaging/messaging.h"
+#include "openpilot/cereal/messaging/messaging.h"
 #include "msgq/visionipc/visionipc.h"
 #include "common/queue.h"
 #include "system/loggerd/loggerd.h"
@@ -26,7 +26,11 @@ public:
   virtual int encode_frame(VisionBuf* buf, VisionIpcBufExtra *extra) = 0;
   virtual void encoder_open() = 0;
   virtual void encoder_close() = 0;
+  virtual void set_bitrate(int bitrate) = 0;
+  virtual void request_keyframe() = 0;
 
+  // before the first frame is sent: true once a subscriber (loggerd) is connected
+  bool subscribed() { return pm->all_readers_updated(encoder_info.publish_name); }
   void publisher_publish(int segment_num, uint32_t idx, VisionIpcBufExtra &extra, unsigned int flags, kj::ArrayPtr<capnp::byte> header, kj::ArrayPtr<capnp::byte> dat);
 
 protected:

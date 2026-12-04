@@ -22,6 +22,7 @@ from openpilot.selfdrive.controls.lib.cone_line import (
   corridor_target,
 )
 from openpilot.selfdrive.controls.lib.cone_line_hold import ConeLineHold
+import itertools
 
 V = 13.5  # ~30 mph, the seg 25 speed
 DT = 0.125
@@ -63,7 +64,7 @@ def test_seg25_never_steers_toward_the_untracked_or_tracked_left_cones():
     old = legacy.update(_corridor(1.6, 2.3), V, PX, PY, None, DT)
   det = ConeCorridorDetector()
   outs = _run(det, _corridor(1.6, 2.3), 5.0)
-  lo, hi = corridor_bounds(1.6, 2.3)
+  lo, _hi = corridor_bounds(1.6, 2.3)
   for s in outs:
     if s.active:
       assert s.would_steer >= lo - 1e-6
@@ -101,8 +102,8 @@ def test_release_eases_back_without_a_snap():
   assert ws0 > 0.3
   after = _run(det, [], DROP_S + CORRIDOR_RELEASE_S + 1.0)
   ws = [s.would_steer for s in after]
-  assert all(b <= a + 1e-9 for a, b in zip(ws, ws[1:], strict=False))
-  steps = [a - b for a, b in zip(ws, ws[1:], strict=False)]
+  assert all(b <= a + 1e-9 for a, b in itertools.pairwise(ws))
+  steps = [a - b for a, b in itertools.pairwise(ws)]
   assert max(steps) <= ws0 * 1.5 * DT / CORRIDOR_RELEASE_S + 1e-6  # smoothstep peak slope 1.5
   assert any(s.releasing for s in after)
   assert ws[-1] == 0.0 and not after[-1].releasing
@@ -112,8 +113,8 @@ def test_release_eases_back_without_a_snap():
 
 def test_hold_applies_the_releasing_shift_then_lets_go():
   hold = ConeLineHold()
-  kw = dict(enabled=True, engaged=True, torque_nm=0.0, measured_k=0.0, model_k=0.0,
-            path_x=PX, path_y=PY, v_ego=V, yielded=False, lat_active=True, dt=0.01)
+  kw = {"enabled": True, "engaged": True, "torque_nm": 0.0, "measured_k": 0.0, "model_k": 0.0,
+            "path_x": PX, "path_y": PY, "v_ego": V, "yielded": False, "lat_active": True, "dt": 0.01}
   live = SimpleNamespace(active=True, side=1, releasing=False)
   assert hold.update(cone=live, cone_shift=0.5, **kw).curvature > 0.0
   easing = SimpleNamespace(active=False, side=1, releasing=True)
@@ -126,8 +127,8 @@ def test_hold_applies_the_releasing_shift_then_lets_go():
 
 # ---- automatic shift (no Hold my line arm), override yields, smooth resume ----
 def _kw(**over):
-  kw = dict(enabled=False, shift_enabled=True, engaged=True, torque_nm=0.0, measured_k=0.0, model_k=0.0,
-            path_x=PX, path_y=PY, v_ego=V, yielded=False, lat_active=True, dt=0.01)
+  kw = {"enabled": False, "shift_enabled": True, "engaged": True, "torque_nm": 0.0, "measured_k": 0.0, "model_k": 0.0,
+            "path_x": PX, "path_y": PY, "v_ego": V, "yielded": False, "lat_active": True, "dt": 0.01}
   kw.update(over)
   return kw
 
@@ -154,8 +155,8 @@ def test_override_yields_immediately_and_resumes_smoothly():
   assert not pressed.active and pressed.curvature == 0.0
   offs = [hold.update(cone=cone, cone_shift=0.6, **_kw()).offset_m for _ in range(200)]
   assert offs[0] < 0.01
-  assert all(b >= a - 1e-12 for a, b in zip(offs, offs[1:], strict=False))
-  assert max(b - a for a, b in zip(offs, offs[1:], strict=False)) < 0.6 * 1.5 * 0.01 / 1.5 + 1e-6
+  assert all(b >= a - 1e-12 for a, b in itertools.pairwise(offs))
+  assert max(b - a for a, b in itertools.pairwise(offs)) < 0.6 * 1.5 * 0.01 / 1.5 + 1e-6
   assert offs[-1] == pytest.approx(0.6)
 
 

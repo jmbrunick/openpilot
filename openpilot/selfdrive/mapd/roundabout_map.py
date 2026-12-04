@@ -21,6 +21,7 @@ import math
 from dataclasses import dataclass, field
 
 from openpilot.selfdrive.mapd.speed_limit import parse_maxspeed
+import itertools
 
 EARTH_R = 6371000.0
 RB_JUNCTIONS = frozenset({"roundabout", "circular"})
@@ -249,7 +250,7 @@ class RingGeometry:
 
 def _densify(pts: list[tuple[float, float]], step: float = 2.0) -> list[tuple[float, float]]:
   out = [pts[0]]
-  for a, b in zip(pts, pts[1:], strict=False):
+  for a, b in itertools.pairwise(pts):
     d = math.hypot(b[0] - a[0], b[1] - a[1])
     n = max(1, int(math.ceil(d / step)))
     for k in range(1, n + 1):
@@ -333,10 +334,10 @@ def ring_geometry(rings: list[dict], approaches: list[dict] | None = None,
   # Circulation: sign of sum (p - c) x dp over the ordered ring segments (east/north frame).
   cross = 0.0
   for s in segs:
-    for a, b in zip(s, s[1:], strict=False):
+    for a, b in itertools.pairwise(s):
       cross += (a[0] - cx) * (b[1] - a[1]) - (a[1] - cy) * (b[0] - a[0])
   angs = sorted(math.degrees(math.atan2(p[1] - cy, p[0] - cx)) % 360.0 for p in pts)
-  gaps = [b - a for a, b in zip(angs, angs[1:], strict=False)] + [angs[0] + 360.0 - angs[-1]]
+  gaps = [b - a for a, b in itertools.pairwise(angs)] + [angs[0] + 360.0 - angs[-1]]
   coverage = 360.0 - max(gaps)
   clat, clon = latlon_from_xy(cx, cy, lat0, lon0)
   lanes = max((int(w.get("lanes") or 0) for w in comp), default=0)

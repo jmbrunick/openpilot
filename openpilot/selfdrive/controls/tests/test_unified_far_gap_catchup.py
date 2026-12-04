@@ -29,6 +29,7 @@ from openpilot.selfdrive.controls.lib.unified_lead import (
   gap_set_m,
   unified_follow_desired,
 )
+import itertools
 
 DT = 0.05
 
@@ -43,7 +44,7 @@ def _cmd(slack, v_close, vl=28.0, al=0.0, tf=0.7):
 
 
 def _rising_crossings(cmds, level):
-  return sum(1 for prev, cur in zip(cmds, cmds[1:], strict=False) if prev < level <= cur)
+  return sum(1 for prev, cur in itertools.pairwise(cmds) if prev < level <= cur)
 
 
 def test_constants_match_the_approved_closing_speed():

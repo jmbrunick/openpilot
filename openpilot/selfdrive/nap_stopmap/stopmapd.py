@@ -66,7 +66,7 @@ def build_msg(messaging, m, gps_ok: bool, smap: StopMap, age_s: float, v: float,
 
 
 def _run() -> None:
-  import cereal.messaging as messaging
+  import openpilot.cereal.messaging as messaging
   from openpilot.common.gps import get_gps_location_service
   from openpilot.common.params import Params
   from openpilot.selfdrive.mapd.gps_fix import gps_sample_from_sm
@@ -108,7 +108,7 @@ def _loop(messaging, gps_sample_from_sm, gps_sock: str, sm, pm, smap: StopMap, l
         t=start, lat=lat, lon=lon, bearing=float(brg) if gps_ok else 0.0, gps_ok=gps_ok, v=v, req=req,
         cam_sign=bool(fresh and sv.stopSign and int(sv.stopSignSource) == 1), cam_sign_dist=float(sv.stopSignDistM),
         light_seen=bool(fresh and (int(sv.light) != 0 or bool(sv.greenSeen))),
-        lead_near=bool(lead.status and float(lead.dRel) < LEAD_NEAR_M)))
+        lead_near=bool(lead.present and float(lead.dRel) < LEAD_NEAR_M)))
     except Exception:
       pass
     if start - last_save >= SAVE_EVERY_S:

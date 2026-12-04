@@ -18,7 +18,8 @@ from typing import Any
 
 import capnp
 import zstandard
-from cereal import car, log as capnp_log
+from opendbc.car.structs import car
+from openpilot.cereal import log as capnp_log
 from openpilot.tools.lib.logreader import LogReader
 
 SCHEMA_VERSION = 1
@@ -54,12 +55,12 @@ ATTESTED_PUBLIC_TEXT_DATA_LEAVES = frozenset({
 })
 
 SIX_PROCESS_OUTPUTS: dict[str, frozenset[str]] = {
-  "card": frozenset({"sendcan", "carState", "carParams", "carOutput", "liveTracks"}),
+  "card": frozenset({"sendcan", "carState", "carParams", "carOutput", "radarTracks"}),
   "controlsd": frozenset({"carControl", "controlsState"}),
   "selfdrived": frozenset({"selfdriveState", "onroadEvents"}),
   "radard": frozenset({"radarState"}),
   "plannerd": frozenset({"longitudinalPlan", "driverAssistance"}),
-  "lagd": frozenset({"liveDelay"}),
+  "lagd": frozenset({"lateralDelay"}),
 }
 
 POLICY_KEYS = frozenset({
@@ -107,12 +108,12 @@ class DenyManifest:
 
 MANDATORY_FORBIDDEN = frozenset({
   "clocks", "initData", "boot", "sentinel",
-  "roadCameraState", "driverCameraState", "wideRoadCameraState",
-  "logMessage", "errorLogMessage", "androidLog", "procLog",
-  "roadEncodeIdx", "driverEncodeIdx", "wideRoadEncodeIdx", "qRoadEncodeIdx",
-  "livestreamRoadEncodeIdx", "livestreamWideRoadEncodeIdx", "livestreamDriverEncodeIdx",
-  "roadEncodeData", "driverEncodeData", "wideRoadEncodeData", "qRoadEncodeData",
-  "livestreamRoadEncodeData", "livestreamWideRoadEncodeData", "livestreamDriverEncodeData",
+  "narrowRoadCameraState", "cabinCameraState", "wideRoadCameraState",
+  "logMessage", "errorLogMessage", "operatingSystemLog", "procLog",
+  "narrowRoadEncodeIdx", "cabinEncodeIdx", "wideRoadEncodeIdx", "qNarrowRoadEncodeIdx",
+  "livestreamNarrowRoadEncodeIdx", "livestreamWideRoadEncodeIdx", "livestreamCabinEncodeIdx",
+  "narrowRoadEncodeData", "cabinEncodeData", "wideRoadEncodeData", "qNarrowRoadEncodeData",
+  "livestreamNarrowRoadEncodeData", "livestreamWideRoadEncodeData", "livestreamCabinEncodeData",
   "touch",
   "qcomGnss", "ubloxRaw", "ubloxGnss", "gnssMeasurementsDEPRECATED", "gpsNMEADEPRECATED",
   "uiDebug", "navInstructionDEPRECATED", "navRouteDEPRECATED", "navThumbnailDEPRECATED", "mapRenderStateDEPRECATED", "thumbnail",

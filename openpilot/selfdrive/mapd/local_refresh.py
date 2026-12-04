@@ -281,7 +281,7 @@ def refresh_local_maps(
   lat: float | None = None,
   lon: float | None = None,
   radius_km: float = REFRESH_RADIUS_KM,
-  live_fix: tuple[float, float] | None | object = _UNSET,
+  live_fix: tuple[float, float] | object | None = _UNSET,
   last_gps_raw: object = _UNSET,
   payload: dict | None = None,
   overpass_url: str = OVERPASS_URL,

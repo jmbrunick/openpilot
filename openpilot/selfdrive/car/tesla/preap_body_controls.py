@@ -701,7 +701,7 @@ def _gear_shifter_enums():
   except Exception:
     pass
   try:
-    from cereal import car
+    from opendbc.car.structs import car
     gs = car.CarState.GearShifter
     if gs not in found:
       found.append(gs)

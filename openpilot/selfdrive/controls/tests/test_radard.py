@@ -1,6 +1,6 @@
 import pytest
 
-from cereal import messaging
+from openpilot.cereal import messaging
 from openpilot.selfdrive.controls.lib.radar_path_gate import (
   CURVE_OUTSIDE_PATH_X,
   CURVE_OUTSIDE_PATH_Y,
@@ -25,7 +25,7 @@ MAX_RADAR_MEASUREMENT_AGE = 0.5
 
 class RadarScenario:
   def __init__(self, v_ego: float = 20.0):
-    services = ["modelV2", "carState", "liveTracks"]
+    services = ["modelV2", "carState", "radarTracks"]
     self.sm = messaging.SubMaster(services, ignore_alive=services, ignore_avg_freq=services)
     self.radar = RadarD()
     # Stock-fusion tests stay Off unless a case opts into Radar Enabled.
@@ -47,7 +47,7 @@ class RadarScenario:
       messages.append(self._radar_message(time_s, radar_points))
 
     self.sm.update_msgs(time_s, [message.as_reader() for message in messages])
-    self.radar.update(self.sm, self.sm["liveTracks"])
+    self.radar.update(self.sm, self.sm["radarTracks"])
     self.frame += 1
     return self.radar.radar_state.leadOne
 
@@ -92,9 +92,9 @@ class RadarScenario:
 
   @staticmethod
   def _radar_message(time_s: float, radar_points: list[tuple[int, float, float, float]]):
-    message = messaging.new_message("liveTracks")
+    message = messaging.new_message("radarTracks")
     message.logMonoTime = int(time_s * 1e9)
-    points = message.liveTracks.init("points", len(radar_points))
+    points = message.radarTracks.init("points", len(radar_points))
     for point, (track_id, d_rel, y_rel, v_rel) in zip(points, radar_points, strict=True):
       point.trackId = track_id
       point.dRel = d_rel
@@ -248,10 +248,10 @@ def test_rain_raises_vision_only_modelprob_bar():
   scenario = RadarScenario()
   scenario.set_rain_hold(True)
   lead = scenario.step(1.0, vision_d_rel=40.0, vision_prob=0.60)
-  assert not lead.status
+  assert not lead.present
 
   lead = scenario.step(1.05, vision_d_rel=40.0, vision_prob=0.91)
-  assert lead.status
+  assert lead.present
   assert not lead.radar
   assert lead.dRel == pytest.approx(40.0)
 
@@ -261,7 +261,7 @@ def test_stock_fusion_vision_only_modelprob_bar_unchanged():
   scenario.set_radar_enabled(False)
   scenario.set_rain_hold(False)
   lead = scenario.step(1.0, vision_d_rel=40.0, vision_prob=0.60)
-  assert lead.status
+  assert lead.present
   assert not lead.radar
   assert lead.dRel == pytest.approx(40.0)
 
@@ -386,7 +386,7 @@ def test_rain_does_not_hold_left_roadside_sign():
   # No confident vision lead — rain used to pick closest |yRel|≤2.5 / hold ≤4.0.
   lead = scenario.step(1.0, vision_d_rel=48.0, radar_points=[(44, 48.0, LEFT_SIGN_YREL, -20.0)],
                        vision_prob=0.40)
-  assert not lead.status or not lead.radar
+  assert not lead.present or not lead.radar
   lead = scenario.step(1.1, vision_d_rel=48.0, radar_points=[(44, 48.0, LEFT_SIGN_YREL, -20.0)],
                        vision_prob=0.40)
   assert not lead.radar
@@ -399,12 +399,12 @@ def test_rain_does_not_latch_oncoming_as_follow_lead():
   lead = scenario.step(1.0, vision_d_rel=55.0, radar_points=pts, vision_prob=0.40,
                        vision_v=-18.0)
   assert not lead.radar
-  assert not lead.status
+  assert not lead.present
   # Live reject must not keep a phantom cache either.
   lead = scenario.step(1.1, vision_d_rel=55.0, radar_points=pts, vision_prob=0.40,
                        vision_v=-18.0)
   assert not lead.radar
-  assert not lead.status
+  assert not lead.present
 
 
 def test_dry_oncoming_does_not_associate_as_radar_lead():
@@ -412,7 +412,7 @@ def test_dry_oncoming_does_not_associate_as_radar_lead():
   lead = scenario.step(1.0, vision_d_rel=50.0, radar_points=[(9, 50.0, -1.2, ONCOMING_VREL)],
                        vision_v=-18.0)
   assert not lead.radar
-  assert not lead.status
+  assert not lead.present
 
 
 def test_straight_opposing_passers_stay_ignored_dry_and_rain():
@@ -433,7 +433,7 @@ def test_straight_opposing_passers_stay_ignored_dry_and_rain():
     lead = scenario.step(1.0, vision_d_rel=70.0, radar_points=passers,
                          vision_prob=0.40, vision_v=-(v_ego + 20.0))
     assert not lead.radar, f"rain={raining} latched a 20:58 passer"
-    assert not lead.status, f"rain={raining} published opposing as leadOne"
+    assert not lead.present, f"rain={raining} published opposing as leadOne"
 
   scenario = RadarScenario(v_ego=v_ego)
   scenario.set_rain_hold(True)
@@ -469,7 +469,7 @@ def test_prefer_without_auto_path_oncoming_stationary():
   lead = oncoming.step(1.0, vision_d_rel=50.0, radar_points=[(9, 50.0, -1.2, ONCOMING_VREL)],
                        vision_v=-18.0)
   assert not lead.radar
-  assert not lead.status
+  assert not lead.present
 
   stopped = RadarScenario(v_ego=12.0)
   stopped.set_radar_enabled(True)
@@ -511,7 +511,7 @@ def test_rain_hold_does_not_override_path_or_oncoming_rejects():
   lead = scenario.step(1.2, vision_d_rel=40.0, radar_points=[(9, 42.0, -1.4, ONCOMING_VREL)],
                        vision_prob=0.40, vision_v=-16.0)
   assert not lead.radar
-  assert not lead.status
+  assert not lead.present
 
 
 def test_rain_still_holds_true_in_path_through_vision_jump():
@@ -532,7 +532,7 @@ def test_rain_does_not_acquire_unassociated_radar():
   lead = scenario.step(1.0, vision_d_rel=80.0, radar_points=[(44, 40.0, 1.2, -20.0)],
                        vision_prob=0.40)
   assert not lead.radar
-  assert not lead.status
+  assert not lead.present
 
 
 def test_rain_does_not_swap_path_lead_for_left_sign():
@@ -583,7 +583,7 @@ def test_roundabout_right_exit_does_not_follow_entering_vehicle():
                          vision_prob=0.92, vision_y=0.0,
                          path_x=path_x, path_y=path_y)
     assert not lead.radar, f"rain={raining} latched roundabout entrant"
-    assert not lead.status, f"rain={raining} vision-only followed entrant"
+    assert not lead.present, f"rain={raining} vision-only followed entrant"
 
   scenario = RadarScenario(v_ego=12.0)
   scenario.set_rain_hold(True)
@@ -658,7 +658,7 @@ def test_curve_outside_sign_does_not_become_oncoming_lead():
                          vision_prob=0.92, vision_v=vision_v, vision_y=-y_rel,
                          path_x=path_x, path_y=path_y)
     assert not lead.radar, f"rain={raining} latched outside-curve sign"
-    assert not lead.status, f"rain={raining} followed outside-curve sign"
+    assert not lead.present, f"rain={raining} followed outside-curve sign"
 
   scenario = RadarScenario(v_ego=v_ego)
   scenario.set_rain_hold(True)
@@ -678,7 +678,7 @@ def test_2059_large_oncoming_truck_does_not_become_lead():
     lead = scenario.step(1.0, vision_d_rel=45.0, radar_points=[truck],
                          vision_prob=0.10, vision_v=-(v_ego + 21.9))
     assert not lead.radar, f"rain={raining} latched 20:59 oncoming truck"
-    assert not lead.status, f"rain={raining} published 20:59 truck as leadOne"
+    assert not lead.present, f"rain={raining} published 20:59 truck as leadOne"
 
 
 def test_far_low_prob_incumbent_does_not_hold_for_regen():
@@ -700,7 +700,7 @@ def test_far_low_prob_incumbent_does_not_hold_for_regen():
   lead = scenario.step(1.1, vision_d_rel=99.3, radar_points=pts,
                        vision_prob=0.007, vision_v=0.0)
   assert not lead.radar
-  assert not lead.status
+  assert not lead.present
 
 
 def test_2102_farther_over_opposing_pack_stays_ignored():
@@ -722,7 +722,7 @@ def test_2102_farther_over_opposing_pack_stays_ignored():
     lead = scenario.step(1.0, vision_d_rel=60.0, radar_points=pack,
                          vision_prob=0.40, vision_v=-(v_ego + 20.0))
     assert not lead.radar, f"rain={raining} latched 21:02 farther-over pack"
-    assert not lead.status, f"rain={raining} published 21:02 opposing as leadOne"
+    assert not lead.present, f"rain={raining} published 21:02 opposing as leadOne"
 
   scenario = RadarScenario(v_ego=v_ego)
   scenario.set_rain_hold(True)
@@ -744,7 +744,7 @@ def test_2103_mid_lane_oncoming_truck_stays_ignored():
     lead = scenario.step(1.0, vision_d_rel=45.0, radar_points=[truck],
                          vision_prob=0.40, vision_v=-(v_ego + 22.0))
     assert not lead.radar, f"rain={raining} latched 21:03 mid-lane truck"
-    assert not lead.status, f"rain={raining} published 21:03 truck as leadOne"
+    assert not lead.present, f"rain={raining} published 21:03 truck as leadOne"
 
   scenario = RadarScenario(v_ego=v_ego)
   scenario.set_rain_hold(True)
@@ -768,7 +768,7 @@ def test_ep2059_near_edge_oncoming_semi_does_not_become_lead():
     lead = scenario.step(1.0, vision_d_rel=pts[0][1], radar_points=pts,
                          vision_prob=0.40, vision_v=-(v_ego + 18.8))
     assert not lead.radar, f"rain={raining} pts={pts[0][0]} latched oncoming"
-    assert not lead.status, f"rain={raining} pts={pts[0][0]} published leadOne"
+    assert not lead.present, f"rain={raining} pts={pts[0][0]} published leadOne"
 
 
 def test_2100_close_opposing_semi_not_kept_by_rain_hold():
@@ -789,7 +789,7 @@ def test_2100_close_opposing_semi_not_kept_by_rain_hold():
     lead = scenario.step(1.1, vision_d_rel=pts[1], radar_points=[pts],
                          vision_prob=0.40, vision_v=-(v_ego + 18.8))
     assert not lead.radar, f"rain kept semi {pts[0]}"
-    assert not lead.status, f"rain published semi {pts[0]}"
+    assert not lead.present, f"rain published semi {pts[0]}"
 
   scenario = RadarScenario(v_ego=v_ego)
   scenario.set_rain_hold(True)
@@ -798,7 +798,7 @@ def test_2100_close_opposing_semi_not_kept_by_rain_hold():
   lead = scenario.step(1.1, vision_d_rel=28.0, radar_points=[semi_edge],
                        vision_prob=0.40, vision_v=-(v_ego + 18.8))
   assert not lead.radar
-  assert not lead.status
+  assert not lead.present
 
 
 def test_left_turn_straight_ahead_sign_off_path_not_lead():
@@ -826,7 +826,7 @@ def test_left_turn_straight_ahead_sign_off_path_not_lead():
                          vision_prob=0.40, vision_v=vision_v,
                          path_x=path_x, path_y=path_y)
     assert not lead.radar, f"rain={raining} latched left-turn off-path {pts[0][0]}"
-    assert not lead.status, f"rain={raining} followed left-turn off-path {pts[0][0]}"
+    assert not lead.present, f"rain={raining} followed left-turn off-path {pts[0][0]}"
 
   scenario = RadarScenario(v_ego=v_ego)
   scenario.set_rain_hold(True)
@@ -857,7 +857,7 @@ def test_2108_gas_station_ahead_does_not_stop_in_the_road():
                          radar_points=[(tid, d_rel, y_rel, -v_ego)],
                          vision_prob=0.04, path_x=path_x, path_y=path_y)
     assert not lead.radar, f"21:08 tid {tid} latched as radar lead"
-    assert not lead.status, f"21:08 tid {tid} published — would stop in the road"
+    assert not lead.present, f"21:08 tid {tid} published — would stop in the road"
 
 
 def test_path_collapse_blocks_new_wide_lead_keeps_centered():
@@ -883,7 +883,7 @@ def test_path_collapse_blocks_new_wide_lead_keeps_centered():
     vision_v=15.0, vision_y=2.9, vision_prob=0.95,
     path_x=path_x, path_y=path_y_right, lane_probs=collapsed,
   )
-  assert not lead.status
+  assert not lead.present
 
   allowed = RadarScenario(v_ego=16.0)
   lead = allowed.step(
@@ -941,7 +941,7 @@ def _early_run(seconds, *, v_ego=26.8, d0=155.0, y=0.0, v_rel=-9.0, vision_prob=
     vd = d if vision_d is None else vision_d
     lead = scenario.step(t, vision_d_rel=vd, radar_points=pts, vision_v=vision_v, vision_prob=vision_prob,
                          path_x=STRAIGHT_X if path else None, path_y=STRAIGHT_Y if path else None)
-    leads.append((k * dt, bool(lead.status), bool(lead.radar), int(lead.radarTrackId), float(lead.dRel)))
+    leads.append((k * dt, bool(lead.present), bool(lead.radar), int(lead.radarTrackId), float(lead.dRel)))
     d += vr * dt
   return leads
 
@@ -956,14 +956,14 @@ def test_early_lone_fast_closing_track_becomes_lead_after_persistence():
 
 
 @pytest.mark.parametrize("kw", [
-  dict(v_rel=-26.8),          # stationary return: bridge, overhead sign, stopped car
-  dict(y=3.5),                # adjacent lane
-  dict(v_rel=-2.5),           # slow close: the normal path handles it
-  dict(d0=190.0, v_rel=-5.0),  # beyond range
-  dict(d0=150.0, v_rel=-4.5),  # time-to-contact over 20 s
-  dict(v_ego=12.0, v_rel=-5.0, d0=80.0),  # town speed
-  dict(path=False),           # no model path
-  dict(track_s=1.0),          # one-second blip
+  {"v_rel": -26.8},          # stationary return: bridge, overhead sign, stopped car
+  {"y": 3.5},                # adjacent lane
+  {"v_rel": -2.5},           # slow close: the normal path handles it
+  {"d0": 190.0, "v_rel": -5.0},  # beyond range
+  {"d0": 150.0, "v_rel": -4.5},  # time-to-contact over 20 s
+  {"v_ego": 12.0, "v_rel": -5.0, "d0": 80.0},  # town speed
+  {"path": False},           # no model path
+  {"track_s": 1.0},          # one-second blip
 ])
 def test_early_lead_gates_reject(kw):
   leads = _early_run(4.0, **kw)

@@ -69,7 +69,7 @@ source_segments = [
   ("MAZDA", "bd6a637565e91581|2021-10-30--15-14-53--4"),       # MAZDA.MAZDA_CX9_2021
   ("FORD", "54827bf84c38b14f|2023-01-26--21-59-07--4"),        # FORD.FORD_BRONCO_SPORT_MK1
   ("RIVIAN", "bc095dc92e101734|000000db--ee9fe46e57--1"),      # RIVIAN.RIVIAN_R1_GEN1
-  ("TESLA", "2c912ca5de3b1ee9|0000025d--6eb6bcbca4--4"),       # TESLA.TESLA_MODEL_Y
+  ("TESLA", "aebd8f1d4ea16066|000002d8--5850d3ea5c--2"),       # TESLA.TESLA_MODEL_Y
 
   # Enable when port is tested and dashcamOnly is no longer set
   #("VOLKSWAGEN2", "3cfdec54aa035f3f|2022-07-19--23-45-10--2"),  # VOLKSWAGEN.VOLKSWAGEN_PASSAT_NMS
@@ -1025,7 +1025,7 @@ def write_diagnostics(output_dir: str, document: dict[str, Any], results: list[T
   with atomic_write(results_path, mode="w", encoding="utf-8", overwrite=True) as f:
     json.dump(document, f, indent=2, sort_keys=True)
     f.write("\n")
-  diff_short, diff_long, _ = format_diff_text(results, ref_commit)
+  _diff_short, diff_long, _ = format_diff_text(results, ref_commit)
   with atomic_write(diff_path, mode="w", encoding="utf-8", overwrite=True) as f:
     f.write(diff_long)
     if not diff_long.endswith("\n"):
@@ -1377,7 +1377,7 @@ def main(
 
   if not args.update_refs:
     retain_failed_logs(settled.values())
-    diff_short, _, failed = format_diff_text(list(settled.values()), ref_commit)
+    diff_short, _, _failed = format_diff_text(list(settled.values()), ref_commit)
     print(diff_short)
     if exit_code_for(document):
       print("TEST FAILED")

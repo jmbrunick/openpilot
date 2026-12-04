@@ -1,7 +1,7 @@
 """Gap-lock latch, clear, and actuator-guard slack."""
 
 import pathlib
-from unittest.mock import MagicMock  # noqa: TID251
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -26,8 +26,8 @@ from openpilot.selfdrive.controls.lib.lead_approach import (
 
 
 def _step(latch, **kw):
-  base = dict(enabled=True, long_on=True, seq=0, status=True, radar=True,
-              track_id=4, d_rel=28.0, stalk_exit=False, y_rel=0.0)
+  base = {"enabled": True, "long_on": True, "seq": 0, "status": True, "radar": True,
+              "track_id": 4, "d_rel": 28.0, "stalk_exit": False, "y_rel": 0.0}
   base.update(kw)
   latch.update(0.05, **base)
 
@@ -178,9 +178,9 @@ def test_different_gap_clears_after_two_seconds_then_recapture():
 
 def test_disengage_brake_stalk_and_param_clear_without_lost_toast():
   for kw in (
-    dict(long_on=False),
-    dict(enabled=False),
-    dict(stalk_exit=True),
+    {"long_on": False},
+    {"enabled": False},
+    {"stalk_exit": True},
   ):
     latch = GapLockLatch()
     _arm(latch)

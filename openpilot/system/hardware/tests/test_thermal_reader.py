@@ -3,10 +3,11 @@ import threading
 import time
 from dataclasses import dataclass
 
-from cereal import log
+from openpilot.cereal import log
 from openpilot.system.hardware.thermal_reader import (
   STALE_AFTER_S, STALE_ESCALATE_S, ThermalCache, stale_thermal_status, read_thermal_snapshot, thermal_reader_thread,
 )
+import itertools
 
 ThermalStatus = log.DeviceState.ThermalStatus
 
@@ -139,7 +140,7 @@ def test_13s_thermal_read_does_not_stop_2hz_publish():
   end.set()
   release.set()
 
-  gaps = [b - a for a, b in zip(publishes, publishes[1:], strict=False)]
+  gaps = [b - a for a, b in itertools.pairwise(publishes)]
   assert max(gaps) < 0.7
   assert len(publishes) >= 28
   assert any(s for _, s in stale_seen)

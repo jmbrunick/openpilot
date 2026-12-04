@@ -155,7 +155,7 @@ def test_washed_out_frame_gets_its_chroma_back():
 
 
 def test_normal_frame_keeps_unit_gain():
-  y, u, v = blank()
+  _y, u, v = blank()
   assert SS.chroma_gain(u, v) == 1.0
 
 

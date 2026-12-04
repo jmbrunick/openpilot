@@ -25,6 +25,7 @@ from openpilot.selfdrive.mapd.roundabout import (
   roundabout_outer_path_offset_m,
 )
 from openpilot.common.nap_params import params_keys_text
+import itertools
 
 ROOT = Path(__file__).resolve().parents[4]
 DT_MDL = 0.05
@@ -238,7 +239,7 @@ def _sim_turn(R, v, lookahead, d=1.90, d_t=1.55, angle=math.pi / 2, dt=0.01):
 @pytest.mark.parametrize("R,v", [(10.0, 4.5), (15.0, 5.5), (20.0, 6.5)])
 def test_closed_loop_corner_cut_removed_without_running_wide(R, v):
   on_t = tg.apply_reduction(STOCK, tg.target_reduction_s(v, tg.REF_OFFSET_DEFAULT_M))
-  off_in, off_out = _sim_turn(R, v, STOCK)
+  off_in, _off_out = _sim_turn(R, v, STOCK)
   on_in, on_out = _sim_turn(R, v, on_t)
   assert off_in > 0.45                   # today: early turn-in clips the corner
   assert on_in < 0.2 and on_in < 0.4 * off_in
@@ -291,7 +292,7 @@ def _model_output(yaw_offset=0.0, action=(0.02, -0.5)):
 
 
 def test_modeld_plan_lat_only_while_turn_geometry_on():
-  from cereal import log
+  from openpilot.cereal import log
   from openpilot.selfdrive.modeld.modeld import get_action_from_model
   prev = log.ModelDataV2.Action()
   v = 5.0
@@ -315,7 +316,7 @@ def test_modeld_plan_lat_only_while_turn_geometry_on():
 
 def test_modeld_plan_lat_ignores_supercombo_yaw_offset():
   # supercombo's plan yaw at t=0 tracks calibration yaw error; NAP's plan path must not turn it into curvature
-  from cereal import log
+  from openpilot.cereal import log
   from openpilot.selfdrive.modeld.modeld import get_action_from_model
   prev = log.ModelDataV2.Action()
   base = get_action_from_model(_model_output(0.0), prev, 0.3, 0.5, 5.0, plan_lat=True)
@@ -504,8 +505,8 @@ def test_at_or_above_10mph_output_identical_to_7c49a8e():
       out_angle += 12.5 if burst else float(rng.normal(0, 1.0))
       cmd = out_angle + (80.0 if burst else float(rng.normal(0, 1.0)))
       enabled = not (trial % 5 == 4 and 150 <= step < 170)
-      kw = dict(enabled=enabled, stock_lookahead_s=stock, v_ego=v, ref_offset_m=offset,
-                lat_active=True, cmd_angle_deg=cmd, out_angle_deg=out_angle)
+      kw = {"enabled": enabled, "stock_lookahead_s": stock, "v_ego": v, "ref_offset_m": offset,
+                "lat_active": True, "cmd_angle_deg": cmd, "out_angle_deg": out_angle}
       a_new, a_old = new.update(**kw), old.update(**kw)
       assert a_new == a_old, (trial, step, v)
       assert new.sample_floor_s == MIN_STABLE_DELAY
@@ -523,7 +524,7 @@ def test_closed_loop_low_speed_inside_cut_reduced(R, v):
   c = tg.TurnGeometryCorrection(DT_MDL)
   la = _settle(c, v)
   new_t = max(la, c.sample_floor_s)
-  old_in, old_out = _sim_turn(R, v, old_t)
+  old_in, _old_out = _sim_turn(R, v, old_t)
   new_in, new_out = _sim_turn(R, v, new_t)
   assert old_in > 0.35                   # 7c49a8e: still clips the inside at 6-8 mph
   assert new_in < 0.5 * old_in
@@ -570,8 +571,8 @@ def test_turn_in_step_zero_is_bit_identical_to_the_untrimmed_update():
       burst = (step // 40) % 3 == 1
       out_angle += 12.5 if burst else float(rng.normal(0, 1.0))
       cmd = out_angle + (80.0 if burst else float(rng.normal(0, 1.0)))
-      kw = dict(enabled=not (trial % 5 == 4 and 100 <= step < 120), stock_lookahead_s=stock, v_ego=v,
-                ref_offset_m=0.35, lat_active=True, cmd_angle_deg=cmd, out_angle_deg=out_angle)
+      kw = {"enabled": not (trial % 5 == 4 and 100 <= step < 120), "stock_lookahead_s": stock, "v_ego": v,
+                "ref_offset_m": 0.35, "lat_active": True, "cmd_angle_deg": cmd, "out_angle_deg": out_angle}
       a = old.update(**kw)
       assert new.update(turn_in_step=0, **kw) == a, (trial, step)
       assert new.sample_floor_s == old.sample_floor_s
@@ -613,7 +614,7 @@ def test_turn_in_band_fades_out_by_10mph_and_in_between_1p5_and_2p5():
   assert tg.turn_in_weight(2.0) == pytest.approx(0.5)
   vs = np.linspace(0.0, 15.0, 301)
   w = [tg.turn_in_weight(float(x)) for x in vs]
-  assert max(abs(a - b) for a, b in zip(w, w[1:], strict=False)) < 0.06      # continuous
+  assert max(abs(a - b) for a, b in itertools.pairwise(w)) < 0.06      # continuous
   assert tg.turn_in_shift_s(3, 9.0 * MPH) == pytest.approx(0.5 * 3 * 0.030)
   assert tg.turn_in_shift_s(-2, 9.0 * MPH) == pytest.approx(-0.5 * 2 * 0.030)
   assert tg.turn_in_shift_s(99, 6.0 * MPH) == pytest.approx(3 * 0.030)       # clamped

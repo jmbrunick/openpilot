@@ -38,6 +38,7 @@ def _bend_kappa(s, start, length, kappa, ramp=15.0):
   return kappa * (start + length + ramp - s) / ramp
 
 from openpilot.selfdrive.modeld.constants import ModelConstants
+import itertools
 
 DT = 0.05
 T = np.array(ModelConstants.T_IDXS)
@@ -77,7 +78,7 @@ def _drive(bends, v0, seconds, v_max=40.0, cruise_gain=0.25, a_cruise_max=1.2, c
 def _brake_jerk(a_list):
   """Largest |da/dt| where the ceiling is braking or just released. Above ~0 it is only a bound on +a."""
   worst = 0.0
-  for a0, a1 in zip(a_list, a_list[1:], strict=False):
+  for a0, a1 in itertools.pairwise(a_list):
     if a0 <= 0.05 and a1 <= 0.05:
       worst = max(worst, abs(a1 - a0) / DT)
   return worst
@@ -289,7 +290,7 @@ def test_lane_change_fades_the_term_out_without_a_step():
   assert _brake_jerk([a0] + seq) <= 2.1
   # The confidence itself fades (a ramp, not a step to zero) ...
   assert confs[0] > 0.8
-  assert all(c1 <= c0 for c0, c1 in zip(confs, confs[1:], strict=False))
+  assert all(c1 <= c0 for c0, c1 in itertools.pairwise(confs))
   # ... and is gone within the 1.5 s window.
   assert cf.conf < 0.1
 
@@ -509,7 +510,7 @@ def test_dropped_frames_fade_the_term_out_and_light_drops_do_not():
 def test_near_field_term_is_a_lift_not_a_brake():
   n = len(TL)
   ts, ds = TL, (25.0 * T).tolist()
-  a, idx, _, near = curve_follow_raw(25.0, ts, ds, [0.05] * n, [1.0] * n, 0.0)
+  _a, _idx, _, near = curve_follow_raw(25.0, ts, ds, [0.05] * n, [1.0] * n, 0.0)
   assert near is not None and near < 0.0
   assert near >= -0.35 - 1e-9
 

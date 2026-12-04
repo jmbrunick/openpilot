@@ -16,11 +16,11 @@ import numpy as np
 
 
 def _install_stubs() -> None:
-  """Let these tests import radard without a built msgq or params_pyx."""
+  """Let these tests import radard without a built msgq or params lib."""
   try:
-    import openpilot.common.params_pyx  # noqa: F401
+    import openpilot.common.params  # noqa: F401
   except Exception:
-    mod = types.ModuleType("openpilot.common.params_pyx")
+    mod = types.ModuleType("openpilot.common.params")
 
     class Params:
       def __init__(self, *args, **kwargs):
@@ -45,10 +45,10 @@ def _install_stubs() -> None:
     mod.ParamKeyFlag = SimpleNamespace(PERSISTENT=1)
     mod.ParamKeyType = SimpleNamespace(BOOL=1)
     mod.UnknownKeyName = type("UnknownKeyName", (Exception,), {})
-    sys.modules["openpilot.common.params_pyx"] = mod
+    sys.modules["openpilot.common.params"] = mod
 
   try:
-    from msgq.ipc_pyx import Context  # noqa: F401
+    from msgq import _ipc  # noqa: F401  (upstream msgq: nanobind _ipc replaced ipc_pyx)
     return
   except Exception:
     pass
@@ -117,7 +117,7 @@ def _install_stubs() -> None:
   msgq.fake_event_handle = fake_event_handle
   msgq.NO_TRAVERSAL_LIMIT = 2**64 - 1
   sys.modules["msgq"] = msgq
-  sys.modules["msgq.ipc_pyx"] = msgq
+  sys.modules["msgq._ipc"] = msgq
 
 
 _install_stubs()
@@ -140,9 +140,7 @@ from openpilot.selfdrive.pathobstacled.pathobstacled import (
   _crop,
   _vision_for,
 )
-import cereal.messaging as messaging
-
-
+import openpilot.cereal.messaging as messaging
 class _Capture:
   def __init__(self):
     self.sent = []
@@ -215,7 +213,7 @@ def test_raising_detector_still_publishes_radar_state_and_breaker_trips():
   for i in range(6):
     lead = scenario.step(1.0 + i * 0.1, vision_d_rel=30.0, radar_points=[(7, 30.0, 0.0, 0.0)])
     assert scenario.radar.radar_state is not None
-    assert lead.status
+    assert lead.present
     scenario.radar.publish(pm)
     scenario.radar.run_obstacle(pm)
   assert calls["n"] == 3
@@ -292,7 +290,7 @@ def test_helper_without_trigger_does_not_open_visionipc(monkeypatch):
 
   vipc = types.ModuleType("msgq.visionipc")
   vipc.VisionIpcClient = VisionIpcClient
-  vipc.VisionStreamType = SimpleNamespace(VISION_STREAM_ROAD=1, VISION_STREAM_WIDE_ROAD=2)
+  vipc.VisionStreamType = SimpleNamespace(VISION_STREAM_NARROW_ROAD=1, VISION_STREAM_WIDE_ROAD=2)
   # Scoped to this test: a leaked stub breaks later imports of msgq.visionipc
   # (e.g. modeld's VisionBuf in test_manager) on the same xdist worker.
   monkeypatch.setitem(sys.modules, "msgq.visionipc", vipc)
@@ -340,7 +338,7 @@ def _active_hit_msg():
 
 def test_failed_camera_connection_is_reported_and_retried():
   connects = {"n": 0}
-  streams = SimpleNamespace(VISION_STREAM_ROAD=1, VISION_STREAM_WIDE_ROAD=2)
+  streams = SimpleNamespace(VISION_STREAM_NARROW_ROAD=1, VISION_STREAM_WIDE_ROAD=2)
 
   class VisionIpcClient:
     def __init__(self, *args, **kwargs):
@@ -349,7 +347,7 @@ def test_failed_camera_connection_is_reported_and_retried():
     @staticmethod
     def available_streams(name, block=False):
       assert name == "camerad"
-      return [streams.VISION_STREAM_ROAD]
+      return [streams.VISION_STREAM_NARROW_ROAD]
 
     def connect(self, blocking):
       assert blocking is False
@@ -391,7 +389,7 @@ def test_failed_camera_connection_is_reported_and_retried():
 
 
 def test_valid_frame_yields_a_vision_score():
-  streams = SimpleNamespace(VISION_STREAM_ROAD=1, VISION_STREAM_WIDE_ROAD=2)
+  streams = SimpleNamespace(VISION_STREAM_NARROW_ROAD=1, VISION_STREAM_WIDE_ROAD=2)
   frame = _y_buffer(1344, 760, stamp=0)
 
   class VisionIpcClient:
@@ -400,7 +398,7 @@ def test_valid_frame_yields_a_vision_score():
 
     @staticmethod
     def available_streams(name, block=False):
-      return [streams.VISION_STREAM_ROAD]
+      return [streams.VISION_STREAM_NARROW_ROAD]
 
     def connect(self, blocking):
       assert blocking is False
@@ -452,7 +450,7 @@ def test_valid_frame_yields_a_vision_score():
 
 
 def test_wide_camera_is_used_when_road_is_absent():
-  streams = SimpleNamespace(VISION_STREAM_ROAD=1, VISION_STREAM_WIDE_ROAD=2)
+  streams = SimpleNamespace(VISION_STREAM_NARROW_ROAD=1, VISION_STREAM_WIDE_ROAD=2)
   seen = []
   frame = _y_buffer(1344, 760)
 
@@ -491,7 +489,7 @@ def test_wide_camera_is_used_when_road_is_absent():
 
 
 def test_calibration_is_read_from_params():
-  import cereal.messaging as messaging
+  import openpilot.cereal.messaging as messaging
   from openpilot.selfdrive.pathobstacled.pathobstacled import _DEFAULT_CALIB, _calibration_from_params
 
   class _Empty:
@@ -500,10 +498,10 @@ def test_calibration_is_read_from_params():
 
   assert _calibration_from_params(_Empty()) == _DEFAULT_CALIB
 
-  msg = messaging.new_message("liveCalibration", valid=True)
-  msg.liveCalibration.rpyCalib = [0.1, -0.2, 0.3]
-  msg.liveCalibration.wideFromDeviceEuler = [0.01, 0.02, -0.03]
-  msg.liveCalibration.height = [1.41]
+  msg = messaging.new_message("extrinsicsCalibration", valid=True)
+  msg.extrinsicsCalibration.rpyCalib = [0.1, -0.2, 0.3]
+  msg.extrinsicsCalibration.wideFromDeviceEuler = [0.01, 0.02, -0.03]
+  msg.extrinsicsCalibration.height = [1.41]
 
   class _Stored:
     def get(self, key):

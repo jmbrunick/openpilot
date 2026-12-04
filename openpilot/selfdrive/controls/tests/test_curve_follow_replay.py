@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 
 from openpilot.selfdrive.controls.lib.curve_follow import FREE_A_MS2, CurveFollow
+import itertools
 
 HERE = Path(__file__).parent / "curve_follow_replay"
 MPH = 2.23694
@@ -105,7 +106,7 @@ def _apex(rows):
 
 def _brake_jerk(rows):
   worst = 0.0
-  for r0, r1 in zip(rows, rows[1:], strict=False):
+  for r0, r1 in itertools.pairwise(rows):
     if r0[2] < 0.0 and r1[2] < 0.0:
       worst = max(worst, (r0[2] - r1[2]) / DT)
   return worst
@@ -194,7 +195,7 @@ def test_exit_reaccel_only_after_the_bend_opens():
   assert pulses <= 1
   # Release jerk of the ceiling is comfort-bounded once we are no longer in emergency.
   worst_rise = 0.0
-  for r0, r1 in zip(rows, rows[1:], strict=False):
+  for r0, r1 in itertools.pairwise(rows):
     if r0[3] < 0.05 and r1[3] >= r0[3]:
       worst_rise = max(worst_rise, (r1[3] - r0[3]) / DT)
   assert worst_rise <= 1.05  # comfort 0.45, or gate-release 1.0 if the path drops

@@ -51,8 +51,8 @@ def locate(lat: float, lon: float, bearing_deg: float | None, box, *, rpy=None,
   range_s = d * math.hypot(BOX_PX_SIGMA / h, SIZE_SPREAD)
   lat_s = d * math.radians(HEADING_SIGMA_DEG)
   sigma = math.sqrt(gps_s ** 2 + range_s ** 2 + lat_s ** 2)
-  return dict(lat=round(slat, 7), lon=round(slon, 7), heading=round(float(bearing_deg) % 360.0, 1),
-              range_m=round(d, 1), offset_m=round(right, 1), sigma_m=round(sigma, 1))
+  return {"lat": round(slat, 7), "lon": round(slon, 7), "heading": round(float(bearing_deg) % 360.0, 1),
+              "range_m": round(d, 1), "offset_m": round(right, 1), "sigma_m": round(sigma, 1)}
 
 
 def record(mph: int, conf: float, px: float, loc: dict, t_wall: float, reads: int) -> dict:

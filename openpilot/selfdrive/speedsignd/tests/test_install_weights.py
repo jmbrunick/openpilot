@@ -41,6 +41,20 @@ from openpilot.selfdrive.speedsignd.weights_manifest import (
   V3_SHA256,
   release_asset_url,
 )
+import sys as _sys
+from pathlib import Path as _Path
+# tools/test_runner.py puts tools/ first on sys.path, and tools/scripts is a package, so plain
+# `import scripts` would pick that. The NAP scripts live in the repo-root scripts/ package.
+_REPO = _Path(__file__).resolve().parents[4]
+_s = _sys.modules.get("scripts")
+if _s is not None and _Path(getattr(_s, "__file__", "") or "").resolve().parent != _REPO / "scripts":
+  for _k in [k for k in _sys.modules if k == "scripts" or k.startswith("scripts.")]:
+    del _sys.modules[_k]
+  _s = None
+if _s is None and str(_REPO) in _sys.path:
+  _sys.path.remove(str(_REPO))
+if _s is None:
+  _sys.path.insert(0, str(_REPO))
 from scripts.nap.install_speed_sign_weights import main
 from scripts.nap.script_lifecycle import script_reboots_on_exit
 

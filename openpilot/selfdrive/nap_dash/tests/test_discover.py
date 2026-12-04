@@ -29,10 +29,11 @@ def test_stock_toggles_come_from_device_source():
   assert enable["needs_restart"] is True
   assert "attention is required" in enable["description"]
 
-  experimental = _by_param(manifest, "ExperimentalMode")
-  assert experimental["confirm"] is True
-  assert experimental["writer"] == "experimental"
-  assert "End-to-End" in experimental["description"] or "end-to-end" in experimental["description"].lower() or "chill mode" in experimental["description"]
+  # comma removed Experimental Mode in 0.11.3; NAPModelSpeed (NAP mannerisms) replaces it.
+  assert not [c for c in manifest["controls"] if c.get("param") == "ExperimentalMode"]
+  model_speed = _by_param(manifest, "NAPModelSpeed")
+  assert model_speed["panel"] == "nap_mannerisms"
+  assert model_speed["writer"] == "bool"
 
   personality = _by_param(manifest, "LongitudinalPersonality")
   assert personality["kind"] == "choice"

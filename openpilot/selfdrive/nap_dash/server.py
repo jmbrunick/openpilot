@@ -99,7 +99,7 @@ def bookmark_status(params):
 def bookmark_tap(params):
   """Same as the comma sidebar Bookmark tap: feedbackd bookmarks + starts/stops the voice note.
   Only onroad (feedbackd/micd/loggerd do not run parked)."""
-  if not params.get_bool("IsOnroad"):
+  if params.get_bool("IsOffroad"):  # upstream: single IsOffroad param (IsOnroad removed)
     # Nothing records parked; a queued request would fire at the next drive start.
     out = bookmark_status(params)
     out["ok"] = False

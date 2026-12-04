@@ -27,7 +27,9 @@ import numpy as np
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
 
-from cereal import car, log, messaging
+from opendbc.car.structs import car
+
+from openpilot.cereal import log, messaging
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -104,9 +106,9 @@ def drive(rng, frames, exp_mode):
     if rng.random() < 0.004:
       lim = float(rng.choice([8.9, 13.4, 17.9, 20.1, 24.6, 29.1, 31.3]))
     if lead is None and rng.random() < 0.01:
-      lead = dict(d=float(rng.uniform(8, 120)), v=float(max(0.0, v + rng.uniform(-8, 4))), a=float(rng.uniform(-2, 1)),
-                  y=float(rng.uniform(-2, 2)),
-                  id=int(rng.integers(1, 50)))
+      lead = {"d": float(rng.uniform(8, 120)), "v": float(max(0.0, v + rng.uniform(-8, 4))), "a": float(rng.uniform(-2, 1)),
+                  "y": float(rng.uniform(-2, 2)),
+                  "id": int(rng.integers(1, 50))}
     elif lead is not None and rng.random() < 0.006:
       lead = None
     if lead is not None:
@@ -144,12 +146,13 @@ def drive(rng, frames, exp_mode):
     ctl.longControlState = LongCtrlState.pid if engaged and gas_t == 0 else LongCtrlState.off
     ctl.curvature = curv
     sd = messaging.new_message("selfdriveState").selfdriveState
-    sd.experimentalMode = exp_mode
+    # comma 0.11.3 removed SelfdriveState.experimentalMode; NAPModelSpeed is a param now,
+    # so exp_mode only selects the case label here.
     sd.personality = log.LongitudinalPersonality.standard
     sd.enabled = engaged
     cc = messaging.new_message("carControl").carControl
     cc.orientationNED = [0.0, float(rng.normal(0, 0.02)), 0.0]
-    lpm = messaging.new_message("liveParameters").liveParameters
+    lpm = messaging.new_message("vehicleParameters").vehicleParameters
     md = messaging.new_message("modelV2").modelV2
     md.position.x = (v * T).tolist()
     md.position.y = (0.5 * curv * (v * T) ** 2).tolist()
@@ -172,7 +175,7 @@ def drive(rng, frames, exp_mode):
     mdn.roundaboutDistance = float(max(0, rb - 100))
     mdn.source = "osm"
     yield SM({"radarState": radar, "carState": cs, "controlsState": ctl, "selfdriveState": sd, "carControl": cc,
-              "liveParameters": lpm, "modelV2": md, "liveMapDataNAP": mdn,
+              "vehicleParameters": lpm, "modelV2": md, "liveMapDataNAP": mdn,
               "pathObstacleVisionNAP": messaging.new_message("pathObstacleVisionNAP").pathObstacleVisionNAP},
              int(k * 5e7))
 

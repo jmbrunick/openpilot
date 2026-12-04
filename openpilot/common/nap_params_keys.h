@@ -172,6 +172,13 @@
     // road camera only). The HUD also flags the red. Default On. Does not
     // brake, steer, or change engagement. Off stops the camera reads.
     {"NAPStoplightChime", {PERSISTENT, BOOL, "1"}},
+    // Pre-AP model-speed blend (nap_model_speed.py) plus its inputs: stop
+    // verification (stopverifyd), the stop-sign detector and the stop-sign
+    // map (stopmapd), and the red-light / stop-sign alerts. Replaces the old
+    // ExperimentalMode gate, which comma removed in 0.11.3 (Autospeed is
+    // always on upstream). Default On. The NAP unified controller stays in
+    // charge; this only lets the model plan feed it. Off = no model ceiling.
+    {"NAPModelSpeed", {PERSISTENT, BOOL, "1"}},
     // Pre-AP DM: while engaged, full looking-path wipe on the stock
     // vision path (no-face / uncertain / phone / pose / eye). After
     // drain past 1.0 s, fire at random in the next 2.0 s (fire in

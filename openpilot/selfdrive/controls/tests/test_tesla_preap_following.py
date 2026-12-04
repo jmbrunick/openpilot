@@ -3,7 +3,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cereal import car, log, messaging
+from opendbc.car.structs import car
+
+from openpilot.cereal import log, messaging
 from opendbc.car.tesla.preap import virtual_das
 from opendbc.car.tesla.preap.constants import PEDAL_LONG_K_BP, PEDAL_LONG_KI_V, PEDAL_LONG_KP_V
 from opendbc.car.tesla.preap.virtual_das import GRAVITY, VirtualDAS
@@ -184,7 +186,7 @@ def _make_planner_inputs(speed_mps):
   selfdrive = messaging.new_message("selfdriveState").selfdriveState
   car_state = messaging.new_message("carState").carState
   car_control = messaging.new_message("carControl").carControl
-  live_parameters = messaging.new_message("liveParameters").liveParameters
+  live_parameters = messaging.new_message("vehicleParameters").vehicleParameters
   model = messaging.new_message("modelV2").modelV2
 
   controls.longControlState = LongCtrlState.pid
@@ -204,7 +206,7 @@ def _make_planner_inputs(speed_mps):
     "selfdriveState": selfdrive,
     "carState": car_state,
     "carControl": car_control,
-    "liveParameters": live_parameters,
+    "vehicleParameters": live_parameters,
     "modelV2": model,
   })
 
@@ -316,7 +318,7 @@ def _run_full_closed_loop_following(
       inputs["carState"].vCruise = lead_speed_mps * 3.6
       inputs["carControl"].orientationNED = [0.0, pitch_rad, 0.0]
       lead = inputs["radarState"].leadOne
-      lead.status = True
+      lead.present = True
       lead.dRel = float(max(gap_m, 0.0))
       lead.vRel = float(lead_speed_mps - speed_mps)
       lead.vLead = lead_speed_mps
@@ -412,7 +414,7 @@ def test_planner_adaptive_cap_changes_the_delivered_acceleration_for_unequal_spe
   planner.mpc = _ConstantAccelerationMpc(speed_mps, acceleration_mps2=1.5)
   inputs = _make_planner_inputs(speed_mps)
   lead = inputs["radarState"].leadOne
-  lead.status = True
+  lead.present = True
   lead.dRel = _physical_lead_distance(speed_mps, lead_speed_mps, t_follow, obstacle_ratio)
   lead.vLead = lead_speed_mps
   assert lead.dRel > LEAD_CLOSE_MAX_M
@@ -665,7 +667,7 @@ def test_planner_far_closing_lead_blocks_rematch_plus_a():
   planner.prev_accel_clip = [-1.2, a_cap]
   inputs = _make_planner_inputs(v_ego)
   lead = inputs["radarState"].leadOne
-  lead.status = True
+  lead.present = True
   lead.dRel = 160.0
   lead.vLead = v_lead
   lead.aLeadK = 0.0
@@ -696,7 +698,7 @@ def test_planner_slow_close_inside_fd_commands_mild_not_dump():
   planner.output_a_target = 0.0
   inputs = _make_planner_inputs(v_ego)
   lead = inputs["radarState"].leadOne
-  lead.status = True
+  lead.present = True
   lead.dRel = d_follow - 2.0
   lead.vLead = v_lead
   lead.aLeadK = 0.0
@@ -721,7 +723,7 @@ def test_planner_hard_close_keeps_full_authority():
   planner.output_a_target = 0.0
   inputs = _make_planner_inputs(v_ego)
   lead = inputs["radarState"].leadOne
-  lead.status = True
+  lead.present = True
   lead.dRel = 40.0
   lead.vLead = v_ego - 8.0
   lead.aLeadK = 0.0
@@ -759,7 +761,7 @@ def test_planner_lead_flicker_hold_blocks_rematch_plus_a():
   planner.prev_accel_clip = [-1.2, 0.80]
   inputs = _make_planner_inputs(v_ego)
   lead = inputs["radarState"].leadOne
-  lead.status = True
+  lead.present = True
   lead.dRel = 100.0
   lead.vLead = v_lead
   lead.aLeadK = -0.20
@@ -773,7 +775,7 @@ def test_planner_lead_flicker_hold_blocks_rematch_plus_a():
   planner.publish(inputs, publisher)
   assert publisher.message.longitudinalPlan.hasLead
 
-  lead.status = False
+  lead.present = False
   for _ in range(int(LEAD_CLOSE_HOLD_S / 0.05) - 1):
     planner.mpc = _ConstantAccelerationMpc(v_ego, acceleration_mps2=0.80)
     planner.update(inputs)
@@ -793,7 +795,7 @@ def test_planner_far_radar_lead_eases_without_model_prob():
   planner.prev_accel_clip = [-1.2, 0.80]
   inputs = _make_planner_inputs(v_ego)
   lead = inputs["radarState"].leadOne
-  lead.status = True
+  lead.present = True
   lead.dRel = 170.0
   lead.vLead = v_lead
   lead.aLeadK = -0.15
@@ -828,7 +830,7 @@ def test_planner_hwy_intent_applies_hwy_fd_from_30():
   inputs = _make_planner_inputs(v_ego)
   inputs["carState"].vCruise = v_max_kph
   lead = inputs["radarState"].leadOne
-  lead.status = True
+  lead.present = True
   lead.dRel = 40.0
   lead.vLead = v_ego
   lead.modelProb = 1.0
@@ -846,7 +848,7 @@ def test_planner_hwy_intent_applies_hwy_fd_from_30():
   inputs55 = _make_planner_inputs(v55)
   inputs55["carState"].vCruise = 45.0 * CV.MPH_TO_KPH
   lead55 = inputs55["radarState"].leadOne
-  lead55.status = True
+  lead55.present = True
   lead55.dRel = 50.0
   lead55.vLead = v55
   lead55.modelProb = 1.0
@@ -862,7 +864,7 @@ def test_planner_hwy_intent_applies_hwy_fd_from_30():
   inputs60 = _make_planner_inputs(v60)
   inputs60["carState"].vCruise = 45.0 * CV.MPH_TO_KPH
   lead60 = inputs60["radarState"].leadOne
-  lead60.status = True
+  lead60.present = True
   lead60.dRel = 40.0
   lead60.vLead = v60
   lead60.modelProb = 1.0
@@ -879,7 +881,7 @@ def test_planner_hwy_intent_applies_hwy_fd_from_30():
   inputs48 = _make_planner_inputs(v48)
   inputs48["carState"].vCruise = 75.0 * CV.MPH_TO_KPH
   lead48 = inputs48["radarState"].leadOne
-  lead48.status = True
+  lead48.present = True
   lead48.dRel = 35.0
   lead48.vLead = v48
   lead48.modelProb = 1.0
@@ -893,7 +895,7 @@ def test_planner_hwy_intent_applies_hwy_fd_from_30():
   inputs50 = _make_planner_inputs(v48)
   inputs50["carState"].vCruise = 50.0 * CV.MPH_TO_KPH
   lead50 = inputs50["radarState"].leadOne
-  lead50.status = True
+  lead50.present = True
   lead50.dRel = 35.0
   lead50.vLead = v48
   lead50.modelProb = 1.0
@@ -909,7 +911,7 @@ def test_planner_hwy_intent_applies_hwy_fd_from_30():
   inputs_unset = _make_planner_inputs(v30)
   inputs_unset["carState"].vCruise = 255.0
   lead_unset = inputs_unset["radarState"].leadOne
-  lead_unset.status = True
+  lead_unset.present = True
   lead_unset.dRel = 30.0
   lead_unset.vLead = v30
   lead_unset.modelProb = 1.0
@@ -940,7 +942,7 @@ def test_planner_faster_lead_at_max_does_not_overrun():
   inputs = _make_planner_inputs(v_ego)
   _set_v_cruise_ms(inputs, v_max)
   lead = inputs["radarState"].leadOne
-  lead.status = True
+  lead.present = True
   lead.dRel = d_follow + 40.0
   lead.vLead = v_lead
   lead.aLeadK = 0.0
@@ -959,7 +961,7 @@ def test_planner_faster_lead_at_max_does_not_overrun():
   inputs_over = _make_planner_inputs(v_over)
   _set_v_cruise_ms(inputs_over, v_max)
   lead_over = inputs_over["radarState"].leadOne
-  lead_over.status = True
+  lead_over.present = True
   lead_over.dRel = 58.0
   lead_over.vLead = v_max + 2.0 * CV.MPH_TO_MS
   lead_over.aLeadK = 0.0
@@ -980,7 +982,7 @@ def test_planner_faster_lead_at_max_does_not_overrun():
   inputs_u = _make_planner_inputs(v_under)
   _set_v_cruise_ms(inputs_u, v_cruise)
   lead_u = inputs_u["radarState"].leadOne
-  lead_u.status = True
+  lead_u.present = True
   lead_u.dRel = 160.0
   lead_u.vLead = v_under
   lead_u.modelProb = 1.0
@@ -1019,7 +1021,7 @@ def test_planner_opening_lead_does_not_hold_firm_brake():
   slack = 9.0
   planner, inputs = _planner_past_acquire(v_ego, nap_follow_dist=1)
   lead = inputs["radarState"].leadOne
-  lead.status = True
+  lead.present = True
   lead.dRel = t_follow * v_lead + STOP_DISTANCE_M + slack
   lead.vLead = v_lead
   lead.aLeadK = -0.32
@@ -1049,7 +1051,7 @@ def test_planner_on_path_close_stays_firm():
   slack = 12.0
   planner, inputs = _planner_past_acquire(v_ego, nap_follow_dist=1)
   lead = inputs["radarState"].leadOne
-  lead.status = True
+  lead.present = True
   lead.vLead = v_lead
   lead.dRel = t_follow * v_lead + STOP_DISTANCE_M + slack
   lead.aLeadK = -2.06
@@ -1087,7 +1089,7 @@ def test_planner_hot_close_profile_eases_before_slack_30_and_firm_lead_stays():
   inputs = _make_planner_inputs(v_ego)
   inputs["carState"].aEgo = -0.08
   lead = inputs["radarState"].leadOne
-  lead.status = True
+  lead.present = True
   lead.vLead = v_lead
   lead.aLeadK = 0.0
   lead.radar = True
@@ -1112,7 +1114,7 @@ def test_planner_hot_close_profile_eases_before_slack_30_and_firm_lead_stays():
   inputs_m = _make_planner_inputs(v_ego)
   inputs_m["carState"].aEgo = -0.08
   lead_m = inputs_m["radarState"].leadOne
-  lead_m.status = True
+  lead_m.present = True
   lead_m.vLead = v_ego
   lead_m.aLeadK = 0.0
   lead_m.radar = True
@@ -1130,7 +1132,7 @@ def test_planner_hot_close_profile_eases_before_slack_30_and_firm_lead_stays():
   planner_f = LongitudinalPlanner(_make_preap_params(), init_v=v_firm, params=params)
   inputs_f = _make_planner_inputs(v_firm)
   lead_f = inputs_f["radarState"].leadOne
-  lead_f.status = True
+  lead_f.present = True
   lead_f.vLead = v_firm - 4.0
   lead_f.aLeadK = -0.8
   lead_f.radar = True

@@ -43,15 +43,15 @@ FLAT_ACCEL_1 = map_accel_a_ms2(LOOKAHEAD_EARLY, 1)
 
 
 def _planner_harness():
-  """Planner fixtures need cereal + compiled params_pyx (scons)."""
-  repo = Path(__file__).resolve().parents[3]
+  """Planner fixtures need cereal + the compiled params lib (scons)."""
+  repo = Path(__file__).resolve().parents[4]
   if not (repo / "opendbc_repo/opendbc/car/car.capnp").is_file():
     pytest.skip("opendbc/cereal not checked out")
   pytest.importorskip("capnp")
   try:
-    import openpilot.common.params_pyx  # noqa: F401
-  except ModuleNotFoundError:
-    pytest.skip("params_pyx not built")
+    import openpilot.common.params  # noqa: F401
+  except (ModuleNotFoundError, OSError):
+    pytest.skip("params lib not built")
   from openpilot.common.constants import CV
   from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
   from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import get_T_FOLLOW
@@ -67,8 +67,7 @@ def _planner_harness():
   )
   from openpilot.selfdrive.modeld.constants import ModelConstants
   import numpy as np
-  from cereal import log, messaging
-
+  from openpilot.cereal import log, messaging
   class HillParams:
     def __init__(self, *, hypermile=False, hill_climb=True, map_mode=MODE_FOLLOW, accel=1, lookahead=LOOKAHEAD_EARLY):
       self.hypermile = hypermile
@@ -105,7 +104,7 @@ def _planner_harness():
     selfdrive = messaging.new_message("selfdriveState").selfdriveState
     car_state = messaging.new_message("carState").carState
     car_control = messaging.new_message("carControl").carControl
-    live_parameters = messaging.new_message("liveParameters").liveParameters
+    live_parameters = messaging.new_message("vehicleParameters").vehicleParameters
     model = messaging.new_message("modelV2").modelV2
     controls.longControlState = LongCtrlState.pid
     selfdrive.personality = log.LongitudinalPersonality.standard
@@ -122,7 +121,7 @@ def _planner_harness():
       "selfdriveState": selfdrive,
       "carState": car_state,
       "carControl": car_control,
-      "liveParameters": live_parameters,
+      "vehicleParameters": live_parameters,
       "modelV2": model,
     })
 
@@ -135,7 +134,7 @@ def _planner_harness():
     inputs = planner_inputs(v_ego, v_cruise, pitch)
     if has_lead:
       lead = inputs["radarState"].leadOne
-      lead.status = True
+      lead.present = True
       lead.vLead = float(v_ego if v_lead is None else v_lead)
       lead.dRel = float(d_rel)
     planner.update(inputs)
@@ -179,13 +178,13 @@ def test_uphill_under_max_raises_accel1_authority():
 
 def test_flat_and_gates_leave_cmd_alone():
   a_flat = 0.30
-  kwargs = dict(
-    prev_pitch_rad=0.0,
-    v_ego_ms=20.0,
-    v_cruise_ms=31.29,
-    a_cmd=a_flat,
-    in_deadband=False,
-  )
+  kwargs = {
+    "prev_pitch_rad": 0.0,
+    "v_ego_ms": 20.0,
+    "v_cruise_ms": 31.29,
+    "a_cmd": a_flat,
+    "in_deadband": False,
+  }
   assert apply_hill_climb(pitch_rad=FLAT_RAD, hypermile_on=False, hill_climb_on=True, **kwargs) == a_flat
   assert apply_hill_climb(pitch_rad=UPHILL_RAD, hypermile_on=False, hill_climb_on=True, **kwargs) == a_flat
   assert apply_hill_climb(pitch_rad=UPHILL_RAD, hypermile_on=True, hill_climb_on=False, **kwargs) == a_flat
@@ -290,15 +289,15 @@ def test_under_max_downhill_does_not_regen():
   v_ego = 22.35     # ~50 mph — several mph under, inside old 2.0 m/s taper
   assert TRACK_DEADBAND_MS < (v_cruise - v_ego) < TRACK_TAPER_MS
 
-  kwargs = dict(
-    pitch_rad=DOWNHILL_RAD,
-    prev_pitch_rad=0.0,
-    v_ego_ms=v_ego,
-    v_cruise_ms=v_cruise,
-    in_deadband=False,
-    hypermile_on=True,
-    hill_climb_on=True,
-  )
+  kwargs = {
+    "pitch_rad": DOWNHILL_RAD,
+    "prev_pitch_rad": 0.0,
+    "v_ego_ms": v_ego,
+    "v_cruise_ms": v_cruise,
+    "in_deadband": False,
+    "hypermile_on": True,
+    "hill_climb_on": True,
+  }
   # MPC / tapered hold: leave 0. Do not invent crest/downhill regen.
   assert apply_hill_climb(a_cmd=0.0, **kwargs) == pytest.approx(0.0)
   # Positive climb leftover: reduce +a only (gravity already pulls to MAX).
@@ -475,7 +474,7 @@ def test_planner_lead_still_wins_on_uphill():
   planner.prev_accel_clip = [-1.2, h["get_max_accel"](v_ego)]
   inputs = h["planner_inputs"](v_ego, v_cruise, UPHILL_RAD)
   lead = inputs["radarState"].leadOne
-  lead.status = True
+  lead.present = True
   lead.dRel = d_rel
   lead.vLead = v_lead
   for _ in range(16):
@@ -517,10 +516,10 @@ def test_settings_and_docs_wire_hill_climb():
   content = (root / "selfdrive/ui/layouts/settings/nap_content.py").read_text()
   keys = params_keys_text(root)
   planner = (root / "selfdrive/controls/lib/longitudinal_planner.py").read_text()
-  docs = (root / "docs-nap/hypermile.md").read_text()
-  readme = (root / "docs-nap/README.md").read_text()
-  releases = (root / "RELEASES.md").read_text()
-  arch = (root / "docs-nap/architecture.md").read_text()
+  docs = (root.parent / "docs-nap/hypermile.md").read_text()
+  readme = (root.parent / "docs-nap/README.md").read_text()
+  releases = (root.parent / "RELEASES.md").read_text()
+  arch = (root.parent / "docs-nap/architecture.md").read_text()
 
   assert "Hill Climb" in tici
   assert "NAP_HYPERMILE_HILL_CLIMB" in tici

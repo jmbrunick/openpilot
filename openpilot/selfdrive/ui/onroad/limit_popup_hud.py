@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import time
 
-import pyray as rl
+import raylib_nb as rl
 from openpilot.selfdrive.mapd.limit_source import PARAM_PREFER_OSM
 from openpilot.selfdrive.ui.onroad.limit_popup import LimitPopupModel, hit_name, popup_rects
 from openpilot.system.ui.lib.application import FontWeight, MousePos, gui_app

@@ -99,7 +99,7 @@ def test_yes_still_confirms_and_writes_no_temp(monkeypatch, tmp_path):
 
 
 def test_temp_without_read_time_road_still_applies(monkeypatch, tmp_path):
-  p, fb = _setup(monkeypatch, tmp_path, way=0)
+  p, _fb = _setup(monkeypatch, tmp_path, way=0)
   assert M.answer_prompt(4, "temp", params=p)
   temp = TL.parse_temp(p.store[TL.PARAM])
   assert temp["mph"] == 45 and temp["way_id"] == 0     # mapd anchors it on the current road

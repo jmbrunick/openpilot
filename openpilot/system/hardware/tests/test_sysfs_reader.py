@@ -6,6 +6,7 @@ import time
 
 from openpilot.system.hardware import sysfs_reader as sr
 from openpilot.system.hardware.sysfs_reader import SysReadCache, read_once, sysfs_reader_thread
+import itertools
 
 
 class FakeClock:
@@ -82,7 +83,7 @@ def test_13s_hung_power_draw_read_does_not_stop_2hz_device_state():
   release.set()
 
   times = [t for t, _ in published]
-  gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
+  gaps = [b - a for a, b in itertools.pairwise(times)]
   assert max(gaps) < 0.7
   assert done_at is not None and done_at - t0 > 12.0  # it really hung ~13 s
   assert len(published) >= 26

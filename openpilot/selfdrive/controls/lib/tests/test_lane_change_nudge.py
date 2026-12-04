@@ -1,7 +1,6 @@
 """Same-direction lane-change confirm is not a takeover. Emergency yank is."""
 
-from cereal import log
-
+from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.selfdrive.controls.lib.blinker_lateral_pause import (
   BlinkerLateralHold,

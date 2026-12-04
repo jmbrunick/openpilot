@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from cereal import messaging
+from openpilot.cereal import messaging
 from openpilot.selfdrive.controls.lib import radar_sensor_dirty as sd
 from openpilot.selfdrive.controls.lib import radar_status_log as rsl
 from openpilot.selfdrive.controls.lib.radar_sensor_dirty import (
@@ -155,10 +155,10 @@ def test_reason_token_and_parse():
 
 
 class DirtyScenario:
-  """radard fed by liveTracks messages that carry radarErrors."""
+  """radard fed by radarTracks messages that carry radarErrors."""
 
   def __init__(self, ignore: bool | None = True, v_ego: float = 17.6):
-    services = ["modelV2", "carState", "liveTracks"]
+    services = ["modelV2", "carState", "radarTracks"]
     self.sm = messaging.SubMaster(services, ignore_alive=services, ignore_avg_freq=services)
     self.radar = RadarD()
     self.radar.rain_gate.set_enabled_override(True)
@@ -189,22 +189,22 @@ class DirtyScenario:
       car_state.logMonoTime = int(self.t * 1e9)
       car_state.carState.vEgo = self.v_ego
       msgs.append(car_state)
-    live = messaging.new_message("liveTracks")
+    live = messaging.new_message("radarTracks")
     if not send_tracks:
       self.sm.update_msgs(self.t, [m.as_reader() for m in msgs])
-      self.radar.update(self.sm, self.sm["liveTracks"])
+      self.radar.update(self.sm, self.sm["radarTracks"])
       self.frame += 1
       return self.radar.radar_state
     live.logMonoTime = int(self.t * 1e9)
-    live.liveTracks.errors.radarUnavailableTemporary = dirty
-    live.liveTracks.errors.canError = can_error
-    live.liveTracks.errors.radarFault = radar_fault
-    pts = live.liveTracks.init("points", len(points))
+    live.radarTracks.errors.radarUnavailableTemporary = dirty
+    live.radarTracks.errors.canError = can_error
+    live.radarTracks.errors.radarFault = radar_fault
+    pts = live.radarTracks.init("points", len(points))
     for point, (track_id, d_rel, y_rel, v_rel) in zip(pts, points, strict=True):
       point.trackId, point.dRel, point.yRel, point.vRel, point.measured = track_id, d_rel, y_rel, v_rel, measured
     msgs.append(live)
     self.sm.update_msgs(self.t, [m.as_reader() for m in msgs])
-    self.radar.update(self.sm, self.sm["liveTracks"])
+    self.radar.update(self.sm, self.sm["radarTracks"])
     self.frame += 1
     return self.radar.radar_state
 
@@ -223,7 +223,7 @@ def test_radard_masks_sensor_dirty_while_tracks_are_live_and_keeps_the_radar_lea
   assert sensor_dirty_degraded(state.radarPreferReason)
   # Reliability saw the masked errors: the only reason is the token, no "fault" riding along.
   assert state.radarPreferReason == "sensorDirty"
-  assert state.leadOne.status and state.leadOne.radar
+  assert state.leadOne.present and state.leadOne.radar
   # selfdrived maps radarPreferFallback to a WARNING (events.py words it "Radar Sensor Dirty").
   assert state.radarPreferFallback
 
@@ -262,7 +262,7 @@ def test_radard_radar_going_silent_counts_as_no_live_tracks():
   sc = DirtyScenario(ignore=True)
   state = sc.run(3.0, dirty=True)
   assert not state.radarErrors.radarUnavailableTemporary
-  # liveTracks stops (the last message, with the flag, stays in the SubMaster); 0.5 s timeout, then the window.
+  # radarTracks stops (the last message, with the flag, stays in the SubMaster); 0.5 s timeout, then the window.
   state = sc.run(SENSOR_DIRTY_PERSIST_S + 2.0, dirty=True, send_tracks=False)
   assert state.radarErrors.radarUnavailableTemporary
   assert not sensor_dirty_degraded(state.radarPreferReason)
@@ -343,7 +343,8 @@ def test_degraded_alert_is_a_warning_not_a_disable_or_no_entry():
 
 def test_selfdrived_wiring_is_unchanged_and_degrade_rides_the_fallback_event():
   text = (REPO / "selfdrive/selfdrived/selfdrived.py").read_text()
-  hard = "elif self.sm['radarState'].radarErrors.radarUnavailableTemporary:\n      self.events.add(EventName.radarTempUnavailable)"
+  # upstream nests the radar checks under `if self.CP.openpilotLongitudinalControl:` (one more indent)
+  hard = "elif self.sm['radarState'].radarErrors.radarUnavailableTemporary:\n        self.events.add(EventName.radarTempUnavailable)"
   fallback = 'elif getattr(self.sm[\'radarState\'], "radarPreferFallback", False):'
   assert hard in text and fallback in text
   # canError, then the hard SensorDirty soft-disable, then any other radar error, then the warning-only fallback.

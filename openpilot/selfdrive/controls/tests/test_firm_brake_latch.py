@@ -11,8 +11,7 @@ import itertools
 from types import SimpleNamespace
 
 import pytest
-from cereal import car
-
+from opendbc.car.structs import car
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.controls.lib import firm_brake_latch as fbl
 from openpilot.selfdrive.controls.lib.firm_brake_latch import (
@@ -43,8 +42,8 @@ LIMITS = (-1.5, 0.8)
 
 def _guard(act, plan, v_rel, hold_pass=False, **kw):
   """The unchanged guard, then the latch seam exactly as LongControl wires it."""
-  args = dict(v_rel=v_rel, d_rel=D_REL, slack=SLACK, v_ego=V_EGO,
-              v_cruise=V_CRUISE, a_lead=A_LEAD_FIRM)
+  args = {"v_rel": v_rel, "d_rel": D_REL, "slack": SLACK, "v_ego": V_EGO,
+              "v_cruise": V_CRUISE, "a_lead": A_LEAD_FIRM}
   args.update(kw)
   guarded = guard_follow_actuator_regen(act, plan, **args)
   return apply_firm_brake_latch(
@@ -54,7 +53,7 @@ def _guard(act, plan, v_rel, hold_pass=False, **kw):
 
 
 def _hit(v_rel, **kw):
-  args = dict(a_lead=A_LEAD_FIRM)
+  args = {"a_lead": A_LEAD_FIRM}
   args.update(kw)
   return lead_midgap_firm_close_hit(v_rel, D_REL, SLACK, **args)
 
@@ -87,8 +86,8 @@ def test_hold_pass_is_never_softer_than_the_unlatched_guard():
   slacks = (5.0, 10.0, 14.0, 16.0, 18.0, 22.0, 40.0, 60.0)
   a_leads = (None, -1.5, -0.6, -0.3, 0.0, 0.5)
   for act, plan, v_rel, slack, a_lead in itertools.product(acts, plans, v_rels, slacks, a_leads):
-    kw = dict(v_rel=v_rel, d_rel=slack + 20.0, slack=slack, v_ego=V_EGO,
-              v_cruise=V_CRUISE, a_lead=a_lead)
+    kw = {"v_rel": v_rel, "d_rel": slack + 20.0, "slack": slack, "v_ego": V_EGO,
+              "v_cruise": V_CRUISE, "a_lead": a_lead}
     base = guard_follow_actuator_regen(act, plan, **kw)
     held = apply_firm_brake_latch(
       base, act, plan, True, v_rel=v_rel, slack=slack, a_lead=a_lead)
@@ -105,14 +104,14 @@ def test_hold_pass_changes_nothing_when_the_plan_is_not_firm():
   for plan in (0.3, 0.0, -0.039, -0.22, -0.3):
     for act in (-1.5, -0.6, -0.22, 0.0):
       for v_rel in (0.2, 1.2, 1.8):
-        kw = dict(v_rel=v_rel, d_rel=D_REL, slack=SLACK, v_ego=V_EGO,
-                  v_cruise=V_CRUISE, a_lead=A_LEAD_FIRM)
+        kw = {"v_rel": v_rel, "d_rel": D_REL, "slack": SLACK, "v_ego": V_EGO,
+                  "v_cruise": V_CRUISE, "a_lead": A_LEAD_FIRM}
         assert _guard(act, plan, v_rel, hold_pass=True) == \
           guard_follow_actuator_regen(act, plan, **kw), (plan, act, v_rel)
 
 
 def test_emergency_and_rail_paths_ignore_the_latch():
-  for kw in (dict(fcw=True), dict(crash_cnt=1), dict(d_rel=10.0)):
+  for kw in ({"fcw": True}, {"crash_cnt": 1}, {"d_rel": 10.0}):
     a = _guard(-1.5, -1.5, 1.2, **kw)
     assert a == _guard(-1.5, -1.5, 1.2, hold_pass=True, **kw) == pytest.approx(-1.5)
   # The -1.5 rail is never exceeded by the latch.
@@ -122,7 +121,7 @@ def test_emergency_and_rail_paths_ignore_the_latch():
 def test_early_kinematic_cap_keeps_ownership_of_its_frame():
   """Slack 22 m, firm lead, close 1.8: the guard's early brake (-0.87) is a
   deliberate softening. The latch must not override it with the raw -1.5."""
-  kw = dict(d_rel=42.0, slack=22.0, v_ego=V_EGO, v_cruise=V_CRUISE, a_lead=-0.8)
+  kw = {"d_rel": 42.0, "slack": 22.0, "v_ego": V_EGO, "v_cruise": V_CRUISE, "a_lead": -0.8}
   guarded = guard_follow_actuator_regen(-1.5, -1.5, v_rel=1.8, **kw)
   assert guarded > -1.2
   assert apply_firm_brake_latch(guarded, -1.5, -1.5, True, v_rel=1.8, slack=22.0, a_lead=-0.8) == guarded
@@ -275,10 +274,10 @@ def test_longcontrol_removes_the_1p5_to_mild_to_1p5_cliff():
   latched = _drive(LongControl(_params()), -1.5, v_rels)
   # Legacy shows the cliff (this is the bug being fixed).
   assert max(legacy[60:140]) == pytest.approx(LEAD_FOLLOW_ACT_REGEN_FLOOR_MS2, abs=0.05)
-  assert max(b - a for a, b in zip(legacy, legacy[1:], strict=False)) > 0.8
+  assert max(b - a for a, b in itertools.pairwise(legacy)) > 0.8
   # Latched: command follows the plan, no up-step anywhere.
   assert max(latched) <= -1.4
-  assert max(b - a for a, b in zip(latched, latched[1:], strict=False)) < 0.05
+  assert max(b - a for a, b in itertools.pairwise(latched)) < 0.05
 
 
 def test_longcontrol_latch_is_never_softer_than_legacy_and_expires():

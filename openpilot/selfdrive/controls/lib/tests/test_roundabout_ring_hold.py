@@ -10,6 +10,7 @@ from openpilot.selfdrive.controls.lib import roundabout_guide as RG
 from openpilot.selfdrive.controls.lib import roundabout_ring_hold as RH
 from openpilot.selfdrive.mapd.roundabout import RB_DECEL_ONSET_M, RB_FUNNEL_M
 from openpilot.selfdrive.mapd.roundabout_map import RingGeometry
+import itertools
 
 DATA = Path(__file__).parent / "data"
 SEP29 = json.loads((DATA / "roundabout_sep29_1157.json").read_text())
@@ -116,7 +117,7 @@ def test_cap_against_the_circle_when_the_model_is_flat_but_still_2_2_and_slew_bo
   outs = _run(g, 150)
   assert max(-o for o in outs) > 0.012 and all(o <= 0.0005 for o in outs[20:])        # left of the model's -0.002 by > 0.01
   assert all(-o * 49.0 <= A * 1.0001 for o in outs)                                    # 2.2 m/s² at 7 m/s
-  assert all(abs(b - a) / DT <= RG.RING_SLEW + 1e-6 for a, b in zip(outs, outs[1:], strict=False))
+  assert all(abs(b - a) / DT <= RG.RING_SLEW + 1e-6 for a, b in itertools.pairwise(outs))
 
 
 def test_exit_window_floor_keeps_the_circle_target_without_a_stalk_and_not_with_one():
@@ -127,7 +128,7 @@ def test_exit_window_floor_keeps_the_circle_target_without_a_stalk_and_not_with_
   inside, outside = run([330.0]), run([160.0])
   assert outside[-1] > -0.012                              # no window: the widened cap only (<= model + CIRCLE_CAP_EXTRA)
   assert inside[-1] < -0.02 and inside[-1] * 49.0 >= -RG.RING_A_LAT_MAX      # in the window: up to the circle target, 2.2 m/s² at 7 m/s
-  assert all(abs(b - a) / DT <= 0.07 + 1e-6 for a, b in zip(inside, inside[1:], strict=False))
+  assert all(abs(b - a) / DT <= 0.07 + 1e-6 for a, b in itertools.pairwise(inside))
   assert run([330.0], stalk=2)[-1] == 0.004                # a right stalk pending: no floor, the model's way
 
 
@@ -221,7 +222,7 @@ def test_0000013c_holds_the_left_turn_at_the_ring_edge_in_band():
   assert sum(r[6] < r[5] - 0.005 for r in win) / len(win) > 0.9
   assert all(-r[6] * r[4] ** 2 <= RG.RING_A_LAT_MAX * 1.0001 for r in rows if r[0] >= g.latch_t)
   post = [r for r in rows if r[0] >= g.latch_t]
-  slews = [min(abs((b[6] - b[5]) - (a[6] - a[5])), abs(b[6] - a[6])) / DT for a, b in zip(post, post[1:], strict=False)]
+  slews = [min(abs((b[6] - b[5]) - (a[6] - a[5])), abs(b[6] - a[6])) / DT for a, b in itertools.pairwise(post)]
   assert max(slews) <= RG.RING_SLEW + 1e-6                                       # 0.035 slew (correction or held output)
 
 

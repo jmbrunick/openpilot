@@ -4,7 +4,7 @@ import time
 
 import numpy as np
 
-import cereal.messaging as messaging
+import openpilot.cereal.messaging as messaging
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -60,6 +60,7 @@ from openpilot.selfdrive.controls.lib.lead_approach import (
 )
 from openpilot.selfdrive.controls.lib.follow_distance import FollowDistanceBlend, NAP_FOLLOW_DISTANCE_RANGE
 from openpilot.selfdrive.controls.lib.nap_model_speed import (
+  model_speed_param_enabled,
   LOG_PERIOD_S as MODEL_BLEND_LOG_PERIOD_S, NODE_STOP, STOPLINE_M, WHY_CODE, BlendInputs, ModelSpeedBlend,
   format_log_line as model_blend_log_line,
 )
@@ -196,6 +197,7 @@ class LongitudinalPlanner:
     self._params = Params() if params is None else params
     self.nap_follow_dist = self._params.get("NAPFollowDistance", return_default=True) if self._is_preap else None
     self.nap_adaptive_accel = self._params.get_bool("NAPAdaptiveAccel") if self._is_preap else False
+    self._model_speed_on = model_speed_param_enabled(self._params) if self._is_preap else False
     self._hypermile_on = read_hypermile_params(self._params) if self._is_preap else False
     self._hypermile_hill_climb = read_hypermile_hill_climb(self._params) if self._is_preap else False
     self._hill_pitch = 0.0
@@ -256,7 +258,7 @@ class LongitudinalPlanner:
     self._unified_fault_count = 0
     self._unified_fault_logged = False
     self._cycle_log = CycleTimeLog()
-    # NAP model-speed blend (Pre-AP, Experimental Mode on only; nap_model_speed.py).
+    # NAP model-speed blend (Pre-AP, NAPModelSpeed on only; nap_model_speed.py).
     self._model_blend = ModelSpeedBlend()
     self._model_blend_faulted = False
     self._model_blend_last_log = -1e9
@@ -308,18 +310,18 @@ class LongitudinalPlanner:
     lead = sm['radarState'].leadOne
     d_cap, _, self._lead_close_hold_d, self._lead_close_hold_v, self._lead_close_hold_age = (
       resolve_lead_close_hold(
-        lead.status, lead.dRel, lead.vLead,
+        lead.present, lead.dRel, lead.vLead,
         self._lead_close_hold_d, self._lead_close_hold_v, self._lead_close_hold_age,
         self.dt, model_prob=lead.modelProb, radar=lead.radar,
       )
     )
     if d_cap is not None:
-      if lead.status and lead_close_should_cap(lead.dRel, lead.modelProb, lead.radar, active=True):
+      if lead.present and lead_close_should_cap(lead.dRel, lead.modelProb, lead.radar, active=True):
         self._lead_close_hold_a = float(lead.aLeadK)
     else:
       self._lead_close_hold_a = None
     held = self._lead_close_hold_d is not None and self._lead_close_hold_v is not None
-    if bool(lead.status) and lead_close_should_cap(lead.dRel, lead.modelProb, lead.radar, active=False):
+    if bool(lead.present) and lead_close_should_cap(lead.dRel, lead.modelProb, lead.radar, active=False):
       self._lead_y_rel = float(lead.yRel)
     elif not held:
       self._lead_y_rel = None
@@ -346,6 +348,7 @@ class LongitudinalPlanner:
       self._cf_mode = read_curve_follow_mode(self._params)
       self._sc_mode = read_sight_cap_mode(self._params)
       self._gap_lock_enabled = gap_lock_param_enabled(self._params)
+      self._model_speed_on = model_speed_param_enabled(self._params)
 
     if len(sm['carControl'].orientationNED) == 3:
       accel_coast = get_coast_accel(sm['carControl'].orientationNED[1])
@@ -371,7 +374,7 @@ class LongitudinalPlanner:
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
     accel_clip = [ACCEL_MIN, get_max_accel(v_ego)]
-    steer_angle_without_offset = sm['carState'].steeringAngleDeg - sm['liveParameters'].angleOffsetDeg
+    steer_angle_without_offset = sm['carState'].steeringAngleDeg - sm['vehicleParameters'].angleOffsetDeg
     # Pre-AP: true cornering force (vehicle-model curvature) and the model
     # path ahead for the turn clip and the curve preview.
     curve_path = path_curvature(sm['modelV2']) if self._is_preap else None
@@ -467,7 +470,7 @@ class LongitudinalPlanner:
     self.active_nap_follow_dist = effective_nap_follow_dist(self._is_preap, self.nap_follow_dist)
     self.t_follow = get_T_FOLLOW(sm['selfdriveState'].personality, self.active_nap_follow_dist)
     long_engaged = self._is_preap and (not reset_state)
-    has_lead_status = bool(sm['radarState'].leadOne.status)
+    has_lead_status = bool(sm['radarState'].leadOne.present)
     if self._is_preap:
       lead_tf = sm['radarState'].leadOne
       # Unset (255) is clamped to V_CRUISE_MAX above, which would look
@@ -489,7 +492,7 @@ class LongitudinalPlanner:
     # distance is close. Above 1.5x the full cruise profile applies. Below 1.2x,
     # cap to follow limits so the command the lead-follow controller starts
     # from does not overshoot. Blend in between.
-    if self.CP.carFingerprint == "TESLA_MODEL_S_PREAP" and self.nap_adaptive_accel and sm['radarState'].leadOne.status:
+    if self.CP.carFingerprint == "TESLA_MODEL_S_PREAP" and self.nap_adaptive_accel and sm['radarState'].leadOne.present:
       follow_limit = _get_preap_follow_limit(v_ego)
       if follow_limit is not None:
         lead = sm['radarState'].leadOne
@@ -520,15 +523,20 @@ class LongitudinalPlanner:
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.a_desired + a_prev) / 2.0
 
     action_t =  self.CP.longitudinalActuatorDelay + DT_MDL
+    # comma 0.11.3 dropped the CarParams vEgoStopping default (was 0.5 for every car). NAP cars still set it
+    # (Pre-AP 0.1); others keep the old 0.5 so the stop decision is unchanged from nap-alpha.
+    v_ego_stopping = self.CP.vEgoStopping if self.CP.vEgoStopping > 0. else 0.5
     output_a_target_mpc, output_should_stop_mpc = get_accel_from_plan(self.v_desired_trajectory, self.a_desired_trajectory, CONTROL_N_T_IDX,
-                                                                        action_t=action_t, vEgoStopping=self.CP.vEgoStopping)
+                                                                        action_t=action_t, vEgoStopping=v_ego_stopping)
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
-    # Pre-AP: Experimental Mode does not min() the raw model here (that ratchets
-    # speed down). The NAP model-speed blend below takes the model as one input.
-    exp_mode = bool(sm['selfdriveState'].experimentalMode)
-    if exp_mode and not self._is_preap:
+    # Non-Pre-AP: comma 0.11.3 Autospeed is always on, so the model plan is
+    # always min()'d in (the old Experimental Mode path).
+    # Pre-AP: the raw model is not min()'d here (that ratchets speed down).
+    # The NAP model-speed blend below takes the model as one input
+    # (NAPModelSpeed, default on).
+    if not self._is_preap:
       output_a_target = min(output_a_target_e2e, output_a_target_mpc)
       self.output_should_stop = output_should_stop_e2e or output_should_stop_mpc
       if output_a_target < output_a_target_mpc:
@@ -549,7 +557,7 @@ class LongitudinalPlanner:
     # then raises +a on a real uphill *under* MAX when there is no lead.
     # Crest / downhill ease only at or above MAX (not TRACK_TAPER).
     # Deadband leaves hold 0 — no +g·sin past MAX. It never writes vCruise / MAX.
-    has_valid_lead = bool(sm['radarState'].leadOne.status)
+    has_valid_lead = bool(sm['radarState'].leadOne.present)
     if len(sm['carControl'].orientationNED) == 3:
       hill_pitch = float(sm['carControl'].orientationNED[1])
     else:
@@ -633,11 +641,11 @@ class LongitudinalPlanner:
       self._update_sight_cap(sm, float(v_ego), curve_path, rb_v is not None, rb_hint)
       output_a_target = min(float(output_a_target), self.curve_preview_a)
 
-    if self._is_preap and exp_mode:
+    if self._is_preap and self._model_speed_on:
       output_a_target = self._apply_model_blend(sm, float(v_ego), float(output_a_target), reset_state,
                                                 rb_hint is not None or rb_v is not None, a_y_now, a_y_ahead)
     elif self.model_blend_state or self.model_blend_stop or self.model_blend_verify_req:
-      # Experimental Mode turned off: forget the blend (state fields only; the command is untouched).
+      # NAPModelSpeed turned off: forget the blend (state fields only; the command is untouched).
       self._model_blend.reset()
       self.model_blend_state = self.model_blend_why = self.model_blend_stop = 0
       self.model_blend_a = 0.0
@@ -651,7 +659,7 @@ class LongitudinalPlanner:
 
   def _apply_model_blend(self, sm, v_ego: float, a_cmd: float, reset_state: bool, rb_live: bool,
                          a_y_now, a_y_ahead) -> float:
-    """NAP model-speed blend (Experimental Mode on). Returns the lead-free command.
+    """NAP model-speed blend (NAPModelSpeed on). Returns the lead-free command.
 
     The model's request is a jerk-limited ceiling (<= 0) on NAP's own command,
     gated by corroboration; see nap_model_speed.py. A fault latches it off
@@ -670,7 +678,7 @@ class LongitudinalPlanner:
         blocked = "long_off"
       elif bool(cs.gasPressed):
         blocked = "gas"
-      elif bool(lead.status) or (self._lead_close_hold_d is not None and self._lead_close_hold_v is not None):
+      elif bool(lead.present) or (self._lead_close_hold_d is not None and self._lead_close_hold_v is not None):
         blocked = "lead"
       elif self._gap_lock.gap_m is not None:
         blocked = "gap_lock"
@@ -818,7 +826,7 @@ class LongitudinalPlanner:
       sight = model_sight(model)
       radar_state = sm['radarState']
       lead_one = radar_state.leadOne
-      live = bool(lead_one.status)
+      live = bool(lead_one.present)
       path_x = path_y = None
       lat = None
       if live:
@@ -830,7 +838,7 @@ class LongitudinalPlanner:
       lead = classify_lead(live, lat, float(lead_one.vLead) if live else None, float(lead_one.dRel) if live else None)
       others = []
       lead_two = radar_state.leadTwo
-      if bool(lead_two.status):
+      if bool(lead_two.present):
         try:
           lat2 = path_lateral_m(lead_two, *model_path_xy(model))
         except Exception:
@@ -855,7 +863,7 @@ class LongitudinalPlanner:
       cs = sm['carState']
       two = sm['radarState'].leadTwo
       two_info = None
-      if bool(two.status):
+      if bool(two.present):
         try:
           lat2 = path_lateral_m(two, *model_path_xy(model))
         except Exception:
@@ -933,7 +941,7 @@ class LongitudinalPlanner:
     """Leaving-path weight for radard's leadOne (feeds the lead-follow controller)."""
     radar_state = sm['radarState']
     lead = radar_state.leadOne
-    live = bool(lead.status)
+    live = bool(lead.present)
     held = (not live) and self._lead_close_hold_d is not None and self._lead_close_hold_v is not None
     suppress = bool(reset_state or self.fcw or self.mpc.crash_cnt > 0 or self.output_should_stop
                     or bool(sm['controlsState'].forceDecel))
@@ -944,7 +952,7 @@ class LongitudinalPlanner:
         path_x, path_y = model_path_xy(sm['modelV2'])
         path_lat = path_lateral_m(lead, path_x, path_y)
         two = radar_state.leadTwo
-        if bool(two.status) and int(getattr(two, 'radarTrackId', -1)) != int(getattr(lead, 'radarTrackId', -1)):
+        if bool(two.present) and int(getattr(two, 'radarTrackId', -1)) != int(getattr(lead, 'radarTrackId', -1)):
           two_lat = path_lateral_m(two, path_x, path_y)
           if two_lat is None:
             two_lat = 0.0
@@ -1006,7 +1014,7 @@ class LongitudinalPlanner:
     d_rel = None
     y_rel = None
     try:
-      status = bool(lead.status)
+      status = bool(lead.present)
       radar = bool(lead.radar)
       track_id = int(lead.radarTrackId)
       if status:
@@ -1087,7 +1095,7 @@ class LongitudinalPlanner:
       self._refresh_gap_lock(sm, lead)
     except Exception:
       pass
-    live = bool(lead.status) and lead_close_should_cap(
+    live = bool(lead.present) and lead_close_should_cap(
       lead.dRel, lead.modelProb, lead.radar, active=False,
     )
     held = self._lead_close_hold_d is not None and self._lead_close_hold_v is not None
@@ -1305,7 +1313,7 @@ class LongitudinalPlanner:
 
     # Chevron / HUD lead: live status, or the planner still owns a held
     # in-window lead through a brief flicker.
-    live_lead = bool(sm['radarState'].leadOne.status)
+    live_lead = bool(sm['radarState'].leadOne.present)
     if self._is_preap and live_lead:
       live_lead = lead_approach_track_ok(
         sm['radarState'].leadOne.dRel,

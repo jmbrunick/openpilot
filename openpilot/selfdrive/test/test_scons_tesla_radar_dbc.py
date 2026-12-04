@@ -2,7 +2,7 @@ import subprocess
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-DBC_DIR = REPO / "opendbc_repo" / "opendbc" / "dbc"
+DBC_DIR = REPO.parent / "opendbc_repo" / "opendbc" / "dbc"
 TESLA_RADAR_DBCS = (
   DBC_DIR / "tesla_radar_bosch_generated.dbc",
   DBC_DIR / "tesla_radar_continental_generated.dbc",

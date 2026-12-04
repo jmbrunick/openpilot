@@ -9,9 +9,8 @@ from multiprocessing import Process
 
 from setproctitle import setproctitle
 
-from cereal import car, log
-import cereal.messaging as messaging
-import openpilot.system.sentry as sentry
+from openpilot.cereal import log
+from opendbc.car.structs import car
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
@@ -25,12 +24,8 @@ def launcher(proc: str, name: str) -> None:
     # rename the process
     setproctitle(proc)
 
-    # create new context since we forked
-    messaging.reset_context()
-
     # add daemon name tag to logs
     cloudlog.bind(daemon=name)
-    sentry.set_tag("daemon", name)
 
     # exec the process
     mod.main()
@@ -39,7 +34,7 @@ def launcher(proc: str, name: str) -> None:
   except Exception:
     # can't install the crash handler because sys.excepthook doesn't play nice
     # with threads, so catch it here.
-    sentry.capture_exception()
+    cloudlog.exception("crash")
     raise
 
 
@@ -61,7 +56,6 @@ def join_process(process: Process, timeout: float) -> None:
 
 class ManagerProcess(ABC):
   daemon = False
-  sigkill = False
   should_run: Callable[[bool, Params, car.CarParams], bool]
   proc: Process | None = None
   enabled = True
@@ -71,14 +65,11 @@ class ManagerProcess(ABC):
   optional = False
 
   @abstractmethod
-  def prepare(self) -> None:
-    pass
-
-  @abstractmethod
   def start(self) -> None:
     pass
 
   def restart(self) -> None:
+    # NAP: restart_if_crash processes (ui, nap_dash) come straight back
     self.stop(sig=signal.SIGKILL)
     self.start()
 
@@ -90,7 +81,7 @@ class ManagerProcess(ABC):
       if not self.shutting_down:
         cloudlog.info(f"killing {self.name}")
         if sig is None:
-          sig = signal.SIGKILL if self.sigkill else signal.SIGINT
+          sig = signal.SIGINT
         self.signal(sig)
         self.shutting_down = True
 
@@ -145,17 +136,15 @@ class ManagerProcess(ABC):
 
 
 class NativeProcess(ManagerProcess):
-  def __init__(self, name, cwd, cmdline, should_run, enabled=True, sigkill=False):
+  launcher: Callable[..., None]
+
+  def __init__(self, name, cwd, cmdline, should_run, enabled=True):
     self.name = name
     self.cwd = cwd
     self.cmdline = cmdline
     self.should_run = should_run
     self.enabled = enabled
-    self.sigkill = sigkill
     self.launcher = nativelauncher
-
-  def prepare(self) -> None:
-    pass
 
   def start(self) -> None:
     # In case we only tried a non blocking stop we need to stop it before restarting
@@ -173,26 +162,16 @@ class NativeProcess(ManagerProcess):
 
 
 class PythonProcess(ManagerProcess):
+  launcher: Callable[..., None]
+
   def __init__(self, name, module, should_run, enabled=True, sigkill=False, restart_if_crash=False, optional=False):
     self.name = name
     self.module = module
     self.should_run = should_run
     self.enabled = enabled
-    self.sigkill = sigkill
     self.launcher = launcher
     self.restart_if_crash = restart_if_crash
     self.optional = optional
-
-  def prepare(self) -> None:
-    if self.enabled:
-      cloudlog.info(f"preimporting {self.module}")
-      try:
-        importlib.import_module(self.module)
-      except Exception:
-        if self.optional:
-          cloudlog.exception(f"optional process {self.name} failed to preimport")
-          return
-        raise
 
   def start(self) -> None:
     # In case we only tried a non blocking stop we need to stop it before restarting
@@ -202,12 +181,8 @@ class PythonProcess(ManagerProcess):
     if self.proc is not None:
       return
 
-    # TODO: this is just a workaround for this tinygrad check:
-    # https://github.com/tinygrad/tinygrad/blob/ac9c96dae1656dc220ee4acc39cef4dd449aa850/tinygrad/device.py#L26
-    name = self.name if "modeld" not in self.name else "MainProcess"
-
     cloudlog.info(f"starting python {self.module}")
-    self.proc = Process(name=name, target=self.launcher, args=(self.module, self.name))
+    self.proc = Process(name=self.name, target=self.launcher, args=(self.module, self.name))
     self.proc.start()
     self.shutting_down = False
 
@@ -215,19 +190,13 @@ class PythonProcess(ManagerProcess):
 class DaemonProcess(ManagerProcess):
   """Python process that has to stay running across manager restart.
   This is used for athena so you don't lose SSH access when restarting manager."""
-  def __init__(self, name, module, param_name, enabled=True):
+  def __init__(self, name, module, param_name, should_run, enabled=True):
     self.name = name
     self.module = module
     self.param_name = param_name
     self.enabled = enabled
     self.params = None
-
-  @staticmethod
-  def should_run(started, params, CP):
-    return True
-
-  def prepare(self) -> None:
-    pass
+    self.should_run = should_run
 
   def start(self) -> None:
     if self.params is None:
@@ -250,7 +219,7 @@ class DaemonProcess(ManagerProcess):
                                stdin=open('/dev/null'),
                                stdout=open('/dev/null', 'w'),
                                stderr=open('/dev/null', 'w'),
-                               preexec_fn=os.setpgrp)
+                               process_group=0)
 
     self.params.put(self.param_name, proc.pid, block=True)
 
@@ -258,7 +227,7 @@ class DaemonProcess(ManagerProcess):
     pass
 
 
-def ensure_running(procs: ValuesView[ManagerProcess], started: bool, params=None, CP: car.CarParams=None,
+def ensure_running(procs: ValuesView[ManagerProcess], started: bool, params: Params, CP: car.CarParams,
                    not_run: list[str] | None=None) -> list[ManagerProcess]:
   if not_run is None:
     not_run = []

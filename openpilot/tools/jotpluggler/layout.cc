@@ -1,5 +1,5 @@
 #include "tools/jotpluggler/internal.h"
-#include "system/hardware/hw.h"
+#include "common/hardware/hw.h"
 
 #include <unistd.h>
 
@@ -125,7 +125,7 @@ void draw_stream_popup(AppSession *session, UiState *state) {
   if (ImGui::RadioButton("Local (MSGQ)", state->stream_source_kind == StreamSourceKind::CerealLocal)) {
     state->stream_source_kind = StreamSourceKind::CerealLocal;
   }
-  if (ImGui::RadioButton("Remote (ZMQ)", state->stream_source_kind == StreamSourceKind::CerealRemote)) {
+  if (ImGui::RadioButton("Remote", state->stream_source_kind == StreamSourceKind::CerealRemote)) {
     state->stream_source_kind = StreamSourceKind::CerealRemote;
   }
 
@@ -274,9 +274,9 @@ std::string default_dbc_template() {
 }
 
 DbcEditorSource resolve_dbc_editor_source(const std::string &dbc_name) {
-  const fs::path generated_dbc_dir = repo_root() / "tools" / "jotpluggler" / "generated_dbcs";
+  const fs::path generated_dbc_dir = repo_root() / "openpilot" / "tools" / "jotpluggler" / "generated_dbcs";
   const std::array<DbcEditorSource, 2> candidates = {{
-    {.path = repo_root() / "opendbc" / "dbc" / (dbc_name + ".dbc"), .kind = DbcEditorState::SourceKind::Opendbc},
+    {.path = repo_root() / "opendbc_repo" / "opendbc" / "dbc" / (dbc_name + ".dbc"), .kind = DbcEditorState::SourceKind::Opendbc},
     {.path = generated_dbc_dir / (dbc_name + ".dbc"), .kind = DbcEditorState::SourceKind::Generated},
   }};
   for (const DbcEditorSource &candidate : candidates) {
@@ -334,7 +334,7 @@ bool save_dbc_editor_contents(AppSession *session, UiState *state) {
   }
   try {
     dbc::Database::fromContent(editor.text, editor.save_name + ".dbc");
-    const fs::path generated_dbc_dir = repo_root() / "tools" / "jotpluggler" / "generated_dbcs";
+    const fs::path generated_dbc_dir = repo_root() / "openpilot" / "tools" / "jotpluggler" / "generated_dbcs";
     fs::create_directories(generated_dbc_dir);
     const fs::path output = generated_dbc_dir / (editor.save_name + ".dbc");
     write_file_or_throw(output, editor.text);
@@ -477,6 +477,7 @@ bool reset_layout(AppSession *session, UiState *state) {
     session->autosave_path = autosave_path_for_layout(session->layout_path);
     state->undo.reset(session->layout);
     refresh_replaced_layout_ui(session, state, false);
+    refresh_all_custom_curves(session, state);
     reset_shared_range(state, *session);
     state->status_text = "Reset layout";
     return true;
@@ -501,6 +502,7 @@ bool reload_layout(AppSession *session, UiState *state, const std::string &layou
     state->layout_dirty = load_draft;
     state->undo.reset(session->layout);
     refresh_replaced_layout_ui(session, state, true);
+    refresh_all_custom_curves(session, state);
     if (preserve_shared_range) {
       state->has_shared_range = true;
       state->x_view_min = preserved_x_min;
@@ -547,7 +549,7 @@ bool save_layout(AppSession *session, UiState *state, const std::string &layout_
 
 void rebuild_session_route_data(AppSession *session, UiState *state,
                                 const RouteLoadProgressCallback &progress) {
-  apply_route_data(session, state, load_route_data(session->route_name, session->data_dir, session->dbc_override, progress));
+  apply_route_data(session, state, load_route_data(session->route_name, session->data_dir, session->dbc_override, session->migrate, progress));
 }
 
 void stop_stream_session(AppSession *session, UiState *state, bool preserve_data) {
@@ -627,7 +629,7 @@ void start_async_route_load(AppSession *session, UiState *state) {
     return;
   }
   apply_route_data(session, state, RouteData{});
-  session->route_loader->start(session->route_name, session->data_dir, session->dbc_override);
+  session->route_loader->start(session->route_name, session->data_dir, session->dbc_override, session->migrate);
   state->status_text = session->route_name.empty() ? "Ready" : "Loading route " + session->route_name;
 }
 

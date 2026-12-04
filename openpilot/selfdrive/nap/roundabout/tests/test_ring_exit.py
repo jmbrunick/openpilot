@@ -14,7 +14,7 @@ def _pt(north_m, east_m):
 def test_center_radius():
   center = ring_center_radius(RING)
   assert center is not None
-  la, lo, r = center
+  _la, _lo, r = center
   assert abs(r - R) < 0.5
 
 

@@ -6,11 +6,12 @@ it flags that in modelV2.meta.laneChangeSignalsRemaining (an otherwise
 unused countdown; no capnp change) and this prompt tells the driver why
 nothing is happening. Installed over the stock prompts by selfdrived.
 """
-from cereal import car, log
-import cereal.messaging as messaging
+from opendbc.car.structs import car
+from openpilot.cereal import log
+import openpilot.cereal.messaging as messaging
 from openpilot.selfdrive.controls.lib.lane_change_target import LANE_LINES_UNCLEAR_SIGNAL
 from openpilot.selfdrive.selfdrived.events import EVENTS, ET, Alert, AlertCallbackType, Priority
-from openpilot.system.hardware import HARDWARE
+from openpilot.common.hardware import HARDWARE
 
 AlertSize = log.SelfdriveState.AlertSize
 AlertStatus = log.SelfdriveState.AlertStatus

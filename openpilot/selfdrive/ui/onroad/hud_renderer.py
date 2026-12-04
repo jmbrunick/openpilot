@@ -1,10 +1,9 @@
 import time
 
-import pyray as rl
+import raylib_nb as rl
 from dataclasses import dataclass
 from openpilot.common.constants import CV
 from openpilot.selfdrive.controls.lib.gap_lock import gap_lock_hud_chip
-from openpilot.selfdrive.ui.onroad.exp_button import ExpButton
 from openpilot.selfdrive.ui.onroad.speed_sign_hud import SpeedSignHud
 from openpilot.selfdrive.ui.onroad.stoplight_chip import StoplightChip, chip_from_sm
 from openpilot.selfdrive.ui.onroad.limit_popup import MAP_SOURCE_TAGS
@@ -25,12 +24,9 @@ CRUISE_DISABLED_CHAR = '–'
 @dataclass(frozen=True)
 class UIConfig:
   header_height: int = 300
-  border_size: int = 30
-  button_size: int = 192
   set_speed_width_metric: int = 200
   set_speed_width_imperial: int = 172
   set_speed_height: int = 204
-  wheel_icon_size: int = 144
 
 
 @dataclass(frozen=True)
@@ -47,9 +43,6 @@ class Colors:
   DISENGAGED = rl.Color(145, 155, 149, 255)
   OVERRIDE = rl.Color(145, 155, 149, 255)  # Added
   ENGAGED = rl.Color(128, 216, 166, 255)
-  DISENGAGED_BG = rl.Color(0, 0, 0, 153)
-  OVERRIDE_BG = rl.Color(145, 155, 149, 204)
-  ENGAGED_BG = rl.Color(128, 216, 166, 204)
   GREY = rl.Color(166, 166, 166, 255)
   DARK_GREY = rl.Color(114, 114, 114, 255)
   BLACK_TRANSLUCENT = rl.Color(0, 0, 0, 166)
@@ -86,7 +79,6 @@ class HudRenderer(Widget):
     self._font_bold: rl.Font = gui_app.font(FontWeight.BOLD)
     self._font_medium: rl.Font = gui_app.font(FontWeight.MEDIUM)
 
-    self._exp_button: ExpButton = ExpButton(UI_CONFIG.button_size, UI_CONFIG.wheel_icon_size)
     self._speed_sign_hud = SpeedSignHud(tici=True)
     # PR #391: hold the LIMIT plate 2 s -> Tesla / OSM / arrows / Save / Clear / source popup.
     self._limit_popup = LimitPopupHud()
@@ -97,7 +89,7 @@ class HudRenderer(Widget):
   def _update_state(self) -> None:
     """Update HUD state based on car state and controls state."""
     sm = ui_state.sm
-    if sm.recv_frame["carState"] < ui_state.started_frame:
+    if not ui_state.received_since_started("carState"):
       self.is_cruise_set = False
       self.set_speed = SET_SPEED_NA
       self.speed = 0.0
@@ -106,13 +98,9 @@ class HudRenderer(Widget):
       return
     self.stoplight_chip = chip_from_sm(self._stoplight, sm, time.monotonic())
 
-    controls_state = sm['controlsState']
     car_state = sm['carState']
 
-    v_cruise_cluster = car_state.vCruiseCluster
-    self.set_speed = (
-      controls_state.deprecated.vCruise if v_cruise_cluster == 0.0 else v_cruise_cluster
-    )
+    self.set_speed = car_state.vCruiseCluster
     self.is_cruise_set = 0 < self.set_speed < SET_SPEED_NA
     self.is_cruise_available = self.set_speed != -1
 
@@ -136,7 +124,7 @@ class HudRenderer(Widget):
     self.map_osm_mph = 0
     if sm.valid.get("longitudinalPlan", False):
       self.gap_lock_chip = gap_lock_hud_chip(getattr(sm["longitudinalPlan"], "gapLockM", 0.0))
-    if "liveMapDataNAP" in sm.valid and sm.valid["liveMapDataNAP"]:
+    if sm.valid.get("liveMapDataNAP", False):
       md = sm["liveMapDataNAP"]
       if md.speedLimitValid and md.speedLimit > 0:
         self.map_speed_valid = True
@@ -174,15 +162,12 @@ class HudRenderer(Widget):
     self._limit_popup.set_inputs(sign, self.map_speed_limit, self.map_tesla_mph, self.map_osm_mph)
     self._limit_popup.render(rect)
 
-    button_x = rect.x + rect.width - UI_CONFIG.border_size - UI_CONFIG.button_size
-    button_y = rect.y + UI_CONFIG.border_size
-    self._exp_button.render(rl.Rectangle(button_x, button_y, UI_CONFIG.button_size, UI_CONFIG.button_size))
 
   def touch_on_hud_button(self, x: float, y: float) -> bool:
     return self._speed_sign_hud.owns_touch(x, y) or self._limit_popup.owns_touch(x, y)
 
   def user_interacting(self) -> bool:
-    return (self._exp_button.is_pressed or self._speed_sign_hud.is_pressed
+    return (self._speed_sign_hud.is_pressed
             or self._limit_popup.is_pressed or self._limit_popup.is_open)
 
   def _draw_set_speed(self, rect: rl.Rectangle) -> None:

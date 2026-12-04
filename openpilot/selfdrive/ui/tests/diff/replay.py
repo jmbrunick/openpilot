@@ -2,19 +2,19 @@
 import os
 import argparse
 import coverage
-import pyray as rl
+import raylib_nb as rl
 
 from tqdm import tqdm
 from typing import Literal
 from collections.abc import Callable
-from cereal.messaging import PubMaster
+from openpilot.cereal.messaging import PubMaster
 from openpilot.common.api import Api
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.selfdrive.ui.tests.diff.diff import DIFF_OUT_DIR
 from openpilot.system.updated.updated import parse_release_notes
-from openpilot.system.version import terms_version, training_version
+from openpilot.common.version import terms_version, training_version
 
 LayoutVariant = Literal["mici", "tizi"]
 
@@ -72,8 +72,7 @@ def run_replay(variant: LayoutVariant) -> None:
   send_fn: Callable | None = None
   frame = 0
   # Override raylib timing functions to return deterministic values based on frame count instead of real time
-  rl.get_frame_time = lambda: 1.0 / FPS
-  rl.get_time = lambda: frame / FPS
+  vars(rl).update(get_frame_time=lambda: 1.0 / FPS, get_time=lambda: frame / FPS)
 
   # Main loop to replay events and render frames
   with tqdm(total=script[-1][0] + 1, desc="Replaying", unit="frame", disable=bool(os.getenv("CI"))) as pbar:

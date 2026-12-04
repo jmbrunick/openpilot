@@ -83,7 +83,7 @@ def write_car_fingerprint_to_dbc_header(target, source, env):
 def generate_event_extractors(target, source, env):
   subprocess.check_call([
     "python3",
-    "tools/jotpluggler/generate_event_extractors.py",
+    "openpilot/tools/jotpluggler/generate_event_extractors.py",
     os.path.realpath(BASEDIR),
     str(target[0]),
   ])
@@ -93,18 +93,20 @@ generated_dbc_stamp = jot_env.Command(f"generated_dbcs/.stamp", [], materialize_
 car_fingerprint_to_dbc = jot_env.Command("car_fingerprint_to_dbc.h", [], write_car_fingerprint_to_dbc_header)
 event_extractors = jot_env.Command("generated_event_extractors.h", [
     "generate_event_extractors.py",
-    jot_env.Glob("#cereal/*.capnp"),
-    jot_env.Glob("#cereal/include/*.capnp"),
+    jot_env.Glob("#openpilot/cereal/*.capnp"),
+    jot_env.Glob("#openpilot/cereal/include/*.capnp"),
+    "#opendbc_repo/opendbc/car/car.capnp",
+    "#opendbc_repo/opendbc/car/include/c++.capnp",
   ],
   generate_event_extractors,
 )
 
 libs = [replay_lib, common, messaging, visionipc, cereal, File(f"{imgui.LIB_DIR}/libimgui.a"), File(f"{imgui.LIB_DIR}/libglfw3.a")] + \
-        ffmpeg_libs + ["bz2", "zstd", "m", "pthread", "usb-1.0"]
+        ffmpeg_libs + ["zstd", "m", "pthread", "usb-1.0"]
 if arch == "Darwin":
   jot_env["FRAMEWORKS"] = ["OpenGL", "Cocoa", "IOKit", "CoreFoundation", "CoreVideo", "CoreMedia", "VideoToolbox"]
 else:
-  libs += ["GL", "dl", "va", "va-drm", "drm"]
+  libs += ["GL", "dl"]
 
 program = jot_env.Program("jotpluggler", jot_env.Glob("*.cc"), LIBS=libs)
 jot_env.Depends(program, generated_dbc_stamp)

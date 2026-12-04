@@ -3,7 +3,7 @@
 import math
 from pathlib import Path
 
-from cereal import log
+from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.selfdrive.controls.lib.lat_low_visibility import (
   AUTHORITY_DOWN_PER_S,
@@ -436,12 +436,12 @@ def test_uncertain_path_one_second_after_a_turn_still_enters():
 
 
 def test_blinker_yield_and_low_speed_hold_the_timer_at_zero():
-  poor = dict(left=0.0, right=0.0, ystd=4.0, edges=NO_EDGES, chatter=CURV_JUMP)
+  poor = {"left": 0.0, "right": 0.0, "ystd": 4.0, "edges": NO_EDGES, "chatter": CURV_JUMP}
   for gate in (
-    dict(blinker=True, v_ego=_mph(30.0)),
-    dict(yielded=True, v_ego=_mph(30.0)),
-    dict(v_ego=_mph(17.0)),
-    dict(v_ego=_mph(20.0)),
+    {"blinker": True, "v_ego": _mph(30.0)},
+    {"yielded": True, "v_ego": _mph(30.0)},
+    {"v_ego": _mph(17.0)},
+    {"v_ego": _mph(20.0)},
   ):
     lv = LowVisibility()
     out = _step(lv, seconds=2.0, **poor, **gate)
@@ -675,7 +675,7 @@ ROUTE_17B_INTEG_4HZ = [
   127, 129, 129, 128, 129, 125, 123, 122, 120, 116, 113, 112, 107, 101, 96, 88, 82, 80, 78, 74,
   69, 65, 60, 55, 52, 49, 49, 48, 47, 45, 47, 47, 49, 50, 50, 50, 50, 50, 50, 46,
 ]
-CONFIDENT_17B = dict(ystd=0.16, edges=[0.3, 0.3], v_ego=_mph(45.0))
+CONFIDENT_17B = {"ystd": 0.16, "edges": [0.3, 0.3], "v_ego": _mph(45.0)}
 
 
 def _play_17b(lv, sun_fn):
@@ -742,7 +742,7 @@ def test_authority_tracks_uncertainty_and_never_zeroes():
 
 def test_prolonged_degrade_raises_a_distinct_louder_alert():
   lv = LowVisibility()
-  poor = dict(left=0.0, right=0.0, ystd=4.1, edges=NO_EDGES, chatter=CURV_JUMP, dt=0.05)
+  poor = {"left": 0.0, "right": 0.0, "ystd": 4.1, "edges": NO_EDGES, "chatter": CURV_JUMP, "dt": 0.05}
   _step(lv, seconds=PROLONGED_S - 1.0, **poor)
   assert lv.active and not lv.prolonged
   _step(lv, seconds=1.5, **poor)
