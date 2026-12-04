@@ -141,8 +141,9 @@ MUTATIONS_F = (
      b'    ET.WARNING: radar_prefer_fallback_warning_alert,\n    ET.NO_ENTRY: NoEntryAlert("Radar Sensor Dirty"),\n  },\n',
      "test_degraded_alert_is_a_warning_not_a_disable_or_no_entry"),
   _m("dirty-selfdrived-hard-event-changed", SELFDRIVED,
-     b"    elif self.sm['radarState'].radarErrors.radarUnavailableTemporary:\n      self.events.add(EventName.radarTempUnavailable)\n",
-     b"    elif self.sm['radarState'].radarErrors.radarUnavailableTemporary:\n      self.events.add(EventName.radarFault)\n",
+     # upstream 0.11.3 nests the radar checks under `if self.CP.openpilotLongitudinalControl:` (one more indent)
+     b"      elif self.sm['radarState'].radarErrors.radarUnavailableTemporary:\n        self.events.add(EventName.radarTempUnavailable)\n",
+     b"      elif self.sm['radarState'].radarErrors.radarUnavailableTemporary:\n        self.events.add(EventName.radarFault)\n",
      "test_selfdrived_wiring_is_unchanged_and_degrade_rides_the_fallback_event"),
   _m("dirty-param-key-default-off", "openpilot/common/nap_params_keys.h",
      b'{"NAPRadarIgnoreSensorDirty", {PERSISTENT, BOOL, "1"}}', b'{"NAPRadarIgnoreSensorDirty", {PERSISTENT, BOOL}}',
