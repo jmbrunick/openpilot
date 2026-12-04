@@ -119,6 +119,8 @@ procs = [
   # NAP stop verification: camera check on demand for the model-speed blend (Experimental Mode only;
   # it reads the camera only while the planner has a stop request up).
   PythonProcess("stopverifyd", "selfdrive.nap_stopverify.stopverifyd", and_(only_onroad, lambda s, p, cp: p.get_bool("ExperimentalMode")), optional=True),
+  # NAP stop-sign map: OSM + learned stop signs ahead for the blend's mapped-stop input (Experimental Mode only).
+  PythonProcess("stopmapd", "selfdrive.nap_stopmap.stopmapd", and_(only_onroad, lambda s, p, cp: p.get_bool("ExperimentalMode")), optional=True),
   PythonProcess("hardwared", "system.hardware.hardwared", always_run),
   PythonProcess("modem", "system.hardware.tici.modem", always_run, enabled=TICI),
   PythonProcess("tombstoned", "system.tombstoned", always_run, enabled=not PC),

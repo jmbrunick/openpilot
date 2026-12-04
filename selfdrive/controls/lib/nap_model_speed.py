@@ -110,6 +110,24 @@ UNCONFIRM_S = 1.0
 STOP_SHORT_M = 3.0
 FLOOR_BAND_MS = 0.25
 LOG_PERIOD_S = 0.5
+# Stop-sign regen profile (t1518u / t1519u). This car has no friction-brake path (the pedal
+# only spans regen .. accel; nap_conf REGEN_MAX -1.5 m/s^2), and regen fades at low speed
+# (delivered at a max-regen ask, Nov-Dec drives: ~-1.5 at 10-22 mph, -1.2 at 7-10, -0.7 at
+# 5-7, -0.3 at 2-4.5 mph). A stop sign (mapped, learned or camera) is approached on gentle,
+# jerk-limited regen down to HANDOFF_V, reached HANDOFF_M before the line; past that the
+# ceiling asks A_HANDOFF, regen gives what it can, and the existing max-regen prompt shows
+# while the driver brakes the rest. Red lights keep the stop profile above.
+A_REGEN_START = 0.5         # m/s^2 needed to reach the handoff: the map-only approach starts
+A_REGEN_LIMIT = 1.4         # m/s^2, hard cap when started late: inside nap_conf REGEN_MAX (1.5; not imported: capnp)
+JERK_REGEN = 0.5            # m/s^3
+HANDOFF_V = 3.4             # m/s (7.6 mph): regen still delivers ~1.1 m/s^2 here, fading below
+HANDOFF_M = 14.0            # m before the line
+A_HANDOFF = -1.3            # past the handoff (still all regen: the pedal cannot brake): regen fades below it,
+                            # the shortfall raises the existing max-regen prompt, the driver brakes the rest
+MAP_LEAD_RANGE_M = 600.0    # a trusted mapped stop may start the approach before the model's own intent ...
+MAP_LEAD_FLOOR_MPH = 12.0   # ... but alone slows the car no lower than this (the model's plan only shows a
+                            # stop point ~5 s out, so the verified profile takes over close in) ...
+MAP_LEAD_GIVEUP_S = 5.0     # ... and releases if the model shows no stop intent once the line is this close
 
 STATE_OFF = 0        # Experimental Mode off / not Pre-AP (never published by the planner as active)
 STATE_IDLE = 1       # watching, model not taking part
@@ -118,7 +136,7 @@ STATE_RELEASE = 3    # model released, ceiling ramping back up at the jerk limit
 STATE_BLOCKED = 4    # lead / roundabout / gas / long off: input ignored
 
 WHY = ("", "uncorr", "uncorr_hold", "curve", "limit_drop", "map_prepare", "map_prepare_hold",
-       "map_stop", "cam_stop", "stopped", "release", "prepare", "prepare_hold", "rejected")
+       "map_stop", "cam_stop", "stopped", "release", "prepare", "prepare_hold", "rejected", "map_approach", "handoff")
 WHY_CODE = {w: i for i, w in enumerate(WHY)}
 
 IND_NONE = 0
@@ -164,6 +182,7 @@ class BlendInputs:
   ans_green_seen: bool = False
   ans_stop_sign: bool = False
   ans_sign_dist: float = -1.0    # m, camera stop sign distance, -1 none
+  map_lead: bool = False         # the mapped stop is trusted to start the regen approach before the model's intent
 
 
 @dataclass
@@ -204,6 +223,18 @@ def plan_stop_distance(v_ego: float, t_plan, v_plan) -> float:
   return math.inf
 
 
+def regen_stop_target(v: float, d_line: float) -> float:
+  """Stop-sign ceiling: the constant decel that reaches HANDOFF_V at HANDOFF_M before the line.
+
+  Started in time (the map-led approach starts at A_REGEN_START) it stays near 0.5-0.6 m/s^2; a
+  late start may use up to A_REGEN_LIMIT, still regen. A_HANDOFF once there (regen does what it
+  can, the driver finishes)."""
+  d_h = d_line - HANDOFF_M
+  if v <= HANDOFF_V or not math.isfinite(d_h) or d_h <= 0.5:
+    return A_HANDOFF
+  return -min((v * v - HANDOFF_V * HANDOFF_V) / (2.0 * d_h), A_REGEN_LIMIT)
+
+
 def stop_point_matches(stop_d: float, node_d: float | None) -> bool:
   if node_d is None or not math.isfinite(stop_d) or not math.isfinite(node_d):
     return False
@@ -230,6 +261,7 @@ class ModelSpeedBlend:
     self.stop_d_line = math.inf
     self.unconfirmed_t = 0.0
     self.stop_kind: str | None = None
+    self.ml_on = False
     self.last = BlendOutput(state=STATE_IDLE)
     self._primed = False
     self._end_episode()
@@ -324,6 +356,21 @@ class ModelSpeedBlend:
       return None
     return 0.0
 
+  def _map_lead_target(self, x: BlendInputs, v: float, nd: float | None, intent: bool) -> float | None:
+    usable = (bool(x.map_lead) and x.node_kind == NODE_STOP and nd is not None and math.isfinite(nd)
+              and not (self.stopping or self.stopped) and self.v_state != VERIFY_REJECTED)
+    d_line = (nd - STOPLINE_M) if (usable and nd is not None) else math.nan
+    no_intent_close = d_line < v * MAP_LEAD_GIVEUP_S and not intent
+    if not usable or not (0.0 <= d_line <= MAP_LEAD_RANGE_M) or no_intent_close:
+      self.ml_on = False
+      return None
+    a = regen_stop_target(v, d_line)
+    if not self.ml_on:
+      if -a < A_REGEN_START:
+        return None
+      self.ml_on = True
+    return self._floored(a, v, MAP_LEAD_FLOOR_MPH * MPH)
+
   def step(self, x: BlendInputs) -> BlendOutput:
     dt = max(0.0, float(x.dt))
     v = max(0.0, float(x.v_ego))
@@ -400,12 +447,19 @@ class ModelSpeedBlend:
           self.stop_d_line = max(self.stop_d_line - v * dt, 0.0)
         # Aim a few metres short of the line: the jerk-limited ramp lags the profile, and the
         # remaining-distance law needs margin near the end instead of a floor that under-brakes.
-        a_line = -v * v / (2.0 * max(self.stop_d_line - STOP_SHORT_M, 1.0))
-        if v < STOP_CREEP_MS:
-          a_line = min(a_line, A_STOP_CREEP)  # finish the stop instead of creeping up to the line
-        target = max(a_line, A_STOP) if not self.stopped else A_STOP
-        jerk = JERK_STOP
-        why = "stopped" if self.stopped else ("map_stop" if self.v_state == VERIFY_MAP else "cam_stop")
+        if self.stop_kind == NODE_STOP:
+          # Stop sign: regen only, down to the handoff speed short of the line (see HANDOFF_V).
+          target = regen_stop_target(v, self.stop_d_line)
+          jerk = JERK_REGEN
+          handoff = target == A_HANDOFF
+        else:
+          a_line = -v * v / (2.0 * max(self.stop_d_line - STOP_SHORT_M, 1.0))
+          if v < STOP_CREEP_MS:
+            a_line = min(a_line, A_STOP_CREEP)  # finish the stop instead of creeping up to the line
+          target = max(a_line, A_STOP) if not self.stopped else A_STOP
+          jerk = JERK_STOP
+          handoff = False
+        why = "stopped" if self.stopped else ("handoff" if handoff else ("map_stop" if self.v_state == VERIFY_MAP else "cam_stop"))
         if v < STANDSTILL_MS:
           self.stopped = True
           why = "stopped"
@@ -428,6 +482,14 @@ class ModelSpeedBlend:
         why = "uncorr" if (target is not None and target < 0.0) else "uncorr_hold"
       if target is not None:
         target = min(float(target), 0.0)  # the model never adds positive accel
+
+    # Map-led approach: a trusted mapped stop sign starts the gentle regen profile before the model's
+    # own stop intent appears (at 45 mph the model's 10 s horizon is too late for regen-only).
+    # Alone it slows the car no lower than MAP_LEAD_FLOOR_MPH; the stop itself still needs the
+    # model's intent to verify against the map (or the camera), and it releases if the model shows no stop intent within MAP_LEAD_GIVEUP_S.
+    ml = self._map_lead_target(x, v, nd, intent)
+    if ml is not None and (target is None or ml < target):
+      target, why, jerk = ml, "map_approach", JERK_REGEN
 
     a_cmd = float(x.a_cmd)
     if target is not None:
@@ -474,7 +536,7 @@ def format_log_line(t: float, x: BlendInputs, out: BlendOutput, a_final: float, 
     "int": int(bool(e.get("intent"))), "vmin": _r(e.get("vmin")), "sd": _r(e.get("sd"), 1),
     "nk": x.node_kind or "", "nd": _r(x.node_dist, 1), "cons": _r(e.get("cons_t")), "stp": _r(e.get("stop_t")),
     "cv": int(bool(x.curve)), "ld": int(bool(x.limit_drop)), "blk": x.blocked,
-    "vr": int(out.verify_req), "vs": int(out.verify_state), "vw": out.verify_why, "vt": _r(e.get("vt"), 1),
+    "vr": int(out.verify_req), "vs": int(out.verify_state), "vw": out.verify_why, "vt": _r(e.get("vt"), 1), "ml": int(bool(x.map_lead)),
     "dl": _r(e.get("dl"), 1), "ar": int(x.ans_req), "aa": _r(x.ans_age, 2), "al": int(x.ans_light),
     "ad": _r(x.ans_light_dist, 1), "ag": int(bool(x.ans_green_seen)), "as": int(bool(x.ans_stop_sign)), "sgd": _r(x.ans_sign_dist, 1),
     "vp": [_r(vv, 1) for vv in list(x.v_plan)[::4]],
