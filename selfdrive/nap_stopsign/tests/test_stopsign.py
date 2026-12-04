@@ -76,7 +76,8 @@ def sign_frame(kind="stop", d=30.0, lateral=4.0, height=2.3, planes=None):
 
 
 def found(planes, path=None):
-  return SS.find_stop_signs(*planes, CAM, VIEW, path or straight())
+  y, u, v = planes
+  return SS.find_stop_signs(y, u, v, CAM, VIEW, path or straight())
 
 
 @pytest.mark.parametrize("d", [12.0, 25.0, 45.0, 70.0])
@@ -104,10 +105,10 @@ def test_look_alikes_are_rejected(kind):
 
 def test_guard_reasons():
   planes = sign_frame("ahead", d=25.0)
-  got = SS.find_stop_signs(*planes, CAM, VIEW, straight(), debug=True)
+  got = SS.find_stop_signs(planes[0], planes[1], planes[2], CAM, VIEW, straight(), debug=True)
   assert got and got[0].why == "yellow_surround"
   planes = sign_frame("glow", d=25.0)
-  got = SS.find_stop_signs(*planes, CAM, VIEW, straight(), debug=True)
+  got = SS.find_stop_signs(planes[0], planes[1], planes[2], CAM, VIEW, straight(), debug=True)
   assert got and got[0].why in ("lamp_glow", "red_surround")
 
 

@@ -65,7 +65,7 @@ def scan(fc, model, calib, idx_mono, crops, tag):
     if path is None:
       path = PR.straight_path()
     t0 = time.monotonic()
-    signs = SS.find_stop_signs(*planes, cam, view, path, debug=DEBUG)
+    signs = SS.find_stop_signs(planes[0], planes[1], planes[2], cam, view, path, debug=DEBUG)
     gain = SS.chroma_gain(planes[1], planes[2], planes[0]) if (DEBUG and signs) else None
     ms = (time.monotonic() - t0) * 1e3
     det = []

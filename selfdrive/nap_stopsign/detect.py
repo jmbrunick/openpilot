@@ -152,7 +152,7 @@ def _boxes(on: np.ndarray) -> list[tuple[int, int, int, int]]:
       boxes[k] = [r, r + 1, s, e]
     else:
       b[0], b[1], b[2], b[3] = min(b[0], r), max(b[1], r + 1), min(b[2], s), max(b[3], e)
-  return [tuple(b) for b in boxes.values()]
+  return [(b[0], b[1], b[2], b[3]) for b in boxes.values()]
 
 
 def shape_score(sub: np.ndarray, y_sub: np.ndarray, u_sub: np.ndarray, v_sub: np.ndarray) -> tuple[float, float] | None:
