@@ -12,11 +12,19 @@ Import('env', 'arch', 'common', 'messaging', 'visionipc', 'cereal', 'replay_lib'
 opendbc_path = '-DOPENDBC_FILE_PATH=\'"%s"\'' % (env.Dir("../../../opendbc_repo/opendbc/dbc").abspath)
 
 dbc_dir = Path(env.Dir("#opendbc_repo/opendbc/dbc").abspath)
+# Tesla radar DBCs are already declared on the root SConstruct so they
+# exist on --minimal device builds. A second Command for the same
+# targets makes scons fail with "Multiple ways to build the same target".
+tesla_radar_dbcs = {
+  "tesla_radar_bosch_generated",
+  "tesla_radar_continental_generated",
+}
 generated_dbcs = env.Command(
-  [str(dbc_dir / (name + '.dbc')) for name in sorted(generate_all())],
+  [str(dbc_dir / (name + '.dbc')) for name in sorted(generate_all()) if name not in tesla_radar_dbcs],
   sorted(str(path) for path in (dbc_dir / 'generator').rglob('*') if path.suffix in ('.py', '.dbc')),
   'python3 -m opendbc.dbc.generator.generator',
 )
+generated_dbcs += env.Alias('opendbc_generated_dbcs')
 
 # embed the bootstrap icons SVG into the binary
 def build_bootstrap_icons_src(target, source, env):
