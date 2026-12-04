@@ -154,7 +154,9 @@ jobs:
       with:
         timeout_minutes: 2
         max_attempts: 3
-        command: git config lfs.url "$OPENPILOT_LFS_URL" && git lfs pull
+        # comma's LFS client reads the commaai/openpilot-lfs bucket, which holds every LFS object this
+        # branch references (the fork's GitHub LFS store only has older nap-alpha objects and 404s)
+        command: ./lfs.py pull
     - name: Build devel
       timeout-minutes: 1
       run: TARGET_DIR=$STRIPPED_DIR tools/release/build_stripped.sh

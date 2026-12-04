@@ -23,11 +23,16 @@ def normalized_lines(block: str) -> set[str]:
   return {line.strip().removesuffix("\\").rstrip() for line in block.splitlines()}
 
 
-def test_nap_ci_uses_fork_lfs_storage():
+def test_build_release_pulls_lfs_from_comma_bucket():
+  # ev-alpha adds no new LFS objects: every pointer resolves in comma's commaai/openpilot-lfs bucket, which
+  # `./lfs.py pull` reads. The fork's GitHub LFS store only has older nap-alpha objects, so pointing
+  # build release at it 404s.
   workflow = WORKFLOW_PATH.read_text()
+  build_release = indented_block(workflow, "  build_release:")
 
-  assert "OPENPILOT_LFS_URL: https://github.com/${{ github.repository }}.git/info/lfs" in normalized_lines(workflow)
-  assert 'command: git config lfs.url "$OPENPILOT_LFS_URL" && git lfs pull' in normalized_lines(workflow)
+  assert "command: ./lfs.py pull" in normalized_lines(build_release)
+  assert "git lfs pull" not in build_release
+  assert "git config lfs.url" not in build_release
 
 
 def test_nap_branches_run_on_push():
