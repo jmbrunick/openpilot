@@ -86,7 +86,7 @@ Pre-AP `TurnIndLvr_Stat` is only IDLE / LEFT / RIGHT / SNA — no tip vs latch b
 
 ## Driver monitoring (Vision Check)
 
-Stock DM timers stay **3 / 5 / 11 s**. Triple-tap **NAP** (1.0 s window; not under Driving Mannerisms) has **Force Offroad**, **Vision Check**, and **Cone line log**. Vision Check (`NAPVisionCheck`) defaults **On**. Cadence: drain **past 1.0 s**, then fire uniform in **(1.0 s, 3.0 s]**, and hold until awareness recovers to full. It treats you as looking on the distraction / look-away path (no-face / uncertain / phone / pose / eye) so those alerts do not escalate. Looking-away alerts also pause strictly below 2 mph (fixed rule, no toggle); sleep detection keeps comma's own ~6 mph / 10 km/h gate. Hard cancels (hands-on ≥ 2, stalk, door, reverse) are unchanged. See [engagement.md](engagement.md#driver-monitoring-vision-check).
+Stock DM timers stay **3 / 5 / 11 s**. Triple-tap **NAP** (1.0 s window; not under Driving Mannerisms) has **Force Offroad**, **Vision Check**, and **Cone line log**. Vision Check (`NAPVisionCheck`) defaults **On**. Cadence: drain **past 1.0 s**, then fire uniform in **(1.0 s, 3.0 s]**, and hold until awareness recovers to full. It treats you as looking on the distraction / look-away path (no-face / uncertain / phone / pose / eye) so those alerts do not escalate. Sleep detection stays as comma ships it: sleep warnings still fire. Hard cancels (hands-on ≥ 2, stalk, door, reverse) are unchanged. See [engagement.md](engagement.md#driver-monitoring-vision-check).
 
 ## OSM map speed (MAX)
 

@@ -217,8 +217,6 @@ Sleep detection stays exactly as comma ships it: `driverState.sleepProb`, the al
 
 A saved `NAPDmSimulateLooking` value from older nap-alpha builds is copied once to `NAPVisionCheck` at boot, then the old key is dropped.
 
-Looking-away / distraction / eyes-off-road alerts also pause strictly below **2 mph** (and at standstill), as a fixed rule with no toggle. That replaces comma's current ~10 km/h low-speed exemption for those alerts only, so creeping at a light does not nag. Above 2 mph the stock 3 / 5 / 11 s timers apply, including in the 2 mph–10 km/h band. Sleep detection keeps comma's own ~6 mph / 10 km/h gate. See `selfdrive/monitoring/nap_lookaway_gate.py`.
-
 ## Where to look
 
 - `opendbc_repo/opendbc/car/tesla/preap/engagement.py` — stalk FSM

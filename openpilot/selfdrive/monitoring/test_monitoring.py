@@ -6,7 +6,6 @@ from openpilot.cereal import log
 from openpilot.common.realtime import DT_DMON
 from openpilot.selfdrive.monitoring.policy import AlwaysOnSleepFilter, DriverMonitoring, DRIVER_MONITOR_SETTINGS
 from openpilot.selfdrive.monitoring.nap_vision_check import bind_vision_check
-from openpilot.selfdrive.monitoring.nap_lookaway_gate import bind_lookaway_gate
 
 EventName = log.OnroadEvent.EventName
 dm_settings = DRIVER_MONITOR_SETTINGS()
@@ -56,10 +55,8 @@ always_false = [False] * int(TEST_TIMESPAN / DT_DMON)
 class TestMonitoring(OpenpilotTestCase):
   def _run_seq(self, msgs, interaction, engaged, lowspeed):
     DM = DriverMonitoring()
-    # Stock tests measure comma's DM. NAP Vision Check and the 2 mph
-    # look-away gate are covered in their own tests.
+    # Stock tests measure comma's DM. Vision Check is covered in test_nap_vision_check.
     bind_vision_check(DM, enabled=False)
-    bind_lookaway_gate(DM, enabled=False)
     alert_lvls = []
     self.sleep_alert_frames = []
     for idx in range(len(msgs)):

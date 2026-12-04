@@ -16,17 +16,13 @@ dm_settings = DRIVER_MONITOR_SETTINGS()
 DISTRACTED_SECONDS_TO_RED = dm_settings._VISION_POLICY_ALERT_3_TIMEOUT + 1
 
 
-# Above the 2 mph look-away gate so Vision Check tests are not masked by it.
-TEST_MOVING_MS = 5.0
-
-
-def _run(msgs, interaction, engaged, lowspeed, *, enabled, rng_seed=0, car_speed=TEST_MOVING_MS):
+def _run(msgs, interaction, engaged, lowspeed, *, enabled, rng_seed=0):
   DM = DriverMonitoring()
   bind_vision_check(DM, enabled=enabled, rng_seed=rng_seed)
   alert_lvls = []
   sleep_alert_frames = []
   for idx in range(len(msgs)):
-    DM._update_states(msgs[idx], [0, 0, 0], car_speed, engaged[idx], lowspeed[idx])
+    DM._update_states(msgs[idx], [0, 0, 0], 0, engaged[idx], lowspeed[idx])
     DM._update_events(interaction[idx], engaged[idx], lowspeed[idx], 0)
     alert_lvls.append(DM.alert_level)
     if DM.always_on_sleep_filter.warning:
