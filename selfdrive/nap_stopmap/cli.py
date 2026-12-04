@@ -2,7 +2,7 @@
 """Stop-sign map CLI.
 
   python -m openpilot.selfdrive.nap_stopmap.cli status         seed / learned counts, file paths
-  python -m openpilot.selfdrive.nap_stopmap.cli learned        list learned stops (active marked *)
+  python -m openpilot.selfdrive.nap_stopmap.cli learned        list learned stops (* active camera, else candidate)
   python -m openpilot.selfdrive.nap_stopmap.cli clear-learned  delete every learned stop (seed untouched)
 """
 from __future__ import annotations
@@ -21,11 +21,14 @@ def main(argv: list[str], path: str = LEARNED_PATH) -> int:
   if cmd == "status":
     print(f"seed: {len(load_seed())} approaches from {len(seed_files())} files (OSM highway=stop, (c) OpenStreetMap contributors)")
     act = sum(1 for s in store.items if s.active)
-    print(f"learned: {len(store.items)} ({act} active) in {path}")
+    cand = len(store.items) - act
+    print(f"learned: {len(store.items)} ({act} active, {cand} candidate{'s' if cand != 1 else ''}) in {path}")
     return 0
   if cmd == "learned":
     for s in sorted(store.items, key=lambda x: -x.last_t):
-      print(f"{'*' if s.active else ' '} {KIND.get(s.kind, s.kind):6s} {s.lat:.6f},{s.lon:.6f} brg {s.bearing:5.1f} " +
+      role = "active" if s.active else "candidate"
+      mark = "*" if s.active else " "
+      print(f"{mark} {role:9s} {KIND.get(s.kind, s.kind):6s} {s.lat:.6f},{s.lon:.6f} brg {s.bearing:5.1f} " +
             f"hits {s.hits} drives {len(set(s.drives))}")
     if not store.items:
       print("no learned stops")

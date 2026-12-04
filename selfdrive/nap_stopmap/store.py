@@ -28,8 +28,8 @@ MAX_LEARNED = 2000
 
 SRC_NONE = 0
 SRC_OSM = 1
-SRC_CAM = 2                 # learned: a day camera confirmation where the car then stopped
-SRC_INTENT = 3              # learned: the model's stop intent where the car stopped, 2+ drives
+SRC_CAM = 2                 # learned: a camera confirmation (day or night) where the car then stopped; active
+SRC_INTENT = 3              # learned: model-only stop (log-only candidate until a camera confirmation)
 
 TRUST_LEAD = 1              # good enough to start the regen approach before the model's own stop intent:
 LEAD_REACH_M = 250.0        # within lead_reach(v) (this, longer at speed so a regen-only approach can start
@@ -42,7 +42,6 @@ LEAD_REACH_A = 0.45         # m/s^2: reach = the distance to slow from v at abou
 LEAD_REACH_PAD_M = 40.0
 
 LEARNED_PATH = "/data/media/0/nap/stop_signs_learned.json"
-INTENT_MIN_DRIVES = 2
 
 
 def lead_reach(v: float) -> float:
@@ -78,9 +77,8 @@ class Learned:
 
   @property
   def active(self) -> bool:
-    if self.kind == SRC_CAM:
-      return self.hits >= 1
-    return len(set(self.drives)) >= INTENT_MIN_DRIVES
+    """The planner only uses a camera-confirmed stop (day or night). Model-only stays a candidate."""
+    return self.kind == SRC_CAM and self.hits >= 1
 
   def to_json(self) -> dict:
     return {"lat": round(self.lat, 6), "lon": round(self.lon, 6), "brg": round(self.bearing, 1), "kind": self.kind,
@@ -169,14 +167,16 @@ class LearnedStore:
 
   def add(self, lat: float, lon: float, brg: float, kind: int, drive: str, now: float | None = None) -> Learned:
     now = time.time() if now is None else now  # noqa: TID251  wall clock: last_t persists across boots
-    s = self.near(lat, lon, brg, kind)
+    s = self.near(lat, lon, brg)  # any kind: a camera confirmation promotes a model-only candidate
     if s is None:
       s = Learned(lat, lon, brg % 360.0, kind)
       self.items.append(s)
       if len(self.items) > MAX_LEARNED:
         self.items.sort(key=lambda x: x.last_t)
         del self.items[0]
-    else:
+    elif kind == SRC_CAM:
+      s.lat, s.lon, s.kind = lat, lon, SRC_CAM  # the camera line is the better position
+    elif s.kind != SRC_CAM:
       k = s.hits + 1
       s.lat += (lat - s.lat) / k
       s.lon += (lon - s.lon) / k

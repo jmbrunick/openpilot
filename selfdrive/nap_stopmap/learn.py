@@ -4,17 +4,18 @@ Two ways a stop gets into the learned file, both only where the car itself then
 came to a stop (the driver finishes every stop on this car):
 
 - SRC_CAM: stopverifyd's camera confirmed a stop sign (source 1) during a stop
-  request. The sign is placed at the confirmation point + its distance along the
-  heading; the car must then get below STOP_V within CAM_STOP_M of that line. One
-  such stop makes it active (the camera finder had no false confirmation in replay).
+  request, day or night. The sign is placed at the confirmation point + its
+  distance along the heading; the car must then get below CAM_STOP_V within
+  CAM_STOP_M of that line. One such confirmation makes it active (the planner
+  may use it). There is no daylight gate: any camera confirmation counts.
 - SRC_INTENT: the model's stop request where the car came to a standstill with no
-  light seen, no lead in front and a real approach speed beforehand. Active only
-  after INTENT_MIN_DRIVES separate drives stopped at the same spot on the same
-  approach. A phantom slowdown is not learned because nothing is learned without a
-  standstill, and one drive is never enough.
+  light seen, no lead in front and a real approach speed beforehand. These stay
+  log-only candidates (no planner effect) until a camera confirmation at the
+  same spot promotes them to SRC_CAM. A phantom slowdown is not recorded
+  because nothing is written without a standstill.
 
-Nothing is learned without a good GPS fix and heading, or when a seed / learned stop
-already covers the spot.
+Nothing is learned without a good GPS fix and heading. An intent is also skipped
+when a seed or already-active learned stop covers the spot.
 """
 from __future__ import annotations
 

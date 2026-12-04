@@ -139,18 +139,18 @@ def test_learned_store_merge_active_rules_and_persistence(tmp_path):
   st = LearnedStore(p)
   la, lo = at(100.0)
   a = st.add(la, lo, 0.0, SRC_INTENT, "drive1", now=1.0)
-  assert not a.active                                         # one drive: not yet
-  b = st.add(*at(108.0), 0.0, SRC_INTENT, "drive1", now=2.0)  # same drive again: still one drive
+  assert not a.active                                         # model-only is never active
+  b = st.add(*at(108.0), 0.0, SRC_INTENT, "drive1", now=2.0)  # same drive again
   assert b is a and not a.active and a.hits == 2
   st.add(*at(104.0), 2.0, SRC_INTENT, "drive2", now=3.0)
-  assert a.active and len(st.items) == 1
+  assert not a.active and len(st.items) == 1                  # two drives still a candidate
   c = st.add(*at(500.0), 0.0, SRC_CAM, "drive1", now=4.0)
   assert c.active                                             # a camera confirmation counts at once
   st.add(*at(100.0), 180.0, SRC_INTENT, "drive3")             # the opposite approach is another stop
   assert len(st.items) == 3
   assert st.save()
   st2 = LearnedStore(p)
-  assert len(st2.items) == 3 and sum(s.active for s in st2.items) == 2
+  assert len(st2.items) == 3 and sum(s.active for s in st2.items) == 1
   # someone else clears the file: refresh sees it
   other = LearnedStore(p)
   assert other.clear() == 3 and other.save()
@@ -158,14 +158,44 @@ def test_learned_store_merge_active_rules_and_persistence(tmp_path):
   assert st2.refresh() and st2.items == []
 
 
-def test_learned_active_stops_match_and_lead(tmp_path):
+def test_camera_confirmation_promotes_an_intent_candidate(tmp_path):
   st = LearnedStore(str(tmp_path / "l.json"))
-  for d in ("d1", "d2"):
+  for d, t in (("d1", 1.0), ("d2", 2.0)):
+    st.add(*at(200.0), 0.0, SRC_INTENT, d, now=t)
+  assert len(st.items) == 1 and not st.items[0].active
+  cam = st.add(*at(205.0), 1.0, SRC_CAM, "d3", now=3.0)
+  assert cam is st.items[0] and cam.kind == SRC_CAM and cam.active
+  assert len(st.items) == 1 and cam.hits == 3 and set(cam.drives) == {"d1", "d2", "d3"}
+  f = (cam.lat - LAT0) * MY
+  assert abs(f - 205.0) < 1.5                                 # the camera line replaces the intent mean
+
+
+def test_model_only_candidate_never_matches_or_leads(tmp_path):
+  """A model-only spot, even after several drives, is log-only: no planner match, no early slowdown."""
+  st = LearnedStore(str(tmp_path / "l.json"))
+  for d in ("d1", "d2", "d3"):
     st.add(*at(200.0), 0.0, SRC_INTENT, d)
-  st.add(*at(60.0), 0.0, SRC_INTENT, "d1")   # one drive only: inactive, ignored
+  assert smap([], tmp_path, learned=st).ahead(LAT0, LON0, 0.0) is None
+
+
+def test_camera_confirmed_learned_stop_matches_and_leads(tmp_path):
+  st = LearnedStore(str(tmp_path / "l.json"))
+  st.add(*at(200.0), 0.0, SRC_CAM, "d1")
+  st.add(*at(60.0), 0.0, SRC_INTENT, "d1")                    # a model-only candidate is ignored
   m = smap([], tmp_path, learned=st).ahead(LAT0, LON0, 0.0)
-  assert m is not None and m.source == SRC_INTENT and m.dist_m == pytest.approx(200.0, abs=1.5)
+  assert m is not None and m.source == SRC_CAM and m.dist_m == pytest.approx(200.0, abs=1.5)
   assert m.trust == TRUST_LEAD
+
+
+def test_old_two_drive_intent_file_is_no_longer_active(tmp_path):
+  """A file written under the old 2-drive activation rule stays a candidate until a camera hit."""
+  p = tmp_path / "l.json"
+  p.write_text(json.dumps({"version": 1, "stops": [
+    {"lat": LAT0 + 200 / MY, "lon": LON0, "brg": 0.0, "kind": SRC_INTENT,
+     "drives": ["d1", "d2"], "hits": 2, "t": 1.0}]}))
+  st = LearnedStore(str(p))
+  assert len(st.items) == 1 and not st.items[0].active
+  assert smap([], tmp_path, learned=st).ahead(LAT0, LON0, 0.0) is None
 
 
 def test_corrupt_learned_file_is_empty_not_a_crash(tmp_path):
@@ -199,16 +229,41 @@ def test_camera_confirmed_stop_is_learned_at_once(tmp_path):
   s = m.learned.items[0]
   f = (s.lat - LAT0) * MY
   assert abs(f - 102.0) < 4.0
+  # that active learned stop is what the planner would use (early regen when trusted)
+  hit = smap([], tmp_path, learned=m.learned).ahead(LAT0, LON0, 0.0)
+  assert hit is not None and hit.source == SRC_CAM and hit.trust == TRUST_LEAD
 
 
-def test_model_intent_needs_two_drives(tmp_path):
+def test_night_camera_confirmation_is_learned_the_same(tmp_path):
+  """Any camera confirmation counts: learning has no daylight gate (night is a little less common)."""
+  m = smap([], tmp_path)
+  _drive(StopLearner(m, "night1"), cam=True)
+  assert m.learned.items[0].active and m.learned.items[0].kind == SRC_CAM
+  assert smap([], tmp_path, learned=m.learned).ahead(LAT0, LON0, 0.0) is not None
+
+
+def test_model_intent_is_log_only_even_after_two_drives(tmp_path):
   m = smap([], tmp_path)
   _drive(StopLearner(m, "d1"))
   assert len(m.learned.items) == 1 and not m.learned.items[0].active
   _drive(StopLearner(m, "d1"), t0=500.0)
   assert not m.learned.items[0].active
   _drive(StopLearner(m, "d2"), t0=1000.0)
-  assert len(m.learned.items) == 1 and m.learned.items[0].active and m.learned.items[0].kind == SRC_INTENT
+  assert len(m.learned.items) == 1 and m.learned.items[0].kind == SRC_INTENT
+  assert not m.learned.items[0].active
+  assert smap([], tmp_path, learned=m.learned).ahead(LAT0, LON0, 0.0) is None
+
+
+def test_camera_promotes_a_logged_intent_and_then_it_leads(tmp_path):
+  m = smap([], tmp_path)
+  for d, t0 in (("d1", 0.0), ("d2", 500.0)):
+    _drive(StopLearner(m, d), t0=t0)
+  assert not m.learned.items[0].active
+  _drive(StopLearner(m, "d3"), cam=True, t0=1000.0)
+  s = m.learned.items[0]
+  assert len(m.learned.items) == 1 and s.kind == SRC_CAM and s.active
+  hit = smap([], tmp_path, learned=m.learned).ahead(LAT0, LON0, 0.0)
+  assert hit is not None and hit.source == SRC_CAM and hit.trust == TRUST_LEAD
 
 
 @pytest.mark.parametrize("kw", [{"light": True}, {"lead": True}, {"stop": False}])
@@ -237,10 +292,10 @@ def test_cli_status_learned_and_clear(tmp_path, capsys):
   st.save()
   assert cli.main(["status"], path=p) == 0
   out = capsys.readouterr().out
-  assert "seed:" in out and "learned: 2 (1 active)" in out
+  assert "seed:" in out and "learned: 2 (1 active, 1 candidate)" in out
   assert cli.main(["learned"], path=p) == 0
   out = capsys.readouterr().out
-  assert out.count("\n") == 2 and "* camera" in out and "  intent" in out
+  assert out.count("\n") == 2 and "* active    camera" in out and "  candidate intent" in out
   assert cli.main(["clear-learned"], path=p) == 0
   assert "cleared 2" in capsys.readouterr().out
   with open(p) as fh:
