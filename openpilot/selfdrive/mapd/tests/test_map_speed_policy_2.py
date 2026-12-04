@@ -606,11 +606,11 @@ def test_driving_mannerisms_submenu_wires_params():
   defaults = (root / "selfdrive/ui/layouts/settings/nap_content.py").read_text()
   assert "def apply_nap_factory_defaults" in defaults
   assert "apply_nap_factory_defaults(self._params)" in nap
-  assert "put_bool(NAP_DM_SIMULATE_LOOKING, True)" in defaults
-  assert "put_bool(NAP_DM_FALSE_ALERT_IGNORE, False)" in defaults
+  # DM toggles were removed with the upstream DM (settings audit).
+  assert "NAP_DM_SIMULATE_LOOKING" not in defaults
   keys = params_keys_text(root)
-  assert "NAPDmSimulateLooking" in keys
-  assert "NAPDmFalseAlertIgnore" in keys
+  assert "NAPDmSimulateLooking" not in keys
+  assert "NAPDmFalseAlertIgnore" not in keys
   assert "DrivingMannerismsLayoutMici" in nap_mici
   assert "driving mannerisms" in nap_mici
   # Map Speed Limit submenu must stay on the main NAP list.

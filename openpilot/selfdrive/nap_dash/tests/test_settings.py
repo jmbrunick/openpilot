@@ -76,16 +76,6 @@ def test_onroad_and_engaged_locks():
   assert parked.bools["IsMetric"] is True
 
 
-def test_simulate_look_and_false_alert_are_exclusive():
-  params = FakeParams(bools={"NAPDmSimulateLooking": True, "NAPDmFalseAlertIgnore": False})
-  snap = write_setting(params, "NAPDmFalseAlertIgnore", True)
-  assert snap["values"]["NAPDmFalseAlertIgnore"] is True
-  assert snap["values"]["NAPDmSimulateLooking"] is False
-  snap = write_setting(params, "NAPDmSimulateLooking", True)
-  assert snap["values"]["NAPDmSimulateLooking"] is True
-  assert snap["values"]["NAPDmFalseAlertIgnore"] is False
-
-
 def test_map_speed_choice_rejects_unknown_value():
   params = FakeParams()
   snap = write_setting(params, "NAPMapSpeedMode", 3)

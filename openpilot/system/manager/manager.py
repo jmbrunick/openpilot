@@ -17,7 +17,7 @@ from openpilot.system.manager.process import ensure_running
 from openpilot.system.manager.process_config import managed_processes
 from openpilot.system.athena.registration import register, UNREGISTERED_DONGLE_ID
 from openpilot.common.swaglog import cloudlog, add_file_handler
-from openpilot.common.version import get_build_metadata, terms_version, training_version
+from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware.hw import Paths
 
 
@@ -27,6 +27,10 @@ def manager_init() -> None:
   build_metadata = get_build_metadata()
 
   params = Params()
+  # NAP settings migration: this first clear_all also unlinks every saved
+  # param whose key is no longer declared (e.g. NAPDmSimulateLooking,
+  # NAPDmFalseAlertIgnore, ExperimentalMode, TermsVersion, IsOnroad), so
+  # old saved values from nap-alpha are dropped here and cannot break boot.
   params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
   params.clear_all(ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION)
   params.clear_all(ParamKeyFlag.CLEAR_ON_OFFROAD_TRANSITION)
@@ -57,8 +61,6 @@ def manager_init() -> None:
   # set params
   serial = HARDWARE.get_serial()
   params.put("Version", build_metadata.openpilot.version, block=True)
-  params.put("TermsVersion", terms_version, block=True)
-  params.put("TrainingVersion", training_version, block=True)
   params.put("GitCommit", build_metadata.openpilot.git_commit, block=True)
   params.put("GitCommitDate", build_metadata.openpilot.git_commit_date, block=True)
   params.put("GitBranch", build_metadata.channel, block=True)

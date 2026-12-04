@@ -114,7 +114,7 @@ def test_wiring():
   card = (REPO / "selfdrive/car/card.py").read_text()
   assert "can_sends.insert(0, self._preap_lat_yield_flag(CC))" in card
   assert "encode_yield_flag(on_rb, under, ring_cap=ring_cap)" in card
-  assert "ringCapNAP @19 :Bool"  # @18 taken upstream in (REPO.parent / "opendbc_repo/opendbc/car/car.capnp").read_text()
+  assert "ringCapNAP @19 :Bool" in (REPO.parent / "opendbc_repo/opendbc/car/car.capnp").read_text()  # @18 taken upstream
   assert "ringTemplateCap @84 :Bool" in (REPO / "cereal/log.capnp").read_text()
   assert '{"NAPRoundaboutCap20", {PERSISTENT, BOOL, "1"}}' in (REPO / "common/nap_params_keys.h").read_text()
   cc = (REPO.parent / "opendbc_repo/opendbc/car/tesla/carcontroller.py").read_text()

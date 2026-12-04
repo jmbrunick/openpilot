@@ -467,7 +467,7 @@ def test_map_scripts_do_not_reboot_on_exit():
   assert script_reboots_on_exit("scripts.nap.restore_epas")
   root = Path(__file__).resolve().parents[3]
   for rel in ("scripts/nap/run_script.py", "scripts/nap/run_script_mici.py"):
-    src = (root / rel).read_text()
+    src = (root.parent / rel).read_text()
     assert "script_reboots_on_exit" in src
     assert "HARDWARE.reboot()" in src
   nap = (root / "selfdrive/ui/layouts/settings/nap.py").read_text()

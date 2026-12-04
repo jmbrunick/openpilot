@@ -170,6 +170,4 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"NAPRadarReadVin", {CLEAR_ON_MANAGER_START, BOOL}},
     {"NAPRadarVinReadStatus", {CLEAR_ON_MANAGER_START, STRING}},
     {"NAPScriptRunning", {CLEAR_ON_MANAGER_START, BOOL}},
-    {"TermsVersion", {PERSISTENT, STRING}},
-    {"TrainingVersion", {PERSISTENT, STRING}},
 };

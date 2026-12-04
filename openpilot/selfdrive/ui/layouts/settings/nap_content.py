@@ -119,8 +119,6 @@ NAP_OBSTACLE_CHIME = "NAPObstacleChime"
 NAP_OBSTACLE_LOG = "NAPObstacleLog"
 NAP_STOPLIGHT_CHIME = "NAPStoplightChime"
 NAP_MODEL_SPEED = "NAPModelSpeed"
-NAP_DM_SIMULATE_LOOKING = "NAPDmSimulateLooking"
-NAP_DM_FALSE_ALERT_IGNORE = "NAPDmFalseAlertIgnore"
 NAP_FORCE_OFFROAD = "NAPForceOffroad"
 DRIVER_LAT_HANDOFF_DESCRIPTION = (
   "Default On. A light purposeful push frees the wheel. Hands off "
@@ -167,29 +165,6 @@ CONE_LINE_LOG_DESCRIPTION = (
   "Default On. Log-only radar cone-line detector (coneLineNAP in the "
   + "qlog). Does not steer by itself. Off stops the log; Hold my line "
   + "near cones then sees no line."
-)
-DM_SIMULATE_LOOKING_DESCRIPTION = (
-  "Default On. nap-dev experiment. While engaged, after the look-at-road "
-  + "timer has counted down about 1 s, restore awareness on the stock "
-  + "attentive path (full soft-reset: no-face, uncertain, phone, pose, "
-  + "and eye false nags) and hold until gradual recovery returns "
-  + "awareness to full (not a one-frame pulse). Fire time is random in "
-  + "the first 3 s of countdown (after 1 s, then within the next 2 s). "
-  + "Mutually exclusive with False Alert Ignore: turning this On turns "
-  + "that Off. Not a mute of hard cancels: hands-on ≥ 2, stalk cancel, "
-  + "door, and reverse still hard-cancel. Always-on DM when not engaged "
-  + "is unchanged. Turn Off for stock DM."
-)
-DM_FALSE_ALERT_IGNORE_DESCRIPTION = (
-  "Default Off. Use when Simulate Look is Off and you only want false "
-  + "phone/device distraction (phoneProb) ignored on the same random "
-  + "1–3 s cadence. Soft-clears only the phone bit so a false device "
-  + "“Driver Distracted” can recover without a real glance. Head-pose "
-  + "looking-away and eye tracking still drain and alert — this does "
-  + "nothing while pose or eye are alarming. Mutually exclusive with "
-  + "Simulate Look: turning this On turns that Off (and aborts an "
-  + "in-flight wipe). Hands-on ≥ 2, stalk, door, and reverse still "
-  + "hard-cancel. Turn Off for stock phone detection."
 )
 FORCE_OFFROAD_DESCRIPTION = (
   "WARNING: Forces the device offroad and disengages openpilot even while " +
@@ -662,8 +637,6 @@ def apply_nap_factory_defaults(params) -> None:
   params.put_bool(NAP_OBSTACLE_LOG, True)
   params.put_bool(NAP_STOPLIGHT_CHIME, True)
   params.put_bool(NAP_MODEL_SPEED, True)
-  params.put_bool(NAP_DM_SIMULATE_LOOKING, True)
-  params.put_bool(NAP_DM_FALSE_ALERT_IGNORE, False)
   params.put_bool(NAP_HYPERMILE, False)
   params.put_bool(NAP_HYPERMILE_STEP_DOWN, False)
   params.put_bool(NAP_HYPERMILE_HILL_CLIMB, True)

@@ -450,11 +450,7 @@ def _analyze_callback(fn: ast.AST | None, env: _Env, n_choices: int) -> dict[str
     if isinstance(child, ast.Call) and _call_name(child.func) == "_show_reboot_modal":
       info["reboot_hint"] = True
   names = [_call_name(c.func) for c in ast.walk(fn) if isinstance(c, ast.Call)]
-  if "apply_dm_simulate_looking" in names:
-    info["writer"] = "dm_sim"
-  elif "apply_dm_false_alert_ignore" in names:
-    info["writer"] = "dm_fai"
-  elif "apply_force_offroad_toggle" in names:
+  if "apply_force_offroad_toggle" in names:
     info["writer"] = "force_offroad"
   elif "apply_hypermile_toggle" in names:
     info["writer"] = "hypermile"

@@ -290,7 +290,7 @@ def test_helper_without_trigger_does_not_open_visionipc(monkeypatch):
 
   vipc = types.ModuleType("msgq.visionipc")
   vipc.VisionIpcClient = VisionIpcClient
-  vipc.VisionStreamType = SimpleNamespace(VISION_STREAM_NARROW_ROAD=1, VISION_STREAM_WIDE_ROAD=2)
+  vipc.VisionStreamType = SimpleNamespace(VISION_STREAM_NARROW_ROAD=0, VISION_STREAM_WIDE_ROAD=2)  # real cereal.visionipc values
   # Scoped to this test: a leaked stub breaks later imports of msgq.visionipc
   # (e.g. modeld's VisionBuf in test_manager) on the same xdist worker.
   monkeypatch.setitem(sys.modules, "msgq.visionipc", vipc)
@@ -338,7 +338,7 @@ def _active_hit_msg():
 
 def test_failed_camera_connection_is_reported_and_retried():
   connects = {"n": 0}
-  streams = SimpleNamespace(VISION_STREAM_NARROW_ROAD=1, VISION_STREAM_WIDE_ROAD=2)
+  streams = SimpleNamespace(VISION_STREAM_NARROW_ROAD=0, VISION_STREAM_WIDE_ROAD=2)  # real cereal.visionipc values
 
   class VisionIpcClient:
     def __init__(self, *args, **kwargs):
@@ -389,7 +389,7 @@ def test_failed_camera_connection_is_reported_and_retried():
 
 
 def test_valid_frame_yields_a_vision_score():
-  streams = SimpleNamespace(VISION_STREAM_NARROW_ROAD=1, VISION_STREAM_WIDE_ROAD=2)
+  streams = SimpleNamespace(VISION_STREAM_NARROW_ROAD=0, VISION_STREAM_WIDE_ROAD=2)  # real cereal.visionipc values
   frame = _y_buffer(1344, 760, stamp=0)
 
   class VisionIpcClient:
@@ -450,7 +450,7 @@ def test_valid_frame_yields_a_vision_score():
 
 
 def test_wide_camera_is_used_when_road_is_absent():
-  streams = SimpleNamespace(VISION_STREAM_NARROW_ROAD=1, VISION_STREAM_WIDE_ROAD=2)
+  streams = SimpleNamespace(VISION_STREAM_NARROW_ROAD=0, VISION_STREAM_WIDE_ROAD=2)  # real cereal.visionipc values
   seen = []
   frame = _y_buffer(1344, 760)
 

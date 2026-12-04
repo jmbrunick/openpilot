@@ -93,65 +93,26 @@ def test_hidden_toggles_removed_from_normal_lists():
   assert "apply_nap_factory_defaults" in nap
   assert 'put_bool(NAP_FORCE_OFFROAD, False)' in defaults
   assert "NAPForceOffroadConfirmed" in defaults
-  assert 'put_bool(NAP_DM_SIMULATE_LOOKING, True)' in defaults
-  assert 'put_bool(NAP_DM_FALSE_ALERT_IGNORE, False)' in defaults
+  assert "NAP_DM_SIMULATE_LOOKING" not in defaults
 
   assert 'BigParamControl("force offroad"' not in nap_mici
   assert "NAP_FORCE_OFFROAD" not in nap_mici
 
-  assert "Simulate Look" in popup
-  assert "False Alert Ignore" in popup
+  # Simulate Look / False Alert Ignore removed with the upstream DM.
+  assert "Simulate Look" not in popup
+  assert "False Alert Ignore" not in popup
+  assert "dm_toggles" not in popup
   assert "Force Offroad" in popup
-  assert "[self._offroad_item, self._dm_item, self._fai_item, self._cone_log_item]" in popup
-  assert "NAP_DM_SIMULATE_LOOKING" in popup
-  assert "NAP_DM_FALSE_ALERT_IGNORE" in popup
+  assert "[self._offroad_item, self._cone_log_item]" in popup
   assert "NAP_FORCE_OFFROAD" in popup
   assert "apply_force_offroad_toggle" in popup
-  assert "apply_dm_simulate_looking" in popup
-  assert "apply_dm_false_alert_ignore" in popup
-  assert "read_exclusive_dm_toggles" in popup
-  # Live switch: paint sibling from apply() return, not a stale get_bool.
-  on_sim = _code_without_comments(
-    popup[popup.index("def _on_dm_sim_looking"):popup.index("def _on_false_alert_ignore")]
-  )
-  on_fai = _code_without_comments(
-    popup[popup.index("def _on_false_alert_ignore"):popup.index("def _on_force_offroad")]
-  )
-  assert "apply_dm_simulate_looking(self._params, bool(state))" in on_sim
-  assert "set_state(fai)" in on_sim
-  assert "get_bool(" not in on_sim
-  assert "apply_dm_false_alert_ignore(self._params, bool(state))" in on_fai
-  assert "set_state(sim)" in on_fai
-  assert "get_bool(" not in on_fai
   assert "set_enabled(ui_state.is_offroad)" not in popup
-  assert popup.index('"Force Offroad"') < popup.index('"Simulate Look"')
-  assert popup.index('"Simulate Look"') < popup.index('"False Alert Ignore"')
 
-  assert "simulate look" in overlay
-  assert "false alert ignore" in overlay
+  assert "simulate look" not in overlay
+  assert "false alert ignore" not in overlay
+  assert "dm_toggles" not in overlay
   assert "force offroad" in overlay
-  assert overlay.index('BigParamControl("force offroad"') < overlay.index('BigParamControl("simulate look"')
-  assert overlay.index('BigParamControl("simulate look"') < overlay.index('BigParamControl("false alert ignore"')
-  assert "NAP_DM_SIMULATE_LOOKING" in overlay
-  assert "NAP_DM_FALSE_ALERT_IGNORE" in overlay
   assert "NAP_FORCE_OFFROAD" in overlay
-  assert "apply_dm_simulate_looking" in overlay
-  assert "apply_dm_false_alert_ignore" in overlay
-  assert "read_exclusive_dm_toggles" in overlay
-  on_sim_m = _code_without_comments(
-    overlay[overlay.index("def _on_simulate_look"):overlay.index("def _on_false_alert_ignore")]
-  )
-  on_fai_m = _code_without_comments(
-    overlay[overlay.index("def _on_false_alert_ignore"):overlay.index("def show_event")]
-  )
-  assert "apply_dm_simulate_looking(self._params, bool(state))" in on_sim_m
-  assert "set_checked(fai)" in on_sim_m
-  assert "refresh()" not in on_sim_m
-  assert "get_bool(" not in on_sim_m
-  assert "apply_dm_false_alert_ignore(self._params, bool(state))" in on_fai_m
-  assert "set_checked(sim)" in on_fai_m
-  assert "refresh()" not in on_fai_m
-  assert "get_bool(" not in on_fai_m
   assert "set_enabled(ui_state.is_offroad)" not in overlay
 
   assert "TripleTapDetector" in settings

@@ -511,6 +511,8 @@ def test_refresh_unversioned_sqlite_downloads_current_pack(tmp_path, monkeypatch
   })
   import openpilot.selfdrive.mapd.fetch_maps as fm
   monkeypatch.setattr(fm, "fetch_maps_index", lambda url=None: remote)
+  # No recorded revision: ignore params left by earlier tests in this process.
+  monkeypatch.setattr(fm, "_params_get", lambda key: "")
   assert refresh_maps(dest=dest) == dest
   assert load_installed_revision(dest) == (bundled_maps_index().revision, zst_hash)
 

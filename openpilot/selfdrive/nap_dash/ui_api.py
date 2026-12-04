@@ -212,13 +212,7 @@ def _apply_writer(params, ctrl: dict[str, Any], value: Any) -> None:
     _put(params, param, chosen)
     return
   on = _as_bool(value)
-  if writer == "dm_sim":
-    from openpilot.selfdrive.monitoring.dm_toggles import apply_dm_simulate_looking
-    apply_dm_simulate_looking(params, on)
-  elif writer == "dm_fai":
-    from openpilot.selfdrive.monitoring.dm_toggles import apply_dm_false_alert_ignore
-    apply_dm_false_alert_ignore(params, on)
-  elif writer == "force_offroad":
+  if writer == "force_offroad":
     from openpilot.system.hardware.nap_force_offroad import apply_force_offroad_toggle
     apply_force_offroad_toggle(params, on, started=_onroad(params))
   elif writer == "hypermile":
