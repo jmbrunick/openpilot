@@ -107,6 +107,8 @@ _services: dict[str, tuple] = {
   "stoplightNAP": (True, 0., 1),
   # Stop verification: ~5 Hz only while the blend has a stop request up (Experimental Mode).
   "stopVerifyNAP": (True, 0., 1),
+  # Stop-sign map: 5 Hz while Experimental Mode is on; every 10th message in the qlog.
+  "stopMapNAP": (True, 0., 10),
   "customReservedRawData0": (True, 0.),
 }
 SERVICE_LIST = {name: Service(*vals) for

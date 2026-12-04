@@ -285,7 +285,20 @@ struct StopVerifyNAP @0xf416ec09499d9d19 {
 struct CustomReserved9 @0xa1680744031fdb2d {
 }
 
-struct CustomReserved10 @0xcb9fd56c7057593a {
+# NAP stop-sign map (stopmapd, Experimental Mode): the nearest stop line ahead that
+# applies to the car's approach, from the OSM seed or learned stops.
+struct StopMapNAP @0xcb9fd56c7057593a {
+  active @0 :Bool;            # a stop applies ahead within range
+  distM @1 :Float32;          # m along the heading to the stop line, -1 none
+  source @2 :UInt8;           # 0 none, 1 OSM seed, 2 learned (day camera), 3 learned (model stops, 2+ drives)
+  flags @3 :UInt8;            # seed flags: 1 all-way, 2 node on the junction, 4 direction resolved
+  trust @4 :UInt8;            # 1: may start the regen approach before the model's own stop intent
+  lateralM @5 :Float32;       # m, line offset from the straight line ahead (+ right)
+  bearingDiffDeg @6 :Float32; # deg between the approach and the car's heading
+  gpsOk @7 :Bool;
+  seedCount @8 :UInt32;       # seed approaches loaded (the state files around the car)
+  learnedCount @9 :UInt16;
+  learnedActive @10 :UInt16;
 }
 
 struct CustomReserved11 @0xc2243c65e0340384 {

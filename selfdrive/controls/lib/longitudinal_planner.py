@@ -60,7 +60,7 @@ from openpilot.selfdrive.controls.lib.lead_approach import (
 )
 from openpilot.selfdrive.controls.lib.follow_distance import FollowDistanceBlend, NAP_FOLLOW_DISTANCE_RANGE
 from openpilot.selfdrive.controls.lib.nap_model_speed import (
-  LOG_PERIOD_S as MODEL_BLEND_LOG_PERIOD_S, WHY_CODE, BlendInputs, ModelSpeedBlend,
+  LOG_PERIOD_S as MODEL_BLEND_LOG_PERIOD_S, NODE_STOP, STOPLINE_M, WHY_CODE, BlendInputs, ModelSpeedBlend,
   format_log_line as model_blend_log_line,
 )
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
@@ -111,6 +111,7 @@ def get_preap_follow_cap_strength(v_ego, lead_distance, lead_speed, t_follow):
 
 
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
+STOP_MAP_STALE_S = 1.0  # stopmapd publishes at 5 Hz
 ALLOW_THROTTLE_THRESHOLD = 0.4
 MIN_ALLOW_THROTTLE_SPEED = 2.5
 
@@ -688,10 +689,10 @@ class LongitudinalPlanner:
           limit_drop = True
       except Exception:
         pass
-      # Mapped signal / stop node: nap-alpha has no signal map layer yet (nap-dev's
-      # red-light map lookup), so the map stop-line verification stays unset here.
-      # Stop requests are verified by stopverifyd's on-demand camera check instead.
+      # Mapped stop sign: stopmapd's OSM seed + learned stops (no signal layer on nap-alpha).
+      # Stop requests are also verified by stopverifyd's on-demand camera check.
       answer = self._stop_verify_answer(sm)
+      answer.update(self._stop_map_input(sm))
       t_plan = ModelConstants.T_IDXS
       v_plan = list(model.velocity.x)
       if len(v_plan) != len(t_plan):
@@ -699,7 +700,7 @@ class LongitudinalPlanner:
       x = BlendInputs(
         dt=self.dt, v_ego=v_ego, v_limit=v_lim, a_cmd=a_cmd,
         a_model=float(model.action.desiredAcceleration), t_plan=tuple(t_plan), v_plan=tuple(v_plan),
-        blocked=blocked, curve=curve, limit_drop=limit_drop, node_kind=None, node_dist=None, **answer,
+        blocked=blocked, curve=curve, limit_drop=limit_drop, **answer,
       )
       out = self._model_blend.step(x)
       a_out = a_cmd if out.a_ceiling is None else min(a_cmd, float(out.a_ceiling))
@@ -735,6 +736,22 @@ class LongitudinalPlanner:
       self.model_blend_verify_req = self.model_blend_verify_state = 0
       cloudlog.exception("model speed blend fault: NAP command stays in force")
       return a_cmd
+
+  @staticmethod
+  def _stop_map_input(sm) -> dict:
+    """stopmapd's stop line ahead as the blend's mapped-stop input; nothing when absent or stale."""
+    try:
+      if not sm.seen['stopMapNAP']:
+        return {}
+      sm_ = sm['stopMapNAP']
+      age = abs(float(sm.logMonoTime['modelV2']) - float(sm.logMonoTime['stopMapNAP'])) * 1e-9
+      d = float(sm_.distM)
+      if not (bool(sm_.active) and age <= STOP_MAP_STALE_S and math.isfinite(d) and d >= 0.0):
+        return {}
+      # The blend places the line STOPLINE_M short of a mapped node; stopmapd reports the line itself.
+      return {"node_kind": NODE_STOP, "node_dist": d + STOPLINE_M, "map_lead": bool(int(sm_.trust) & 1)}
+    except Exception:
+      return {}
 
   @staticmethod
   def _stop_verify_answer(sm) -> dict:

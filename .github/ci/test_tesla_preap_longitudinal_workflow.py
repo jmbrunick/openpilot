@@ -96,6 +96,8 @@ def test_focused_tests_and_mutations_are_pinned():
     "selfdrive/controls/tests/test_nap_model_speed_planner.py",
     "selfdrive/nap_stopverify/tests/test_stopverify.py",
     "selfdrive/nap_stopsign/tests/test_stopsign.py",
+    "selfdrive/nap_stopmap/tests/test_stopmap.py",
+    "selfdrive/nap_stopmap/tests/test_regen_approach.py",
     "selfdrive/controls/lib/tests/test_driver_lateral_handoff_early_yield.py",
     "selfdrive/controls/lib/tests/test_driver_lateral_handoff_wheel_resume.py",
     "selfdrive/controls/lib/tests/test_lat_yield_inference_guard.py",

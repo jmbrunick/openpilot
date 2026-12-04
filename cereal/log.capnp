@@ -2629,7 +2629,7 @@ struct Event {
     customReserved7 @114 :Custom.CustomReserved7;
     stopVerifyNAP @115 :Custom.StopVerifyNAP;
     customReserved9 @116 :Custom.CustomReserved9;
-    customReserved10 @136 :Custom.CustomReserved10;
+    stopMapNAP @136 :Custom.StopMapNAP;
     customReserved11 @137 :Custom.CustomReserved11;
     customReserved12 @138 :Custom.CustomReserved12;
     customReserved13 @139 :Custom.CustomReserved13;
