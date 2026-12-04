@@ -27,7 +27,7 @@ def test_badge_renders_inside_spinner_ring():
     assert a.getpixel(xy) == 0
   # renders at both device texture sizes (tici 360, mici 140)
   for size in (360, 140):
-    assert img.resize((size, size), Image.LANCZOS).getbbox() is not None
+    assert img.resize((size, size), Image.Resampling.LANCZOS).getbbox() is not None
 
 
 def test_gitattributes_keeps_badge_out_of_lfs():
