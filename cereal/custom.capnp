@@ -268,7 +268,7 @@ struct StopVerifyNAP @0xf416ec09499d9d19 {
   greenSeen @7 :Bool;        # a confirmed green during this request
   redSeen @8 :Bool;
   yellowSeen @9 :Bool;
-  stopSign @10 :Bool;        # otherSignsNAP confirmed a stop sign (needs the optional reader weights)
+  stopSign @10 :Bool;        # a confirmed stop sign: the camera octagon finder (nap_stopsign) or otherSignsNAP
   stopSignConf @11 :Float32;
   signReader @12 :Bool;      # the other-sign reader is installed and on
   frames @13 :UInt16;        # frames checked for this request
@@ -277,6 +277,9 @@ struct StopVerifyNAP @0xf416ec09499d9d19 {
   nRed @16 :UInt8;           # heads of each colour in the path region this frame
   nYellow @17 :UInt8;
   nGreen @18 :UInt8;
+  stopSignDistM @19 :Float32;  # m, camera stop sign distance (size estimate), -1 none
+  stopSignSource @20 :UInt8;   # 0 none, 1 camera (nap_stopsign), 2 otherSignsNAP reader
+  stopSignHits @21 :UInt8;     # camera hits in the last 4 scans
 }
 
 struct CustomReserved9 @0xa1680744031fdb2d {
