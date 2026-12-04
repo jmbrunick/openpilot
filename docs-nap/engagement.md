@@ -213,7 +213,7 @@ Stock DM stays on while engaged. Vision timeouts stay **3 / 5 / 11 s** (`DRIVER_
 
 Triple-tap **NAP** (1.0 s window → side popup; not under Driving Mannerisms) order: **Force Offroad**, **Vision Check**, **Cone line log**. Vision Check (`NAPVisionCheck`) defaults **On**. While engaged, after awareness has gone **past 1.0 s**, fire uniform in **(1.0 s, 3.0 s]** of that countdown and **hold** (minimum 0.5 s, until awareness is 1.0). It treats you as looking on the distraction / look-away path (no-face, uncertain, phone, pose, and eye false nags) so those alerts do not escalate. Not a mute and not `driver_interacting` full reset.
 
-Sleep detection stays exactly as comma ships it: `driverState.sleepProb`, the always-on sleep filter, and the `sleepWarning` event are untouched, and sleep warnings still fire with Vision Check on. Always-on DM when not engaged is unchanged. Hands-on ≥ 2 / steer disengage, door, reverse, and stalk cancel are unchanged. Turn Off for stock distracted-alert behavior.
+Sleep detection stays exactly as comma ships it: `driverState.sleepProb`, the always-on sleep filter, and the `sleepWarning` event are untouched, and sleep warnings still fire with Vision Check on. Looking-away and no-face distraction alerts use comma's stock ~6 mph / 10 km/h (`_ALERT_MIN_SPEED`) exemption; there is no NAP override of that threshold. Vision Check only suppresses those alerts (the looking-path wipe); it never adds or advances an alert. Always-on DM when not engaged is unchanged. Hands-on ≥ 2 / steer disengage, door, reverse, and stalk cancel are unchanged. Turn Off for stock distracted-alert behavior.
 
 A saved `NAPDmSimulateLooking` value from older nap-alpha builds is copied once to `NAPVisionCheck` at boot, then the old key is dropped.
 
