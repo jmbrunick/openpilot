@@ -15,12 +15,16 @@ if gui_app.big_ui():
   TEXTURE_SIZE = 360
   WRAPPED_SPACING = 50
   CENTERED_SPACING = 150
+  SPLASH_IMAGE = "images/splash_ev.png"
+  SPLASH_RING_SIZE = 160
 else:
   PROGRESS_BAR_WIDTH = 268
   PROGRESS_BAR_HEIGHT = 10
   TEXTURE_SIZE = 140
   WRAPPED_SPACING = 10
   CENTERED_SPACING = 20
+  SPLASH_IMAGE = "images/splash_ev_mici.png"
+  SPLASH_RING_SIZE = 56
 DEGREES_PER_SECOND = 360.0  # one full rotation per second
 MARGIN_H = 100
 FONT_SIZE = 96
@@ -37,6 +41,9 @@ class Spinner(Widget):
     super().__init__()
     self._comma_texture = gui_app.texture("images/spinner_comma.png", TEXTURE_SIZE, TEXTURE_SIZE)
     self._spinner_texture = gui_app.texture("images/spinner_track.png", TEXTURE_SIZE, TEXTURE_SIZE, alpha_premultiply=True)
+    # Endless Voyage: full-screen painting, with a small ring over the road
+    self._splash_texture = gui_app.texture(SPLASH_IMAGE, gui_app.width, gui_app.height, keep_aspect_ratio=False)
+    self._splash_ring = gui_app.texture("images/spinner_track.png", SPLASH_RING_SIZE, SPLASH_RING_SIZE, alpha_premultiply=True)
     self._rotation = 0.0
     self._progress: int | None = None
     self._wrapped_lines: list[str] = []
@@ -50,6 +57,9 @@ class Spinner(Widget):
       self._wrapped_lines = wrap_text(text, FONT_SIZE, gui_app.width - MARGIN_H)
 
   def _render(self, rect: rl.Rectangle):
+    if self._splash_texture.id:
+      self._render_splash(rect)
+      return
     if self._wrapped_lines:
       # Calculate total height required for spinner and text
       spacing = WRAPPED_SPACING
@@ -86,6 +96,31 @@ class Spinner(Widget):
         text_size = measure_text_cached(gui_app.font(), line, FONT_SIZE)
         rl.draw_text_ex(gui_app.font(), line, rl.Vector2(center.x - text_size.x / 2, y_pos + i * LINE_HEIGHT),
                         FONT_SIZE, 0.0, rl.WHITE)
+
+  def _render_splash(self, rect: rl.Rectangle):
+    rl.draw_texture_pro(self._splash_texture, rl.Rectangle(0, 0, self._splash_texture.width, self._splash_texture.height),
+                        rect, rl.Vector2(0, 0), 0.0, rl.WHITE)
+    self._rotation = (self._rotation + DEGREES_PER_SECOND * rl.get_frame_time()) % 360.0
+    size = SPLASH_RING_SIZE
+    center = rl.Vector2(rect.x + rect.width / 2.0, rect.y + rect.height * 0.80)  # over the road
+    rl.draw_texture_pro(self._splash_ring, rl.Rectangle(0, 0, size, size), rl.Rectangle(center.x, center.y, size, size),
+                        rl.Vector2(size / 2.0, size / 2.0), self._rotation, rl.WHITE)
+
+    band_top = rect.y + rect.height * 0.80 + size / 2.0 + WRAPPED_SPACING / 2.0
+    if self._progress is not None:
+      bar = rl.Rectangle(center.x - PROGRESS_BAR_WIDTH / 2.0, band_top, PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT)
+      rl.draw_rectangle_rounded(bar, 1, 10, DARKGRAY)
+      bar.width *= self._progress / 100.0
+      rl.draw_rectangle_rounded(bar, 1, 10, rl.WHITE)
+    elif self._wrapped_lines:
+      # text gets a dim band at the bottom so it stays legible on the painting
+      text_h = len(self._wrapped_lines) * LINE_HEIGHT
+      top = rect.y + rect.height - text_h - WRAPPED_SPACING
+      rl.draw_rectangle_rec(rl.Rectangle(rect.x, top - WRAPPED_SPACING / 2.0, rect.width, rect.height - top + WRAPPED_SPACING / 2.0),
+                            rl.Color(0, 0, 0, 160))
+      for i, line in enumerate(self._wrapped_lines):
+        text_size = measure_text_cached(gui_app.font(), line, FONT_SIZE)
+        rl.draw_text_ex(gui_app.font(), line, rl.Vector2(center.x - text_size.x / 2, top + i * LINE_HEIGHT), FONT_SIZE, 0.0, rl.WHITE)
 
 
 def _read_stdin():
