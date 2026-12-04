@@ -67,34 +67,35 @@ def build_msg(messaging, m, gps_ok: bool, smap: StopMap, age_s: float, v: float,
 
 def _run() -> None:
   import cereal.messaging as messaging
+  from openpilot.common.gps import get_gps_location_service
+  from openpilot.common.params import Params
   from openpilot.selfdrive.mapd.gps_fix import gps_sample_from_sm
 
-  sm = messaging.SubMaster(["gpsLocationExternal", "gpsLocation", "carState", "longitudinalPlan",
-                            "stopVerifyNAP", "radarState"])
+  # One GPS socket and no carState: msgq allows few readers per service (test_msgq_reader_budget).
+  gps_sock = get_gps_location_service(Params())
+  sm = messaging.SubMaster([gps_sock, "longitudinalPlan", "stopVerifyNAP", "radarState"])
   pm = messaging.PubMaster(["stopMapNAP"])
   smap = StopMap()
   learner = StopLearner(smap, uuid.uuid4().hex[:12])
   last_save = time.monotonic()
   gate = LeadGate()
   try:
-    _loop(messaging, gps_sample_from_sm, sm, pm, smap, learner, gate, last_save)
+    _loop(messaging, gps_sample_from_sm, gps_sock, sm, pm, smap, learner, gate, last_save)
   finally:   # the manager stops us offroad: keep what this drive learned
     if not smap.learned.refresh() and smap.learned.dirty:
       smap.learned.save()
 
 
-def _loop(messaging, gps_sample_from_sm, sm, pm, smap: StopMap, learner: StopLearner, gate: LeadGate, last_save: float) -> None:
+def _loop(messaging, gps_sample_from_sm, gps_sock: str, sm, pm, smap: StopMap, learner: StopLearner, gate: LeadGate,
+          last_save: float) -> None:
   while True:
     start = time.monotonic()
     sm.update(0)
     lat, lon, brg, ok = gps_sample_from_sm(sm, now=start, max_age_s=GPS_MAX_AGE_S, max_acc_m=GPS_ACC_MAX_M)
     gps_ok = bool(ok and brg is not None and math.isfinite(brg))
-    age = 0.0
-    for sock in ("gpsLocationExternal", "gpsLocation"):
-      if sm.recv_frame.get(sock, -1) > 0:
-        age = max(0.0, start - sm.recv_time[sock])
-        break
-    v = float(sm["carState"].vEgo) if sm.recv_frame.get("carState", -1) > 0 else 0.0
+    have_gps = sm.recv_frame.get(gps_sock, -1) > 0
+    age = max(0.0, start - sm.recv_time[gps_sock]) if have_gps else 0.0
+    v = max(0.0, float(sm[gps_sock].speed)) if have_gps else 0.0
     m = smap.ahead(lat, lon, float(brg), lead_m=lead_reach(v)) if gps_ok else None
     pm.send("stopMapNAP", build_msg(messaging, m, gps_ok, smap, age, v, gate.update(m, start)))
 
