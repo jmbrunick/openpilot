@@ -158,10 +158,114 @@ quote-style = "preserve"
 # pycapnp is a Cython extension without stubs
 replace-imports-with-any = ["capnp", "capnp.**"]
 # optional dependencies: the sim, the webcam, and UP-only tools
-allowed-unresolved-imports = ["metadrive.**", "panda3d.**", "av", "cv2", "evdev", "ultimate_provisioning"]
+allowed-unresolved-imports = ["metadrive.**", "panda3d.**", "av", "cv2", "evdev", "ultimate_provisioning",
+  # NAP: pytest-style suites (lint env has no pytest) and the optional speed-sign detector deps
+  "pytest", "pytest.**", "onnxruntime.**", "ultralytics.**", "review_flag_frames"]
 
 [tool.ty.environment]
 extra-paths = ["opendbc_repo", "rednose_repo", "teleoprtc_repo", "tinygrad_repo"]
+
+# NAP: comma 0.11.3 dropped the loose `[tool.ty.rules]` block nap-alpha CI ran under, and NAP-added code was never
+# written to the strict default. These ignores are scoped to the NAP-added/modified files that have diagnostics
+# (nap-alpha's old relaxations, under ty 1.1's rule names); everything else, including all untouched upstream
+# files, stays on comma's strict config, and any new NAP file with a diagnostic fails CI until it is fixed or listed.
+[[tool.ty.overrides]]
+include = [
+  "openpilot/common/tests/test_nap_force_offroad.py",
+  "openpilot/selfdrive/car/card.py",
+  "openpilot/selfdrive/car/tesla/**",
+  "openpilot/selfdrive/car/tests/test_car_specific_tesla_preap.py",
+  "openpilot/selfdrive/car/tests/test_curve_follow_card_max.py",
+  "openpilot/selfdrive/car/tests/test_preap_engage_max_after_pause.py",
+  "openpilot/selfdrive/controls/lib/approach_accel_trim.py",
+  "openpilot/selfdrive/controls/lib/cone_line.py",
+  "openpilot/selfdrive/controls/lib/cone_line_hold.py",
+  "openpilot/selfdrive/controls/lib/curve_max_hold.py",
+  "openpilot/selfdrive/controls/lib/desire_helper.py",
+  "openpilot/selfdrive/controls/lib/follow_distance.py",
+  "openpilot/selfdrive/controls/lib/lead_approach.py",
+  "openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py",
+  "openpilot/selfdrive/controls/lib/longitudinal_planner.py",
+  "openpilot/selfdrive/controls/lib/path_object_response.py",
+  "openpilot/selfdrive/controls/lib/path_obstacle.py",
+  "openpilot/selfdrive/controls/lib/rain_radar_hold.py",
+  "openpilot/selfdrive/controls/lib/roundabout_guide.py",
+  "openpilot/selfdrive/controls/lib/tests/**",
+  "openpilot/selfdrive/controls/lib/unified_lead.py",
+  "openpilot/selfdrive/controls/radard.py",
+  "openpilot/selfdrive/controls/tests/test_crossing_stopped_guard.py",
+  "openpilot/selfdrive/controls/tests/test_crossing_vehicle.py",
+  "openpilot/selfdrive/controls/tests/test_curve_follow.py",
+  "openpilot/selfdrive/controls/tests/test_curve_follow_planner.py",
+  "openpilot/selfdrive/controls/tests/test_curve_follow_replay.py",
+  "openpilot/selfdrive/controls/tests/test_curve_preview.py",
+  "openpilot/selfdrive/controls/tests/test_farm_cutin_follow.py",
+  "openpilot/selfdrive/controls/tests/test_firm_brake_latch.py",
+  "openpilot/selfdrive/controls/tests/test_follow_distance.py",
+  "openpilot/selfdrive/controls/tests/test_gap_lock_bump.py",
+  "openpilot/selfdrive/controls/tests/test_gap_lock_gesture.py",
+  "openpilot/selfdrive/controls/tests/test_gap_lock_latch.py",
+  "openpilot/selfdrive/controls/tests/test_hill_climb.py",
+  "openpilot/selfdrive/controls/tests/test_lead_approach.py",
+  "openpilot/selfdrive/controls/tests/test_lead_leaving.py",
+  "openpilot/selfdrive/controls/tests/test_longitudinal_planner_preap.py",
+  "openpilot/selfdrive/controls/tests/test_nap_model_speed_planner.py",
+  "openpilot/selfdrive/controls/tests/test_path_obstacle_radar.py",
+  "openpilot/selfdrive/controls/tests/test_preap_brake_long_active.py",
+  "openpilot/selfdrive/controls/tests/test_radar_path_gate.py",
+  "openpilot/selfdrive/controls/tests/test_radar_sensor_dirty.py",
+  "openpilot/selfdrive/controls/tests/test_radard.py",
+  "openpilot/selfdrive/controls/tests/test_rain_radar_hold.py",
+  "openpilot/selfdrive/controls/tests/test_sight_cap_planner.py",
+  "openpilot/selfdrive/controls/tests/test_sight_cap_replay.py",
+  "openpilot/selfdrive/controls/tests/test_tesla_preap_following.py",
+  "openpilot/selfdrive/controls/tests/test_tesla_preap_gas_lift_handoff.py",
+  "openpilot/selfdrive/controls/tests/test_tesla_preap_longcontrol.py",
+  "openpilot/selfdrive/controls/tests/test_tesla_preap_one_pedal_long.py",
+  "openpilot/selfdrive/controls/tests/test_unified_far_gap_catchup.py",
+  "openpilot/selfdrive/controls/tests/test_unified_far_gap_gate.py",
+  "openpilot/selfdrive/controls/tests/test_unified_lead.py",
+  "openpilot/selfdrive/controls/tests/test_unified_lead_planner.py",
+  "openpilot/selfdrive/mapd/**",
+  "openpilot/selfdrive/modeld/modeld.py",
+  "openpilot/selfdrive/nap/**",
+  "openpilot/selfdrive/nap_dash/**",
+  "openpilot/selfdrive/nap_stopmap/**",
+  "openpilot/selfdrive/nap_stopsign/**",
+  "openpilot/selfdrive/nap_stopverify/**",
+  "openpilot/selfdrive/pathobstacled/**",
+  "openpilot/selfdrive/selfdrived/tests/test_alerts.py",
+  "openpilot/selfdrive/selfdrived/tests/test_preap_quiet_reverse.py",
+  "openpilot/selfdrive/selfdrived/tests/test_preap_regen.py",
+  "openpilot/selfdrive/speedsignd/**",
+  "openpilot/selfdrive/stoplightd/**",
+  "openpilot/selfdrive/test/longitudinal_maneuvers/plant.py",
+  "openpilot/selfdrive/test/process_replay/test_fixture_tool.py",
+  "openpilot/selfdrive/test/process_replay/test_processes.py",
+  "openpilot/selfdrive/test/process_replay/test_processes_unit.py",
+  "openpilot/selfdrive/ui/layouts/settings/driving_mannerisms.py",
+  "openpilot/selfdrive/ui/layouts/settings/map_speed.py",
+  "openpilot/selfdrive/ui/layouts/settings/nap.py",
+  "openpilot/selfdrive/ui/onroad/speed_sign_hud.py",
+  "openpilot/selfdrive/ui/radar/**",
+  "openpilot/system/hardware/hardwared.py",
+  "openpilot/system/ui/mici/**",
+  "openpilot/tools/longitudinal_maneuvers/mpc_adversarial_tuning_report.py",
+  "openpilot/tools/nap/**",
+]
+
+[tool.ty.overrides.rules]
+missing-union-attribute = "ignore"      # was possibly-missing-attribute
+missing-attribute = "ignore"            # was unresolved-attribute
+missing-module-member = "ignore"
+invalid-argument-type = "ignore"
+invalid-assignment = "ignore"
+unsupported-operator = "ignore"
+not-subscriptable = "ignore"
+not-callable = "ignore"                 # was call-non-callable
+no-matching-overload = "ignore"
+incompatible-method-override = "ignore" # was invalid-method-override
+lost-keyword-for-regular-parameter = "ignore"
 
 [tool.uv]
 python-preference = "only-managed"

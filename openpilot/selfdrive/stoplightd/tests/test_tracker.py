@@ -251,20 +251,20 @@ def test_side_arrow_green_while_his_red_stays_red_is_quiet_then_his_dings():
 
 
 def test_side_head_ding_does_not_use_up_the_stop():
-    """A side head dings first (his head not seen yet); his head ahead
+  """A side head dings first (his head not seen yet); his head ahead
     changes later and still dings."""
-    frames = [[red(x=SIDE_X)]] * 8 + [[green(x=SIDE_X)]] * 8 + \
-             [[green(x=SIDE_X), red(x=MAIN_X)]] * 30 + [[green(x=SIDE_X), green(x=MAIN_X)]] * 6
-    outs = run(frames)
-    chimes = [i for i, o in enumerate(outs) if o.chime]
-    assert len(chimes) == 2 and chimes[0] < 16 <= 46 <= chimes[1]
+  frames = [[red(x=SIDE_X)]] * 8 + [[green(x=SIDE_X)]] * 8 + \
+           [[green(x=SIDE_X), red(x=MAIN_X)]] * 30 + [[green(x=SIDE_X), green(x=MAIN_X)]] * 6
+  outs = run(frames)
+  chimes = [i for i, o in enumerate(outs) if o.chime]
+  assert len(chimes) == 2 and chimes[0] < 16 <= 46 <= chimes[1]
 
 
 def test_less_central_head_after_his_ding_is_quiet():
-    frames = [[red(x=MAIN_X), red(x=SIDE_X)]] * 8 + [[green(x=MAIN_X), red(x=SIDE_X)]] * 30 + \
-             [[green(x=MAIN_X), green(x=SIDE_X)]] * 8
-    outs = run(frames)
-    assert sum(o.chime for o in outs) == 1
+  frames = [[red(x=MAIN_X), red(x=SIDE_X)]] * 8 + [[green(x=MAIN_X), red(x=SIDE_X)]] * 30 + \
+           [[green(x=MAIN_X), green(x=SIDE_X)]] * 8
+  outs = run(frames)
+  assert sum(o.chime for o in outs) == 1
 
 
 def test_heads_of_one_approach_ding_once():
