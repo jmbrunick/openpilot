@@ -51,8 +51,8 @@ def test_fullscreen_splash_assets():
     assert abs(img.width / img.height - aspect) < 0.02
     # renders at device resolution and is not blank
     full = img.resize((2160, 1080) if aspect == 2.0 else (536, 240), Image.Resampling.BILINEAR)
-    lo, hi = full.convert("L").getextrema()
-    assert hi - lo > 100
+    levels = [i for i, n in enumerate(full.convert("L").histogram()) if n]
+    assert levels[-1] - levels[0] > 100
     out = subprocess.run(["git", "check-attr", "filter", "--", f"openpilot/selfdrive/assets/images/{name}"],
                          cwd=root, capture_output=True, text=True).stdout
     if out:
