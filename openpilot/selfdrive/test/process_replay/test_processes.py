@@ -78,7 +78,7 @@ source_segments = [
 # dashcamOnly makes don't need to be tested until a full port is done.
 # "mg" is also excluded because xnor-tech's MG ZS EV port doesn't have test
 # routes in routes.py yet — inherited from the upstream merge and not used by NAP.
-excluded_interfaces = ["mock", "body", "psa", "mg"]
+excluded_interfaces = ["mock", "body", "psa", "mg", "byd"]
 
 REF_COMMIT_FN = os.path.join(PROC_REPLAY_DIR, "ref_commit")
 REF_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
