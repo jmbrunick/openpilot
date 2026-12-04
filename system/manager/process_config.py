@@ -116,6 +116,9 @@ procs = [
   PythonProcess("pathobstacled", "selfdrive.pathobstacled.pathobstacled", and_(only_onroad, lambda s, p, cp: p.get_bool("NAPObstacleLog")), optional=True),
   # Stoplight-green ding (camera only, reads frames only while stopped in Drive).
   PythonProcess("stoplightd", "selfdrive.stoplightd.stoplightd", and_(only_onroad, lambda s, p, cp: p.get_bool("NAPStoplightChime")), optional=True),
+  # NAP stop verification: camera check on demand for the model-speed blend (Experimental Mode only;
+  # it reads the camera only while the planner has a stop request up).
+  PythonProcess("stopverifyd", "selfdrive.nap_stopverify.stopverifyd", and_(only_onroad, lambda s, p, cp: p.get_bool("ExperimentalMode")), optional=True),
   PythonProcess("hardwared", "system.hardware.hardwared", always_run),
   PythonProcess("modem", "system.hardware.tici.modem", always_run, enabled=TICI),
   PythonProcess("tombstoned", "system.tombstoned", always_run, enabled=not PC),

@@ -264,6 +264,8 @@ class LongitudinalPlanner:
     self.model_blend_why = 0
     self.model_blend_stop = 0
     self.model_blend_a = 0.0
+    self.model_blend_verify_req = 0
+    self.model_blend_verify_state = 0
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
@@ -633,11 +635,12 @@ class LongitudinalPlanner:
     if self._is_preap and exp_mode:
       output_a_target = self._apply_model_blend(sm, float(v_ego), float(output_a_target), reset_state,
                                                 rb_hint is not None or rb_v is not None, a_y_now, a_y_ahead)
-    elif self.model_blend_state or self.model_blend_stop:
+    elif self.model_blend_state or self.model_blend_stop or self.model_blend_verify_req:
       # Experimental Mode turned off: forget the blend (state fields only; the command is untouched).
       self._model_blend.reset()
       self.model_blend_state = self.model_blend_why = self.model_blend_stop = 0
       self.model_blend_a = 0.0
+      self.model_blend_verify_req = self.model_blend_verify_state = 0
 
     for idx in range(2):
       accel_clip[idx] = np.clip(accel_clip[idx], self.prev_accel_clip[idx] - 0.05, self.prev_accel_clip[idx] + 0.05)
@@ -685,10 +688,10 @@ class LongitudinalPlanner:
           limit_drop = True
       except Exception:
         pass
-      # Mapped signal / stop node and the moving red-light camera: nap-alpha has no
-      # signal map layer yet (nap-dev's red-light map lookup) and stoplightNAP only
-      # reads the camera at standstill, so both stay unset and the confirmed-stop
-      # stage cannot fire here; the uncorroborated / curve / limit-drop gates apply.
+      # Mapped signal / stop node: nap-alpha has no signal map layer yet (nap-dev's
+      # red-light map lookup), so the map stop-line verification stays unset here.
+      # Stop requests are verified by stopverifyd's on-demand camera check instead.
+      answer = self._stop_verify_answer(sm)
       t_plan = ModelConstants.T_IDXS
       v_plan = list(model.velocity.x)
       if len(v_plan) != len(t_plan):
@@ -696,7 +699,7 @@ class LongitudinalPlanner:
       x = BlendInputs(
         dt=self.dt, v_ego=v_ego, v_limit=v_lim, a_cmd=a_cmd,
         a_model=float(model.action.desiredAcceleration), t_plan=tuple(t_plan), v_plan=tuple(v_plan),
-        blocked=blocked, curve=curve, limit_drop=limit_drop, node_kind=None, node_dist=None, red_light_cam=False,
+        blocked=blocked, curve=curve, limit_drop=limit_drop, node_kind=None, node_dist=None, **answer,
       )
       out = self._model_blend.step(x)
       a_out = a_cmd if out.a_ceiling is None else min(a_cmd, float(out.a_ceiling))
@@ -708,6 +711,8 @@ class LongitudinalPlanner:
       self.model_blend_why = int(WHY_CODE.get(out.why, 0))
       self.model_blend_stop = int(out.indication)
       self.model_blend_a = float(out.a_ceiling) if out.a_ceiling is not None else 0.0
+      self.model_blend_verify_req = int(out.verify_req)
+      self.model_blend_verify_state = int(out.verify_state)
       self._model_blend_clock += self.dt
       if v_ego >= 1.0 and self._model_blend_clock - self._model_blend_last_log >= MODEL_BLEND_LOG_PERIOD_S:
         self._model_blend_last_log = self._model_blend_clock
@@ -727,8 +732,24 @@ class LongitudinalPlanner:
       self.model_blend_state = 0
       self.model_blend_stop = 0
       self.model_blend_a = 0.0
+      self.model_blend_verify_req = self.model_blend_verify_state = 0
       cloudlog.exception("model speed blend fault: NAP command stays in force")
       return a_cmd
+
+  @staticmethod
+  def _stop_verify_answer(sm) -> dict:
+    """stopverifyd's latest answer as BlendInputs fields; an empty answer when absent."""
+    try:
+      if not sm.seen['stopVerifyNAP']:
+        return {}
+      sv = sm['stopVerifyNAP']
+      age = max(0.0, (float(sm.logMonoTime['modelV2']) - float(sm.logMonoTime['stopVerifyNAP'])) * 1e-9)
+      return {
+        "ans_req": int(sv.reqId) if bool(sv.active) else 0, "ans_age": age, "ans_light": int(sv.light),
+        "ans_light_dist": float(sv.lightDistM), "ans_green_seen": bool(sv.greenSeen), "ans_stop_sign": bool(sv.stopSign),
+      }
+    except Exception:
+      return {}
 
   def _update_curve_follow(self, sm, v_ego: float, curve_path, old_preview_a: float, rb_active: bool,
                            a_target: float, long_active: bool = True) -> None:
@@ -1297,5 +1318,7 @@ class LongitudinalPlanner:
     longitudinalPlan.napModelBlendWhy = int(self.model_blend_why) & 0xFF
     longitudinalPlan.napModelBlendStop = int(self.model_blend_stop) & 0xFF
     longitudinalPlan.napModelBlendA = float(self.model_blend_a)
+    longitudinalPlan.napStopVerifyReq = int(self.model_blend_verify_req) & 0xFFFFFFFF
+    longitudinalPlan.napStopVerifyState = int(self.model_blend_verify_state) & 0xFF
 
     pm.send('longitudinalPlan', plan_send)

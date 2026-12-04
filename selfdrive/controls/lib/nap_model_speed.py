@@ -25,19 +25,31 @@ jerk-limited accel CEILING (``min()`` with the lead-free command only):
   ever min()'d with NAP's command. Recovery to the limit is NAP's own
   climb (map limit / MAX tracking, NAPMapSpeedAccel unchanged).
 - Corroboration gate, below the active limit (MAX after the map overlay):
-  * none (no mapped node, red-light camera, curve, limit drop): at most
-    5 mph under the limit, no firmer than -0.5 m/s^2, then hold;
+  * none (no verified stop, curve or limit drop): at most 5 mph under the
+    limit, no firmer than -0.5 m/s^2, then hold;
   * curve forecast or limit drop ahead: down to -1.5 m/s^2 and at most
     10 mph under the limit (curve follow, glide and the map limit still own
     the corner and the new limit);
-  * mapped signal / stop within max(150 m, 9 s): "prepare", no firmer than
-    -0.8 m/s^2 and at most 10 mph under the limit;
-  * confirmed stop (mapped node AND [plan stop point matches the stop line
-    for 1 s, or the red-light camera, or stop intent held 2.5 s with its stop
-    point not past the line + 20 m]): a stop
-    profile to the mapped stop line (node - 10 m), <= 2.5 m/s^2, and the
-    "Stopping for red light / stop sign" indication. After standstill it
-    holds (shouldStop) until the driver resumes; it never launches the car.
+  * verified stop (below): a stop profile to the line, <= 2.5 m/s^2, and the
+    "Stopping for red light / stop sign" indication; with no usable line
+    distance only the "prepare" phase (>= -0.8 m/s^2, <= 10 mph under).
+    After standstill it holds (shouldStop) until the driver resumes; it
+    never launches the car.
+- Stop verification (t1507u). The moment the plan turns toward a stop, the
+  module raises a request id (``verify_req``, published as
+  longitudinalPlan.napStopVerifyReq) and stopverifyd reads the road camera
+  at 5 Hz. Until the stop is verified the model only gets the 5 mph
+  allowance. It is verified by:
+  * a red head over the planned path (2 frames) that the stop profile can
+    still make (needed decel <= 2.5 m/s^2);
+  * a yellow head (3 frames) more than 3.5 s from the line: a green ->
+    yellow closer than that is driven through (Justin's late-yellow rule);
+  * a confirmed stop sign from the optional other-sign reader;
+  * the map: the plan's stop point matches a mapped stop line for 1 s.
+  A confirmed green, the line getting closer than 2 s, or 10 s without a
+  verdict rejects the request: the model's stop is ignored (no ceiling, NAP
+  holds speed) until the plan's stop intent has been gone for 1 s. A verified
+  light that turns green releases the stop the same way.
 - Precedence: a live or held lead, a roundabout (map funnel / template),
   long control off, a gas press or Gap Lock reset the module to idle and
   it outputs nothing (lead follow, Gap Lock and the ring code own those).
@@ -71,8 +83,16 @@ STOPLINE_M = 10.0
 CONSIST_ABS_M = 20.0
 CONSIST_REL = 0.35
 CONSIST_S = 1.0
-PERSIST_STOP_S = 2.5
-PERSIST_PAST_LINE_M = 20.0  # a held stop intent confirms only if its stop point is not past the mapped line
+# Stop verification.
+VERIFY_TIMEOUT_S = 10.0     # no verdict this long after the request: reject
+VERIFY_BY_TTL_S = 2.0       # not verified with the line this close (s at current speed): reject
+YELLOW_MIN_TTL_S = 3.5      # a yellow closer than this to the line is driven through
+A_VERIFY_MAX = 2.5          # a verdict the stop profile cannot make (needed decel) is rejected
+RAMP_LAG_S = 0.8            # distance lost while the ceiling ramps in at JERK_STOP, as time at v
+LIGHT_TO_LINE_M = 15.0      # line estimate from a head distance when the plan has no stop point
+ANSWER_STALE_S = 0.5
+REOPEN_WHY = ("green", "turned_green")
+EPISODE_CLEAR_S = 1.0
 UNCORR_FLOOR_MPH = 5.0
 PREPARE_FLOOR_MPH = 10.0
 A_UNCORR = -0.5
@@ -86,6 +106,7 @@ STOP_CREEP_MS = 3.0
 A_STOP_CREEP = -0.4
 STOP_HANDOFF_MS = 0.5
 UNCONFIRM_S = 1.0
+STOP_SHORT_M = 3.0
 FLOOR_BAND_MS = 0.25
 LOG_PERIOD_S = 0.5
 
@@ -96,12 +117,25 @@ STATE_RELEASE = 3    # model released, ceiling ramping back up at the jerk limit
 STATE_BLOCKED = 4    # lead / roundabout / gas / long off: input ignored
 
 WHY = ("", "uncorr", "uncorr_hold", "curve", "limit_drop", "map_prepare", "map_prepare_hold",
-       "map_stop", "cam_stop", "stopped", "release")
+       "map_stop", "cam_stop", "stopped", "release", "prepare", "prepare_hold", "rejected")
 WHY_CODE = {w: i for i, w in enumerate(WHY)}
 
 IND_NONE = 0
 IND_RED_LIGHT = 1
 IND_STOP_SIGN = 2
+
+VERIFY_NONE = 0
+VERIFY_PENDING = 1
+VERIFY_LIGHT = 2
+VERIFY_SIGN = 3
+VERIFY_MAP = 4
+VERIFY_REJECTED = 5
+VERIFIED = (VERIFY_LIGHT, VERIFY_SIGN, VERIFY_MAP)
+
+LIGHT_NONE = 0
+LIGHT_GREEN = 1
+LIGHT_YELLOW = 2
+LIGHT_RED = 3
 
 NODE_SIGNAL = "signal"
 NODE_STOP = "stop"
@@ -121,7 +155,13 @@ class BlendInputs:
   limit_drop: bool = False       # map limit drop ahead within the corroboration range
   node_kind: str | None = None   # NODE_SIGNAL / NODE_STOP from a map signal layer (None on nap-alpha today)
   node_dist: float | None = None # m to the mapped node
-  red_light_cam: bool = False    # camera-confirmed red ahead
+  # stopverifyd's latest answer (stopVerifyNAP); used only when ans_req == this module's request id.
+  ans_req: int = 0
+  ans_age: float = 1e9           # s since the answer arrived
+  ans_light: int = LIGHT_NONE    # confirmed head over the path: green / yellow / red
+  ans_light_dist: float = -1.0   # m, -1 none
+  ans_green_seen: bool = False
+  ans_stop_sign: bool = False
 
 
 @dataclass
@@ -131,6 +171,9 @@ class BlendOutput:
   indication: int = IND_NONE
   state: int = STATE_IDLE
   why: str = ""
+  verify_req: int = 0            # request id for stopverifyd (0: none)
+  verify_state: int = VERIFY_NONE
+  verify_why: str = ""
   extra: dict = field(default_factory=dict)
 
 
@@ -169,6 +212,7 @@ class ModelSpeedBlend:
   """Stateful blend. ``step()`` never raises (the planner also wraps it)."""
 
   def __init__(self) -> None:
+    self._req_counter = 0
     self.reset()
 
   def reset(self) -> None:
@@ -181,10 +225,77 @@ class ModelSpeedBlend:
     self.ceiling: float | None = None
     self.stopped = False
     self.stopping = False
+    self.stop_d_line = math.inf
     self.unconfirmed_t = 0.0
     self.stop_kind: str | None = None
     self.last = BlendOutput(state=STATE_IDLE)
     self._primed = False
+    self._end_episode()
+
+  def _end_episode(self) -> None:
+    self.v_state = VERIFY_NONE
+    self.v_req = 0
+    self.v_t = 0.0
+    self.v_why = ""
+    self.v_kind: str | None = None
+    self.clear_t = 0.0
+
+  def _verify(self, x: BlendInputs, intent: bool, v: float, dt: float, d_line: float, node_ok: bool) -> None:
+    """Advance this stop episode's verification (request id, verdict, rejection)."""
+    if self.v_state == VERIFY_NONE:
+      if not (intent and v > STOP_INTENT_MIN_V):
+        return
+      self._req_counter = self._req_counter % 0xFFFFFFFE + 1
+      self.v_state, self.v_req, self.v_t, self.v_why = VERIFY_PENDING, self._req_counter, 0.0, "pending"
+    held = self.stopped or self.stopping
+    self.clear_t = 0.0 if (intent or held) else self.clear_t + dt
+    if self.clear_t >= EPISODE_CLEAR_S:
+      self._end_episode()
+      return
+    self.v_t += dt
+    fresh = int(x.ans_req) == self.v_req and float(x.ans_age) <= ANSWER_STALE_S
+    green = fresh and int(x.ans_light) == LIGHT_GREEN
+    ttl = d_line / max(v, 0.1) if math.isfinite(d_line) else math.inf
+    # Decel the stop profile would need, counting its aim short of the line and the jerk-limited ramp in.
+    d_eff = d_line - STOP_SHORT_M - v * RAMP_LAG_S
+    a_need = v * v / (2.0 * max(d_eff, 1.0)) if math.isfinite(d_line) else 0.0
+    if self.v_state == VERIFY_LIGHT:
+      if fresh and int(x.ans_light) == LIGHT_GREEN and v > STOP_INTENT_MIN_V:
+        self.v_state, self.v_why = VERIFY_REJECTED, "turned_green"
+      return
+    # A green rejection can still be overturned by a later red / yellow verdict (the light changed);
+    # every other rejection holds for the episode.
+    if not (self.v_state == VERIFY_PENDING or (self.v_state == VERIFY_REJECTED and self.v_why in REOPEN_WHY)):
+      return
+    pending = self.v_state == VERIFY_PENDING
+    if green:
+      self.v_state, self.v_why = VERIFY_REJECTED, "green"
+    elif fresh and int(x.ans_light) == LIGHT_RED:
+      ok = a_need <= A_VERIFY_MAX
+      self.v_state, self.v_why = (VERIFY_LIGHT, "red") if ok else (VERIFY_REJECTED, "late_red")
+    elif fresh and int(x.ans_light) == LIGHT_YELLOW:
+      ok = ttl > YELLOW_MIN_TTL_S and a_need <= A_VERIFY_MAX
+      self.v_state, self.v_why = (VERIFY_LIGHT, "yellow") if ok else (VERIFY_REJECTED, "late_yellow")
+    elif fresh and bool(x.ans_stop_sign):
+      ok = a_need <= A_VERIFY_MAX
+      self.v_state, self.v_why = (VERIFY_SIGN, "stop_sign") if ok else (VERIFY_REJECTED, "late_sign")
+    elif node_ok and self.cons_t >= CONSIST_S:
+      self.v_state, self.v_why, self.v_kind = VERIFY_MAP, "map", x.node_kind
+    elif pending and self.v_t >= VERIFY_TIMEOUT_S:
+      self.v_state, self.v_why = VERIFY_REJECTED, "timeout"
+    elif pending and ttl < VERIFY_BY_TTL_S:
+      self.v_state, self.v_why = VERIFY_REJECTED, "too_close"
+
+  def _line_distance(self, x: BlendInputs, stop_d: float, nd: float | None, node_ok: bool) -> tuple[float, str]:
+    """(m, source) to where the stop should end: the mapped line, else the plan's stop point, else head - 15 m."""
+    if node_ok and nd is not None:
+      return max(nd - STOPLINE_M, 0.0), "map"
+    if math.isfinite(stop_d):
+      return stop_d, "plan"
+    ld = float(x.ans_light_dist)
+    if int(x.ans_req) == self.v_req and self.v_req and math.isfinite(ld) and ld > 0.0:
+      return max(ld - LIGHT_TO_LINE_M, 0.0), "head"
+    return math.nan, ""
 
   def _ramp(self, target: float, a_cmd: float, jerk: float, dt: float) -> float:
     c = self.ceiling
@@ -231,10 +342,14 @@ class ModelSpeedBlend:
     cons = node_in_range and stop_point_matches(stop_d, nd)
     self.cons_t = self.cons_t + dt if cons else 0.0
 
-    # Hysteresis: enter on a sustained decel request (or a matched stop line), leave on a sustained release.
+    d_line, d_src = self._line_distance(x, stop_d, nd, node_in_range)
+    self._verify(x, intent, v, dt, d_line, node_in_range)
+    verified = self.v_state in VERIFIED
+
+    # Hysteresis: enter on a sustained decel request (or a verified stop), leave on a sustained release.
     if not self.on:
       self.t_on = self.t_on + dt if self.af < ENTER_A else 0.0
-      if self.t_on >= ENTER_S or self.cons_t >= CONSIST_S:
+      if self.t_on >= ENTER_S or verified:
         self.on = True
         self.t_off = 0.0
     elif not self.stopped:
@@ -254,10 +369,8 @@ class ModelSpeedBlend:
     indication = IND_NONE
     should_stop = False
     if self.on:
-      persist = (self.stop_t >= PERSIST_STOP_S and nd is not None and math.isfinite(stop_d)
-                 and stop_d <= nd + PERSIST_PAST_LINE_M)
-      confirmed = node_in_range and (self.cons_t >= CONSIST_S or x.red_light_cam or persist)
-      if confirmed and nd is not None:
+      confirmed = verified
+      if confirmed:
         self.unconfirmed_t = 0.0
       elif self.stopping and v > STOP_INTENT_MIN_V:
         # Above 2 m/s a stop stays committed only while it stays confirmed (a green the model
@@ -266,35 +379,43 @@ class ModelSpeedBlend:
         if self.unconfirmed_t >= UNCONFIRM_S:
           self.stopping = False
           self.stop_kind = None
-      if self.stopped or self.stopping or (confirmed and nd is not None):
+      if self.stopped or self.stopping or (confirmed and math.isfinite(d_line)):
         if not (self.stopped or self.stopping):
-          self.stop_kind = x.node_kind
+          self.stop_kind = NODE_STOP if (self.v_state == VERIFY_SIGN or
+                                         (self.v_state == VERIFY_MAP and self.v_kind == NODE_STOP)) else NODE_SIGNAL
+          self.stop_d_line = d_line
         self.stopping = True
-        d_line = max((nd if nd is not None else 0.0) - STOPLINE_M, 4.0)
-        a_line = -v * v / (2.0 * d_line)
+        if math.isfinite(d_line) and (d_src != "head" or not math.isfinite(self.stop_d_line)):
+          self.stop_d_line = d_line
+        else:
+          # No fresh map / plan distance (the plan stops reporting a stop point under 2 m/s):
+          # dead-reckon the last one rather than switch to the coarser head estimate.
+          self.stop_d_line = max(self.stop_d_line - v * dt, 0.0)
+        # Aim a few metres short of the line: the jerk-limited ramp lags the profile, and the
+        # remaining-distance law needs margin near the end instead of a floor that under-brakes.
+        a_line = -v * v / (2.0 * max(self.stop_d_line - STOP_SHORT_M, 1.0))
         if v < STOP_CREEP_MS:
           a_line = min(a_line, A_STOP_CREEP)  # finish the stop instead of creeping up to the line
         target = max(a_line, A_STOP) if not self.stopped else A_STOP
         jerk = JERK_STOP
-        why = "stopped" if self.stopped else "map_stop"
+        why = "stopped" if self.stopped else ("map_stop" if self.v_state == VERIFY_MAP else "cam_stop")
         if v < STANDSTILL_MS:
           self.stopped = True
           why = "stopped"
         should_stop = self.stopped or v < STOP_HANDOFF_MS  # longcontrol's stopping state finishes it
         indication = IND_STOP_SIGN if self.stop_kind == NODE_STOP else IND_RED_LIGHT
-      elif node_in_range:
+      elif confirmed:
+        # Verified, but no usable distance to the line yet: prepare only.
         target = self._floored(max(self.af, A_PREPARE), v, lim - PREPARE_FLOOR_MPH * MPH)
-        why = "map_prepare" if (target is not None and target < 0.0) else "map_prepare_hold"
+        why = "prepare" if (target is not None and target < 0.0) else "prepare_hold"
       elif x.curve or x.limit_drop:
         # NAP's curve follow / glide and map limit own the corner and the new limit (they are in a_cmd);
         # the model only adds an earlier lift, down to 10 mph under the limit.
         target = self._floored(max(self.af, A_CORR), v, lim - PREPARE_FLOOR_MPH * MPH)
         why = "curve" if x.curve else "limit_drop"
-      elif x.red_light_cam and math.isfinite(stop_d):
-        # Camera red without a mapped node: follow the model's own stop, no firmer than A_STOP.
-        target = max(min(self.af, -v * v / (2.0 * max(stop_d, 4.0))), A_STOP)
-        jerk, why = JERK_STOP, "cam_stop"
-        indication = IND_RED_LIGHT
+      elif self.v_state == VERIFY_REJECTED:
+        # Not verified: the model's stop is ignored and NAP holds speed.
+        target, why = None, "rejected"
       else:
         target = self._floored(max(self.af, A_UNCORR), v, lim - UNCORR_FLOOR_MPH * MPH)
         why = "uncorr" if (target is not None and target < 0.0) else "uncorr_hold"
@@ -319,8 +440,9 @@ class ModelSpeedBlend:
 
     self.last = BlendOutput(
       a_ceiling=self.ceiling, should_stop=should_stop, indication=indication, state=state, why=why,
+      verify_req=self.v_req, verify_state=self.v_state, verify_why=self.v_why,
       extra={"af": self.af, "intent": intent, "vmin": vmin, "sd": stop_d, "nd": nd, "cons_t": self.cons_t,
-             "stop_t": self.stop_t, "tgt": target},
+             "stop_t": self.stop_t, "tgt": target, "dl": d_line, "vt": self.v_t},
     )
     return self.last
 
@@ -344,7 +466,10 @@ def format_log_line(t: float, x: BlendInputs, out: BlendOutput, a_final: float, 
     "ceil": _r(out.a_ceiling, 3), "cmd": _r(x.a_cmd, 3), "out": _r(a_final, 3), "stock": _r(a_stock, 3),
     "int": int(bool(e.get("intent"))), "vmin": _r(e.get("vmin")), "sd": _r(e.get("sd"), 1),
     "nk": x.node_kind or "", "nd": _r(x.node_dist, 1), "cons": _r(e.get("cons_t")), "stp": _r(e.get("stop_t")),
-    "cv": int(bool(x.curve)), "ld": int(bool(x.limit_drop)), "cam": int(bool(x.red_light_cam)), "blk": x.blocked,
+    "cv": int(bool(x.curve)), "ld": int(bool(x.limit_drop)), "blk": x.blocked,
+    "vr": int(out.verify_req), "vs": int(out.verify_state), "vw": out.verify_why, "vt": _r(e.get("vt"), 1),
+    "dl": _r(e.get("dl"), 1), "ar": int(x.ans_req), "aa": _r(x.ans_age, 2), "al": int(x.ans_light),
+    "ad": _r(x.ans_light_dist, 1), "ag": int(bool(x.ans_green_seen)), "as": int(bool(x.ans_stop_sign)),
     "vp": [_r(vv, 1) for vv in list(x.v_plan)[::4]],
   }
   return "napmodelspeed " + json.dumps(rec, separators=(",", ":"))

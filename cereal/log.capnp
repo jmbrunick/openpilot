@@ -1225,6 +1225,9 @@ struct LongitudinalPlan @0xe00b5b3eba12876c {
   napModelBlendWhy @49 :UInt8;       # nap_model_speed.WHY index (uncorr, curve, limit_drop, map_prepare, map_stop, ...)
   napModelBlendStop @50 :UInt8;      # 0 none, 1 stopping for red light, 2 stopping for stop sign (confirmed stop only)
   napModelBlendA @51 :Float32;       # m/s^2, the blend's ceiling (<= 0 while on), 0 when none
+  # NAP stop verification (nap_model_speed.py + stopverifyd). 0 with Experimental Mode off.
+  napStopVerifyReq @52 :UInt32;      # non-zero while a model stop request waits on / holds a camera check
+  napStopVerifyState @53 :UInt8;     # 0 none, 1 pending, 2 light, 3 stop sign, 4 map stop line, 5 rejected
 
 
   solverExecutionTime @35 :Float32;
@@ -2624,7 +2627,7 @@ struct Event {
     otherSignsNAP @112 :Custom.OtherSignsNAP;
     stoplightNAP @113 :Custom.StoplightNAP;
     customReserved7 @114 :Custom.CustomReserved7;
-    customReserved8 @115 :Custom.CustomReserved8;
+    stopVerifyNAP @115 :Custom.StopVerifyNAP;
     customReserved9 @116 :Custom.CustomReserved9;
     customReserved10 @136 :Custom.CustomReserved10;
     customReserved11 @137 :Custom.CustomReserved11;

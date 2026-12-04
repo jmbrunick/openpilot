@@ -252,7 +252,31 @@ struct StoplightNAP @0xf98d843bfd7004a3 {
 struct CustomReserved7 @0xb86e6369214c01c8 {
 }
 
-struct CustomReserved8 @0xf416ec09499d9d19 {
+# NAP stop verification (selfdrive/nap_stopverify). Camera check on demand:
+# published at ~5 Hz only while the model-speed blend has a stop request up
+# (longitudinalPlan.napStopVerifyReq), plus one inactive message when it drops.
+# It only reports; the planner decides. Same type id as the old empty
+# CustomReserved8.
+struct StopVerifyNAP @0xf416ec09499d9d19 {
+  reqId @0 :UInt32;          # the request this answers (0: no request)
+  active @1 :Bool;
+  light @2 :UInt8;           # head over the planned path, confirmed: 0 none, 1 green, 2 yellow, 3 red
+  lightStreak @3 :UInt8;     # consecutive frames of the current colour
+  lightDistM @4 :Float32;    # m, head distance (height estimate), -1 none
+  lightLateralM @5 :Float32; # m, head lateral from the path, + right
+  lightConf @6 :Float32;     # 0..1 heuristic
+  greenSeen @7 :Bool;        # a confirmed green during this request
+  redSeen @8 :Bool;
+  yellowSeen @9 :Bool;
+  stopSign @10 :Bool;        # otherSignsNAP confirmed a stop sign (needs the optional reader weights)
+  stopSignConf @11 :Float32;
+  signReader @12 :Bool;      # the other-sign reader is installed and on
+  frames @13 :UInt16;        # frames checked for this request
+  scanMs @14 :Float32;
+  frameReason @15 :Text;     # why no frame was checked ("" when one was)
+  nRed @16 :UInt8;           # heads of each colour in the path region this frame
+  nYellow @17 :UInt8;
+  nGreen @18 :UInt8;
 }
 
 struct CustomReserved9 @0xa1680744031fdb2d {

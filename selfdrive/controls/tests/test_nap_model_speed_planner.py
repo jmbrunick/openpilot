@@ -54,6 +54,7 @@ def test_exp_off_never_calls_the_blend(monkeypatch):
   planner.publish(inputs, pub)
   p = pub.message.longitudinalPlan
   assert (p.napModelBlendState, p.napModelBlendWhy, p.napModelBlendStop, p.napModelBlendA) == (0, 0, 0, 0.0)
+  assert (p.napStopVerifyReq, p.napStopVerifyState) == (0, 0)
 
 
 def test_exp_on_preap_skips_the_raw_min_and_caps_the_pull():
@@ -188,3 +189,89 @@ def test_selfdrived_events_exist():
   for name, text in (("napStoppingRedLight", "Stopping for red light"), ("napStoppingStopSign", "Stopping for stop sign")):
     ev = getattr(log.OnroadEvent.EventName, name)
     assert EVENTS[ev][ET.WARNING].alert_text_1 == text
+
+
+# ---- stop verification wiring (stopverifyd answer -> blend) ----
+
+def _stop_plan(v, d_stop):
+  a = v * v / (2.0 * d_stop)
+  return [max(0.0, v - a * t) for t in ModelConstants.T_IDXS]
+
+
+def _with_answer(inputs, req=0, light=0, dist=-1.0, active=True, age_ns=50_000_000):
+  """Give the fake SubMaster a stopVerifyNAP answer (seen / logMonoTime like the real one)."""
+  from cereal import messaging
+  msg = messaging.new_message("stopVerifyNAP")
+  sv = msg.stopVerifyNAP
+  sv.reqId, sv.active, sv.light, sv.lightDistM = int(req), bool(active), int(light), float(dist)
+  inputs["stopVerifyNAP"] = sv
+  inputs.seen = {"stopVerifyNAP": True}
+  inputs.logMonoTime = {"modelV2": 10_000_000_000, "stopVerifyNAP": 10_000_000_000 - age_ns}
+
+
+def _publish(planner, inputs):
+  pub = _CapturingPubMaster()
+  planner.publish(inputs, pub)
+  return pub.message.longitudinalPlan
+
+
+def test_stop_intent_raises_a_request_and_waits_with_the_allowance():
+  v = 18.0
+  planner, inputs, _ = _planner(v, accel=0.0)
+  _set_cruise(inputs, v)
+  _long_on(inputs)
+  _exp(inputs, on=True, a_model=-1.5, v_plan=_stop_plan(v, 70.0))
+  out = _steps(planner, inputs, 1)
+  p = _publish(planner, inputs)
+  assert p.napStopVerifyReq != 0 and p.napStopVerifyState == 1  # the first frame the intent fires
+  out = _steps(planner, inputs, 40)
+  assert min(out) >= -0.5 - 1e-6  # unverified: only the uncorroborated allowance
+  assert planner.model_blend_stop == 0
+
+
+def test_camera_red_for_this_request_verifies_the_stop():
+  v = 15.0
+  planner, inputs, _ = _planner(v, accel=0.0)
+  _set_cruise(inputs, v)
+  _long_on(inputs)
+  _exp(inputs, on=True, a_model=-1.5, v_plan=_stop_plan(v, 70.0))
+  _steps(planner, inputs, 2)
+  req = _publish(planner, inputs).napStopVerifyReq
+  _with_answer(inputs, req=req + 7, light=3, dist=85.0)  # another request's answer: ignored
+  _steps(planner, inputs, 5)
+  assert _publish(planner, inputs).napStopVerifyState == 1
+  _with_answer(inputs, req=req, light=3, dist=85.0)
+  out = _steps(planner, inputs, 40)
+  p = _publish(planner, inputs)
+  assert p.napStopVerifyState == 2
+  assert p.napModelBlendStop == 1  # "Stopping for red light"
+  assert p.napModelBlendWhy == lp.WHY_CODE["cam_stop"]
+  assert min(out) < -0.8
+
+
+def test_camera_green_rejects_and_the_command_is_nap_s():
+  v = 15.0
+  planner, inputs, _ = _planner(v, accel=0.0)
+  _set_cruise(inputs, v)
+  _long_on(inputs)
+  _exp(inputs, on=True, a_model=-1.5, v_plan=_stop_plan(v, 70.0))
+  _steps(planner, inputs, 2)
+  req = _publish(planner, inputs).napStopVerifyReq
+  _with_answer(inputs, req=req, light=1, dist=60.0)
+  _steps(planner, inputs, 60)
+  p = _publish(planner, inputs)
+  assert p.napStopVerifyState == 5 and p.napModelBlendStop == 0
+  assert planner.model_blend_a == 0.0 or p.napModelBlendWhy in (lp.WHY_CODE["rejected"], lp.WHY_CODE["release"])
+
+
+def test_stale_answer_is_not_a_verdict():
+  v = 15.0
+  planner, inputs, _ = _planner(v, accel=0.0)
+  _set_cruise(inputs, v)
+  _long_on(inputs)
+  _exp(inputs, on=True, a_model=-1.5, v_plan=_stop_plan(v, 70.0))
+  _steps(planner, inputs, 2)
+  req = _publish(planner, inputs).napStopVerifyReq
+  _with_answer(inputs, req=req, light=3, dist=60.0, age_ns=2_000_000_000)
+  _steps(planner, inputs, 20)
+  assert _publish(planner, inputs).napStopVerifyState == 1
