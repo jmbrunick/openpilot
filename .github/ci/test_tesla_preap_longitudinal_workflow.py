@@ -154,7 +154,7 @@ def test_additive_follow_telemetry_is_ignored_by_process_replay():
 
 def main():
   test_nap_branches_run_on_push()
-  test_nap_ci_uses_fork_lfs_storage()
+  test_build_release_pulls_lfs_from_comma_bucket()
   test_named_focused_job_is_present()
   test_focused_tests_and_mutations_are_pinned()
   test_focused_job_builds_generated_mpc_dependencies()
