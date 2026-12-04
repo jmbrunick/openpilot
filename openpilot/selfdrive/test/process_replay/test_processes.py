@@ -46,7 +46,7 @@ PREAP_PROCS = ("card", "controlsd", "selfdrived", "radard", "plannerd", "lagd")
 ALL_REPLAY_PROCS = tuple(cfg.proc_name for cfg in CONFIGS if cfg.proc_name not in EXCLUDED_PROCS)
 PROC_BY_NAME = {cfg.proc_name: cfg for cfg in CONFIGS if cfg.proc_name not in EXCLUDED_PROCS}
 
-ARTIFACTS_REPO = "NotAutopilot/ci-artifacts"
+ARTIFACTS_REPO = "jmbrunick/ci-artifacts"
 ARTIFACTS_BRANCH = "process-replay"
 ARTIFACTS_RAW = f"https://raw.githubusercontent.com/{ARTIFACTS_REPO}"
 
@@ -599,8 +599,16 @@ def legacy_ref_filename(segment: str, process: str, ref_commit: str) -> str:
   return f"{segment}_{process}_{ref_commit}.zst".replace("|", "_")
 
 
+def github_api_headers() -> dict[str, str]:
+  headers = {"Accept": "application/vnd.github+json"}
+  token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+  if token:
+    headers["Authorization"] = f"Bearer {token}"
+  return headers
+
+
 def pin_artifacts_commit(branch: str = ARTIFACTS_BRANCH, opener: Callable[..., Any] = urlopen) -> str:
-  req = Request(f"https://api.github.com/repos/{ARTIFACTS_REPO}/git/ref/heads/{branch}", headers={"Accept": "application/vnd.github+json"})
+  req = Request(f"https://api.github.com/repos/{ARTIFACTS_REPO}/git/ref/heads/{branch}", headers=github_api_headers())
   with opener(req, timeout=30) as resp:
     body = resp.read(MAX_GITHUB_REF_BODY_BYTES + 1)
   if len(body) > MAX_GITHUB_REF_BODY_BYTES:

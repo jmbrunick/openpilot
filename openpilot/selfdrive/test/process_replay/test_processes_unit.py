@@ -142,7 +142,7 @@ def test_pin_and_artifacts_url_require_full_sha():
   sha = tp.pin_artifacts_commit(opener=lambda *a, **k: FakeResp())
   assert sha == "a" * 40
   url = tp.artifacts_file_url(sha, "ref_commit")
-  assert url == f"https://raw.githubusercontent.com/NotAutopilot/ci-artifacts/{sha}/ref_commit"
+  assert url == f"https://raw.githubusercontent.com/{tp.ARTIFACTS_REPO}/{sha}/ref_commit"
   with pytest.raises(ValueError):
     tp.artifacts_file_url("process-replay", "ref_commit")
 
@@ -535,3 +535,25 @@ def test_manifest_empty_body_is_malformed_not_legacy(monkeypatch):
 
   with pytest.raises(ValueError, match="empty body"):
     tp.load_artifacts_manifest("a" * 40, expected_ref_commit="b" * 40, url_file_cls=Empty)
+
+
+def test_pin_uses_github_token_when_set(monkeypatch):
+  seen: dict[str, str] = {}
+
+  class FakeResp:
+    def __enter__(self):
+      return self
+
+    def __exit__(self, *args):
+      return False
+
+    def read(self, *args, **kwargs):
+      return json.dumps({"object": {"sha": "b" * 40}}).encode()
+
+  def opener(req, timeout=30):
+    seen["auth"] = req.get_header("Authorization") or ""
+    return FakeResp()
+
+  monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+  assert tp.pin_artifacts_commit(opener=opener) == "b" * 40
+  assert seen["auth"] == "Bearer test-token"
