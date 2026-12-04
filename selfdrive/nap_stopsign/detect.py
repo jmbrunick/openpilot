@@ -35,6 +35,7 @@ RED_MAX_U = 12
 RED_HUE_K = 1.5
 CHROMA_SPREAD_REF = 60.0    # U + V 1..99 percentile spread of a normal daytime frame
 GAIN_MAX = 3.0
+GAIN_MIN_Y = 45             # frame median luma below this (night) keeps unit gain
 CELL = 2                    # half-res px per cell side
 CELL_MIN_PX = 2             # red px of 4 to turn a cell on
 MIN_SIDE_PX = 8             # half-res: 16 full-res px, a 30 in sign at about 125 m
@@ -77,10 +78,12 @@ class Sign:
   why: str = ""     # debug: the guard that rejected it ("" accepted)
 
 
-def chroma_gain(u: np.ndarray, v: np.ndarray) -> float:
+def chroma_gain(u: np.ndarray, v: np.ndarray, y: np.ndarray | None = None) -> float:
   """Scale for washed-out frames. Some drives (overcast, a camera running low saturation) put a
   stop sign's red at V - 128 of 10..15 where a normal frame reads 40..60. The frame's own chroma
   spread (1st..99th percentile of U and V, sampled every 8th px) sets the gain, 1..GAIN_MAX."""
+  if y is not None and float(np.median(y[::8, ::8])) < GAIN_MIN_Y:
+    return 1.0   # night: low chroma is the dark, not a washed-out camera; a gain would paint lamps red
   us = u[::8, ::8].astype(np.int16)
   vs = v[::8, ::8].astype(np.int16)
   spread = float(np.percentile(us, 99) - np.percentile(us, 1) + np.percentile(vs, 99) - np.percentile(vs, 1))
@@ -213,7 +216,16 @@ def features(mask, ys, us_, vs_, ty0, ty1, tx0, tx1) -> dict:
   rV = vs_[R0:R1, C0:C1][ring]
   rM = mask[R0:R1, C0:C1][ring]
   yellow = (rU <= -25) & (rV >= -5) & (rY >= 70)
+  # Legend band: STOP's letters leave a non-red band across the middle; above and below it the face is solid red.
+  inner = np.zeros_like(sub)
+  inner[:, int(0.15 * w):max(int(0.15 * w) + 1, int(0.85 * w))] = True
+
+  def holes(a, b):
+    rows = slice(int(a * h), max(int(a * h) + 1, int(b * h)))
+    m = inner[rows]
+    return float(1.0 - sub[rows][m].mean()) if m.any() else 0.0
   return {
+    "hole_top": holes(0.12, 0.32), "hole_mid": holes(0.36, 0.64), "hole_bot": holes(0.68, 0.88),
     "red_y": float(np.median(ry)), "red_v": float(np.median(rv)), "red_y90": float(np.percentile(ry, 90)),
     "bright": float((Y >= 200).mean()), "ring_red": float(rM.mean()) if rM.size else 0.0,
     "ring_yellow": float(yellow.mean()) if yellow.size else 0.0,
@@ -291,7 +303,7 @@ def find_stop_signs(y_half: np.ndarray, u: np.ndarray, v: np.ndarray, cam, view:
   r0, r1, c0, c1 = (x // (2 * CELL) * CELL for x in b)
   r1 = min(r1 + CELL, y_half.shape[0])
   c1 = min(c1 + CELL, y_half.shape[1])
-  gain = chroma_gain(u, v)
+  gain = chroma_gain(u, v, y_half)
   ys = y_half[r0:r1, c0:c1]
   us_, vs_ = signed(u[r0:r1, c0:c1], v[r0:r1, c0:c1], gain)
   mask = red_mask(ys, us_, vs_)

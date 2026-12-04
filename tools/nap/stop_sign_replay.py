@@ -66,6 +66,7 @@ def scan(fc, model, calib, idx_mono, crops, tag):
       path = PR.straight_path()
     t0 = time.monotonic()
     signs = SS.find_stop_signs(*planes, cam, view, path, debug=DEBUG)
+    gain = SS.chroma_gain(planes[1], planes[2], planes[0]) if (DEBUG and signs) else None
     ms = (time.monotonic() - t0) * 1e3
     det = []
     for k, s in enumerate(signs):
@@ -75,7 +76,7 @@ def scan(fc, model, calib, idx_mono, crops, tag):
       det.append({"x": round(s.x), "y": round(s.y), "side": s.side, "d": round(s.dist_m, 1), "lat": round(s.lateral_m, 2),
                   "h": round(s.height_m, 2), "fill": round(s.fill, 3), "score": round(s.score, 2), "crop": name,
                   "why": s.why, "feat": {k: round(x, 3) for k, x in (s.feat or {}).items()}})
-    rows.append({"tag": tag, "idx": idx, "mono": round(mono, 2), "ms": round(ms, 2), "det": det})
+    rows.append({"tag": tag, "idx": idx, "mono": round(mono, 2), "ms": round(ms, 2), "det": det, "gain": gain})
   return rows
 
 
