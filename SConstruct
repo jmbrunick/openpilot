@@ -272,7 +272,8 @@ SConscript(['panda/SConscript'])
 
 # Tesla radar DBCs are generated, not in git. TICI/device scons defaults
 # extras=False (--minimal), so this cannot live only behind extras.
-# extras still builds libsafety.so for pytest; do not enable extras on TICI.
+# libsafety.so is no longer a scons target: current opendbc has no
+# SConstruct and compiles it at import time in libsafety_py.
 opendbc_generated_dbcs = env.Command(
   target=[
     File('#opendbc_repo/opendbc/dbc/tesla_radar_bosch_generated.dbc'),
@@ -287,18 +288,6 @@ opendbc_generated_dbcs = env.Command(
   action='python3 ${SOURCES[0]}',
 )
 env.Alias('opendbc_generated_dbcs', opendbc_generated_dbcs)
-
-if GetOption('extras'):
-  env.Command(
-    target=[
-      File('#opendbc_repo/opendbc/safety/tests/libsafety/libsafety.so'),
-    ],
-    source=[
-      File('#opendbc_repo/SConstruct'),
-      File('#opendbc_repo/opendbc/safety/tests/libsafety/safety.c'),
-    ] + list(opendbc_generated_dbcs),
-    action='scons -C opendbc_repo',
-  )
 
 # Build rednose library
 SConscript(['rednose_repo/rednose/SConscript'])
