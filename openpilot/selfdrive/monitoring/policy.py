@@ -11,6 +11,7 @@ from openpilot.common.params import Params
 from openpilot.common.stat_live import RunningStatFilter
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.selfdrive.monitoring.nap_vision_check import apply_vision_check
+from openpilot.selfdrive.monitoring.nap_lookaway_gate import lookaway_exemption
 
 AlertLevel = log.DriverMonitoringState.AlertLevel
 MonitoringPolicy = log.DriverMonitoringState.MonitoringPolicy
@@ -180,6 +181,8 @@ class DriverMonitoring:
 
     self.alert_level = AlertLevel.none
     self.always_on = always_on
+    self.car_speed = 0.0
+    self.standstill = False
     self.distracted_types = defaultdict(bool)
     self.driver_distracted = False
     self.driver_distraction_filter = FirstOrderFilter(0., self.settings._DISTRACTED_FILTER_TS, DT_DMON)
@@ -283,6 +286,7 @@ class DriverMonitoring:
     self.distracted_types['sleep'] = bool(self.sleep_prob > self.settings._SLEEP_THRESH)
 
   def _update_states(self, driver_state, cal_rpy, car_speed, op_engaged, lowspeed, demo_mode=False, steering_angle_deg=0.):
+    self.car_speed = float(car_speed)
     if op_engaged != self.op_engaged_prev:
       self.always_on_sleep_filter.reset()
     self.op_engaged_prev = op_engaged
@@ -398,7 +402,9 @@ class DriverMonitoring:
     awareness_prev = self.awareness
     _reaching_alert_1 = self.awareness - self.step_change <= self.threshold_alert_1
     _reaching_alert_3 = self.awareness - self.step_change <= 0
-    lowspeed_exemption = lowspeed and _reaching_alert_1
+    # NAP 2 mph look-away gate replaces comma's 10 km/h exemption here only.
+    # Sleep detection still uses lowspeed (_ALERT_MIN_SPEED) in _update_states.
+    lowspeed_exemption = lookaway_exemption(self, lowspeed, _reaching_alert_1)
     always_on_exemption = always_on_valid and not op_engaged and _reaching_alert_3
 
     if self.awareness > 0 and \
@@ -493,6 +499,7 @@ class DriverMonitoring:
       enabled = True
       wrong_gear = False
       lowspeed = False
+      self.standstill = False
       driver_engaged = False
       brake_disengage_prob = 1.0
       steering_angle_deg = 0.0
@@ -502,6 +509,7 @@ class DriverMonitoring:
       enabled = sm['selfdriveState'].enabled
       wrong_gear = sm['carState'].gearShifter not in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low)
       lowspeed = car_speed < self.settings._ALERT_MIN_SPEED
+      self.standstill = bool(sm['carState'].standstill)
       driver_engaged = sm['carState'].steeringPressed or sm['carState'].gasPressed
       brake_disengage_prob = sm['modelV2'].meta.disengagePredictions.brakeDisengageProbs[0] # brake disengage prob in next 2s
       steering_angle_deg = sm['carState'].steeringAngleDeg
