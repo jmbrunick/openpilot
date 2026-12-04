@@ -366,7 +366,7 @@ MUTATIONS_B = (
   ),
   HistoricalMutation(
     name="lc-card-ignores-sustained-over-torque",
-    source_path="openpilot/selfdrive/car/car_specific.py",
+    source_path="openpilot/selfdrive/car/car_events.py",
     original=b"      over_torque=self._yank.over_torque, alc_direction=direction if alc_confirm else 0)\n",
     replacement=b"      over_torque=False, alc_direction=direction if alc_confirm else 0)\n",
     test_nodes=(
@@ -375,7 +375,7 @@ MUTATIONS_B = (
   ),
   HistoricalMutation(
     name="lc-card-hands3-ignores-alc-direction",
-    source_path="openpilot/selfdrive/car/car_specific.py",
+    source_path="openpilot/selfdrive/car/car_events.py",
     original=b"      over_torque=self._yank.over_torque, alc_direction=direction if alc_confirm else 0)\n",
     replacement=b"      over_torque=self._yank.over_torque, alc_direction=0)\n",
     test_nodes=(
