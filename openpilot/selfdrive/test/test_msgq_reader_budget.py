@@ -38,8 +38,13 @@ def _read(path: str) -> str:
 
 def num_readers() -> int:
   found = []
-  for rel in ("msgq/msgq.h", "msgq_repo/msgq/msgq.h"):
-    path = os.path.join(BASEDIR, rel)
+  paths = [os.path.join(BASEDIR, rel) for rel in ("msgq/msgq.h", "msgq_repo/msgq/msgq.h")]
+  try:
+    import msgq
+    paths.append(os.path.join(os.path.dirname(msgq.__file__), "msgq.h"))
+  except ImportError:
+    pass
+  for path in paths:
     if not os.path.exists(path):
       continue
     match = re.search(r"#define\s+NUM_READERS\s+(\d+)", _read(path))
@@ -318,7 +323,7 @@ def test_pandad_has_two_devicestate_readers():
 def test_always_on_daemons_are_counted():
   _, where = count_readers()
   blob = "\n".join(where["deviceState"])
-  for name in ("athenad.py", "uploader.py", "statsd.py", "manager.py"):
+  for name in ("athenad.py", "uploader.py", "manager.py"):  # upstream removed statsd
     assert name in blob, name
 
 

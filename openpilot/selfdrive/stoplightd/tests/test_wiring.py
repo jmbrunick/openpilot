@@ -80,7 +80,8 @@ def test_wav_is_plain_git_48k_mono():
     assert w.getframerate() == 48000 and w.getnchannels() == 1 and w.getsampwidth() == 2
     assert 0.4 <= w.getnframes() / 48000 <= 1.5
   assert not path.read_bytes().startswith(b"version https://git-lfs")
-  assert "selfdrive/assets/sounds/light_green.wav !filter !diff !merge -text" in text(".gitattributes")
+  gitattributes = (ROOT.parent / ".gitattributes").read_text()
+  assert "openpilot/selfdrive/assets/sounds/light_green.wav !filter !diff !merge -text" in gitattributes
 
 
 def test_settings_toggle():

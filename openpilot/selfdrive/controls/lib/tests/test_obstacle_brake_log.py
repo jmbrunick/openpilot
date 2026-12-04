@@ -70,5 +70,5 @@ def test_never_commanded():
   pub = src[src.index("  def publish"):]
   assert "obstacleBrakeDecel = float(decel)" in pub
   log = (ROOT / "cereal/log.capnp").read_text()
-  for f in ("obstacleWouldBrake @45 :Bool;", "obstacleBrakeDecel @46 :Float32;", "obstacleBrakeMode @47 :UInt8;"):
+  for f in ("obstacleWouldBrake @46 :Bool;", "obstacleBrakeDecel @47 :Float32;", "obstacleBrakeMode @48 :UInt8;"):
     assert f in log

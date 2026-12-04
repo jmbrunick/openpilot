@@ -128,13 +128,13 @@ def test_learned_offset_is_not_a_left_lane_nudge():
   missing = SimpleNamespace(steeringTorque=0.40, steeringPressed=False)
   assert abs(_driver_torque_nm(missing) - 0.40) < 1e-9
 
-  controls = Path("selfdrive/controls/controlsd.py").read_text()
+  controls = (Path(__file__).resolve().parents[2] / "controlsd.py").read_text()
   assert "self.lat_handoff.rest_bias" in controls
   assert "napStalkSeq" in controls
   sub = controls.split("messaging.SubMaster(", 1)[1].split(")", 1)[0]
   assert sub.count("'carState'") == 1
   assert "sub_sock" not in controls
-  desire = Path("selfdrive/controls/lib/desire_helper.py").read_text()
+  desire = (Path(__file__).resolve().parents[1] / "desire_helper.py").read_text()
   assert "napRestTorqueNm" in desire
 
 

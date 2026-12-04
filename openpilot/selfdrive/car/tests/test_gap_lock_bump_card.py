@@ -44,7 +44,7 @@ class FakeParams:
 class _Sm:
   def __init__(self, lead: bool):
     self.valid = {"radarState": True}
-    self._rs = SimpleNamespace(leadOne=SimpleNamespace(status=lead))
+    self._rs = SimpleNamespace(leadOne=SimpleNamespace(present=lead))
 
   def __getitem__(self, key):
     assert key == "radarState"

@@ -280,9 +280,11 @@ def test_timing_lines_are_greppable():
 def test_driving_cores_stay_with_modeld_and_controlsd():
   """Core 2 is the little core with no exclusive realtime owner on the 3X.
 
-  0 UI CTRL_HIGH, 1 sensord, 3 pandad and encoderd, 4 controlsd/card/selfdrived,
+  0 UI CTRL_HIGH, 3 pandad and encoderd, 4 controlsd/card/selfdrived,
   5 plannerd/radard, 6 camerad, 7 modeld FIFO. locationd's family is priority 5
-  on 0–3 and still preempts SCHED_IDLE on core 2.
+  on 0–3 and still preempts SCHED_IDLE on core 2. Since AGNOS 20.4 upstream
+  runs sensord on core 2 at priority 10 (comma #39262 "move off of cores 0-1");
+  it is light and preempts speedsignd's SCHED_IDLE reads like locationd does.
   """
   from pathlib import Path
   root = Path(__file__).resolve().parents[3]
@@ -293,11 +295,11 @@ def test_driving_cores_stay_with_modeld_and_controlsd():
   camerad = (root / "system" / "camerad" / "main.cc").read_text(encoding="utf-8")
   encoderd = (root / "system" / "loggerd" / "encoderd.cc").read_text(encoding="utf-8")
   locationd = (root / "selfdrive" / "locationd" / "locationd.py").read_text(encoding="utf-8")
-  hardware = (root / "system" / "hardware" / "tici" / "hardware.py").read_text(encoding="utf-8")
+  hardware = (root / "common" / "hardware" / "comma" / "hardware.py").read_text(encoding="utf-8")
   assert "config_realtime_process(7, 54)" in modeld
   assert "config_realtime_process(4, Priority.CTRL_HIGH)" in controlsd
   assert "config_realtime_process(0, Priority.CTRL_HIGH)" in ui
-  assert "config_realtime_process([1, ], 1)" in sensord
+  assert "config_realtime_process([2, ], 10)" in sensord
   assert "set_core_affinity({6})" in camerad
   assert "set_core_affinity({3})" in encoderd
   assert "config_realtime_process([0, 1, 2, 3], 5)" in locationd

@@ -46,7 +46,7 @@ jobs:
         command: ./tools/op.sh setup
     - name: Install NAP test deps
       # comma 0.11.3 dropped pytest for tools/test_runner.py; the NAP suites are pytest-style
-      run: uv pip install pytest pytest-xdist
+      run: uv pip install pytest pytest-xdist pillow
     - name: Build focused test dependencies
       run: scons -j$(nproc)
     - name: Run focused longitudinal tests
@@ -217,7 +217,7 @@ jobs:
       run: |
         sudo apt-get install -y libva-dev libva-drm2 libdrm-dev
         # NAP test modules import pytest; tools/test_runner.py collects them as modules
-        uv pip install natsort pytest pytest-xdist
+        uv pip install natsort pytest pytest-xdist pillow
     - name: Build openpilot
       run: scons -j$(nproc)
     - name: Validate process replay release contracts

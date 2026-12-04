@@ -51,7 +51,7 @@ def test_slow_loop_names_step_durations():
 def test_hardwared_times_steps_without_new_subscribers():
   src = (ROOT / "system" / "hardware" / "hardwared.py").read_text()
   assert 'PubMaster([\'deviceState\'])' in src
-  assert 'SubMaster(["peripheralState", "gpsLocationExternal", "selfdriveState", "pandaStates"], poll="pandaStates")' in src
+  assert 'SubMaster(["peripheralState", "gpsLocationExternal", "selfdriveState", "pandaStates", "chestnutState"], poll="pandaStates")' in src
   assert "carState" not in src
   assert 'cloudlog.warning({"event": "hardwared slow loop"' in src
   assert 'cloudlog.event("hardwared slow loop", error=True' in src

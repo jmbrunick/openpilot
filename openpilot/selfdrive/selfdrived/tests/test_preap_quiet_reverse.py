@@ -23,7 +23,7 @@ from openpilot.selfdrive.selfdrived.state import StateMachine
 
 AlertSize = log.SelfdriveState.AlertSize
 AlertStatus = log.SelfdriveState.AlertStatus
-AudibleAlert = car.CarControl.HUDControl.AudibleAlert
+AudibleAlert = log.SelfdriveState.AudibleAlert
 EventName = log.OnroadEvent.EventName
 State = log.SelfdriveState.OpenpilotState
 VisualAlert = car.CarControl.HUDControl.VisualAlert

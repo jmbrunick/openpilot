@@ -15,7 +15,7 @@ def test_minimal_scons_generates_tesla_radar_dbcs():
 
   result = subprocess.run(
     ["scons", "--minimal", "--no-cache", "opendbc_generated_dbcs"],
-    cwd=REPO,
+    cwd=REPO.parent,
     capture_output=True,
     text=True,
     check=False,

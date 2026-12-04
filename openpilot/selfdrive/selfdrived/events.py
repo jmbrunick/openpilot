@@ -1206,6 +1206,11 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   EventName.userBookmarkNotPaired: {
     ET.PERMANENT: NormalPermanentAlert("Bookmark Saved", "pair to connect\nto view", duration=1.5),
   },
+
+  # NAP: bookmarkd voice note (comma deprecated audioFeedback; NAP keeps @97).
+  EventName.audioFeedback: {
+    ET.PERMANENT: audio_feedback_alert,
+  },
 }
 
 # Keep generated EventName.hypermileFollowChanged (@108). nap-release uses

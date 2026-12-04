@@ -705,8 +705,8 @@ def test_panda_gear_out_clears_cruise_latch():
   """Panda must pcm_cruise_check(false) on gear-out, not controls_allowed=false alone."""
   rx = (Path(__file__).resolve().parents[5] /
         "opendbc_repo/opendbc/safety/modes/tesla_preap_rx.h").read_text()
-  assert "if (preap_gear != 4)" in rx
-  gear_block = rx.split("if (preap_gear != 4)")[1].split("preap_gear_prev = preap_gear")[0]
+  assert "if (safety.preap_gear != 4)" in rx
+  gear_block = rx.split("if (safety.preap_gear != 4)")[1].split("safety.preap_gear_prev = safety.preap_gear")[0]
   assert "pcm_cruise_check(false)" in gear_block
   assert "controls_allowed = false" not in gear_block
   assert "preap_last_stalk_engage_us = 0U" in gear_block
@@ -718,7 +718,7 @@ def test_panda_drive_set_matches_stalk_cancel_rearm():
   rx = (Path(__file__).resolve().parents[5] /
         "opendbc_repo/opendbc/safety/modes/tesla_preap_rx.h").read_text()
   set_block = rx.split("if (lever == 2)")[1].split("else if (lever == 1)")[0]
-  assert "if (!controls_allowed)" in set_block
+  assert "if (!safety.controls_allowed)" in set_block
   assert "pcm_cruise_check(false)" in set_block
   assert "pcm_cruise_check(true)" in set_block
 
@@ -730,7 +730,7 @@ def test_panda_tx_cancel_clears_latch_when_disallowed():
   assert "msg->addr == 0x45U" in tx
   cancel_block = tx.split("msg->addr == 0x45U")[1].split("DAS_steeringControl")[0]
   assert "lever == 1" in cancel_block
-  assert "!controls_allowed" in cancel_block
+  assert "!safety.controls_allowed" in cancel_block
   assert "pcm_cruise_check(false)" in cancel_block
 
 
