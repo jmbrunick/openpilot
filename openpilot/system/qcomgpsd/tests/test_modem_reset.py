@@ -5,6 +5,7 @@ the DIAG recv() raised, qcomgpsd exited 1, manager reported it not running and s
 soft-disabled openpilot with processNotRunning.
 """
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -12,6 +13,7 @@ from openpilot.common.serial import SerialException
 from openpilot.system.manager.optional_procs import OPTIONAL_PROCESS_NAMES, missing_required_processes
 from openpilot.system.manager.process_config import managed_processes
 from openpilot.system.qcomgpsd import qcomgpsd
+from openpilot.system.qcomgpsd.modemdiag import ModemDiag
 
 
 class Stop(Exception):
@@ -54,7 +56,7 @@ def fake_modem(monkeypatch):
 def test_reconnect_closes_old_session_and_sets_up_a_new_one(fake_modem, monkeypatch):
   monkeypatch.setattr(qcomgpsd, "ModemDiag", lambda: FakeDiag())
   old = FakeDiag()
-  new = qcomgpsd.reconnect_diag(old)
+  new = qcomgpsd.reconnect_diag(cast(ModemDiag, old))
   assert old.serial.closed
   assert new is not old
   assert fake_modem.setup == [new]

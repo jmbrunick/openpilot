@@ -19,7 +19,7 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 
 ROOT = Path(__file__).resolve().parents[4]
 REMOVED_NAMES = ("NAPLatTurnGeom", "lat_turn_geometry", "TurnGeometryCorrection", r"\bplan_curvature\b", "turn_geom", "NAPTurnInDelay",
-                 "NAPLatRefOffset")
+                 "NAPLatRefOffset", r"self\._ref_offset\b", "_turn_in_delay", "_turn_in_buttons")
 
 
 def _model_output(k_raw=0.6, with_action=True):

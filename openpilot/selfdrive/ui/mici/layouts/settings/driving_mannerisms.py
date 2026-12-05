@@ -142,8 +142,6 @@ class DrivingMannerismsLayoutMici(NavScroller):
     self._accel.refresh()
     self._follow_distance_city._load_value()
     self._follow_distance_hwy._load_value()
-    self._turn_in_delay._load_value()
-    self._ref_offset.refresh()
     for toggle in self._toggles:
       toggle.refresh()
 
