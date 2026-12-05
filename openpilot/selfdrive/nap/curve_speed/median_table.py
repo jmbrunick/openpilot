@@ -50,12 +50,25 @@ def _interp(x, xp, fp):
   return float(fp[-1])
 
 
+FAST_V_START = 0.5
+FAST_V_STEP = 0.25
+FAST_V_MAX = 60.0
+
+
 def fast_speed_for_radius(r_m: float) -> float:
-  """Lowest v with v² / r >= FAST_LAT(v) (the previous table)."""
+  """Lowest v with v² / r >= FAST_LAT(v) (the previous table), searched on a 0.25 m/s grid from 0.5 to 60.
+
+  FAST_LAT is never below its first value, so v² / r < min(FAST_LAT) is false for every v under
+  sqrt(min(FAST_LAT) * r): start the walk there instead of at 0.5. Same answer as walking from 0.5, but a gentle
+  bend (radius over a few hundred m, i.e. most highway curvature) takes a few steps instead of up to 238.
+  Dec 5 2026: walking from 0.5 was ~65% of plannerd's CPU in those bends (route 00000044).
+  """
   r = max(1.0, float(r_m))
-  v = 0.5
-  while v < 60.0 and v * v / r < _interp(v, FAST_LAT_BP_MS, FAST_LAT_MS2):
-    v += 0.25
+  k = int((math.sqrt(min(FAST_LAT_MS2) * r) - FAST_V_START) / FAST_V_STEP) - 1  # one step of float margin
+  k = min(max(0, k), int((FAST_V_MAX - FAST_V_START) / FAST_V_STEP))  # the walk ends on the 60.0 grid point
+  v = FAST_V_START + FAST_V_STEP * k
+  while v < FAST_V_MAX and v * v / r < _interp(v, FAST_LAT_BP_MS, FAST_LAT_MS2):
+    v += FAST_V_STEP
   return v
 
 
