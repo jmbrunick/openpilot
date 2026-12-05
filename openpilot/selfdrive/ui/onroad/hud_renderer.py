@@ -1,0 +1,310 @@
+import time
+
+import raylib_nb as rl
+from dataclasses import dataclass
+from openpilot.common.constants import CV
+from openpilot.selfdrive.controls.lib.gap_lock import gap_lock_hud_chip
+from openpilot.selfdrive.ui.onroad.speed_sign_hud import SpeedSignHud
+from openpilot.selfdrive.ui.onroad.stoplight_chip import StoplightChip, chip_from_sm
+from openpilot.selfdrive.ui.onroad.limit_popup import MAP_SOURCE_TAGS
+from openpilot.selfdrive.ui.onroad.limit_popup_hud import LimitPopupHud
+from openpilot.selfdrive.ui.onroad.temp_limit_hud import TempEndNote, draw_end_note, draw_temp_plate, temp_from_md
+from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
+from openpilot.system.ui.lib.application import gui_app, FontWeight
+from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.lib.text_measure import measure_text_cached
+from openpilot.system.ui.widgets import Widget
+
+# Constants
+SET_SPEED_NA = 255
+KM_TO_MILE = 0.621371
+CRUISE_DISABLED_CHAR = '–'
+
+
+@dataclass(frozen=True)
+class UIConfig:
+  header_height: int = 300
+  set_speed_width_metric: int = 200
+  set_speed_width_imperial: int = 172
+  set_speed_height: int = 204
+
+
+@dataclass(frozen=True)
+class FontSizes:
+  current_speed: int = 176
+  speed_unit: int = 66
+  max_speed: int = 40
+  set_speed: int = 90
+
+
+@dataclass(frozen=True)
+class Colors:
+  WHITE = rl.WHITE
+  DISENGAGED = rl.Color(145, 155, 149, 255)
+  OVERRIDE = rl.Color(145, 155, 149, 255)  # Added
+  ENGAGED = rl.Color(128, 216, 166, 255)
+  GREY = rl.Color(166, 166, 166, 255)
+  DARK_GREY = rl.Color(114, 114, 114, 255)
+  BLACK_TRANSLUCENT = rl.Color(0, 0, 0, 166)
+  WHITE_TRANSLUCENT = rl.Color(255, 255, 255, 200)
+  BORDER_TRANSLUCENT = rl.Color(255, 255, 255, 75)
+  HEADER_GRADIENT_START = rl.Color(0, 0, 0, 114)
+  HEADER_GRADIENT_END = rl.BLANK
+
+
+UI_CONFIG = UIConfig()
+FONT_SIZES = FontSizes()
+COLORS = Colors()
+
+
+class HudRenderer(Widget):
+  def __init__(self):
+    super().__init__()
+    """Initialize the HUD renderer."""
+    self.is_cruise_set: bool = False
+    self.is_cruise_available: bool = True
+    self.set_speed: float = SET_SPEED_NA
+    self.speed: float = 0.0
+    self.map_speed_valid: bool = False
+    self.map_speed_limit: float = 0.0
+    self.map_speed_source: str = ""
+    self.map_speed_temp: bool = False
+    self.temp_end_note: str | None = None
+    self._temp_end = TempEndNote()
+    self.gap_lock_chip: str | None = None
+    self._stoplight = StoplightChip()
+    self.stoplight_chip: tuple[str, tuple[int, int, int, int]] | None = None
+
+    self._font_semi_bold: rl.Font = gui_app.font(FontWeight.SEMI_BOLD)
+    self._font_bold: rl.Font = gui_app.font(FontWeight.BOLD)
+    self._font_medium: rl.Font = gui_app.font(FontWeight.MEDIUM)
+
+    self._speed_sign_hud = SpeedSignHud(tici=True)
+    # PR #391: hold the LIMIT plate 2 s -> Tesla / OSM / arrows / Save / Clear / source popup.
+    self._limit_popup = LimitPopupHud()
+    self._limit_sign_rect: rl.Rectangle | None = None
+    self.map_tesla_mph = 0
+    self.map_osm_mph = 0
+
+  def _update_state(self) -> None:
+    """Update HUD state based on car state and controls state."""
+    sm = ui_state.sm
+    if not ui_state.received_since_started("carState"):
+      self.is_cruise_set = False
+      self.set_speed = SET_SPEED_NA
+      self.speed = 0.0
+      self.gap_lock_chip = None
+      self.stoplight_chip = None
+      return
+    self.stoplight_chip = chip_from_sm(self._stoplight, sm, time.monotonic())
+
+    car_state = sm['carState']
+
+    self.set_speed = car_state.vCruiseCluster
+    self.is_cruise_set = 0 < self.set_speed < SET_SPEED_NA
+    self.is_cruise_available = self.set_speed != -1
+
+    if self.is_cruise_set and not ui_state.is_metric:
+      self.set_speed *= KM_TO_MILE
+
+    # Top-middle live speed is wheel/ESP vEgo only. vEgoCluster is Tesla
+    # DI_digitalSpeed, which pre-AP also uses as cruiseState.speed. Map-speed
+    # writes MAX into vCruise / pedal_speed / cruiseState.speed (90 kph = 56 mph).
+    # That set-speed path must not appear here.
+    speed_conversion = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
+    self.speed = max(0.0, float(car_state.vEgo) * speed_conversion)
+
+    self.map_speed_valid = False
+    self.map_speed_limit = 0.0
+    self.map_speed_source = ""
+    self.map_speed_temp = False
+    self.temp_end_note = None
+    self.gap_lock_chip = None
+    self.map_tesla_mph = 0
+    self.map_osm_mph = 0
+    if sm.valid.get("longitudinalPlan", False):
+      self.gap_lock_chip = gap_lock_hud_chip(getattr(sm["longitudinalPlan"], "gapLockM", 0.0))
+    if sm.valid.get("liveMapDataNAP", False):
+      md = sm["liveMapDataNAP"]
+      if md.speedLimitValid and md.speedLimit > 0:
+        self.map_speed_valid = True
+        self.map_speed_limit = md.speedLimit * speed_conversion
+        self.map_speed_source = str(md.source or "")
+        self.map_speed_temp = temp_from_md(md)[0]
+      try:
+        self.map_tesla_mph = int(md.teslaBaseMph) if bool(md.teslaValid) else 0
+        self.map_osm_mph = int(md.osmRawMph)
+      except Exception:
+        pass
+      self.temp_end_note = self._temp_end.update(md.tempEndSeq, md.tempEndReason)
+
+  def _render(self, rect: rl.Rectangle) -> None:
+    """Render HUD elements to the screen."""
+    # Draw the header background
+    rl.draw_rectangle_gradient_v(
+      int(rect.x),
+      int(rect.y),
+      int(rect.width),
+      UI_CONFIG.header_height,
+      COLORS.HEADER_GRADIENT_START,
+      COLORS.HEADER_GRADIENT_END,
+    )
+
+    if self.is_cruise_available:
+      self._draw_set_speed(rect)
+      self._draw_map_speed_limit(rect)
+      self._draw_gap_lock(rect)
+    self._draw_stoplight(rect)
+
+    self._draw_current_speed(rect)
+    self._speed_sign_hud.render(rect)
+    sign = self._limit_sign_rect if (self.is_cruise_available and self.map_speed_valid and not ui_state.is_metric) else None
+    self._limit_popup.set_inputs(sign, self.map_speed_limit, self.map_tesla_mph, self.map_osm_mph)
+    self._limit_popup.render(rect)
+
+
+  def touch_on_hud_button(self, x: float, y: float) -> bool:
+    return self._speed_sign_hud.owns_touch(x, y) or self._limit_popup.owns_touch(x, y)
+
+  def user_interacting(self) -> bool:
+    return (self._speed_sign_hud.is_pressed
+            or self._limit_popup.is_pressed or self._limit_popup.is_open)
+
+  def _draw_set_speed(self, rect: rl.Rectangle) -> None:
+    """Draw the MAX speed indicator box."""
+    set_speed_width = UI_CONFIG.set_speed_width_metric if ui_state.is_metric else UI_CONFIG.set_speed_width_imperial
+    x = rect.x + 60 + (UI_CONFIG.set_speed_width_imperial - set_speed_width) // 2
+    y = rect.y + 45
+
+    set_speed_rect = rl.Rectangle(x, y, set_speed_width, UI_CONFIG.set_speed_height)
+    rl.draw_rectangle_rounded(set_speed_rect, 0.35, 10, COLORS.BLACK_TRANSLUCENT)
+    rl.draw_rectangle_rounded_lines_ex(set_speed_rect, 0.35, 10, 6, COLORS.BORDER_TRANSLUCENT)
+
+    max_color = COLORS.GREY
+    set_speed_color = COLORS.DARK_GREY
+    if self.is_cruise_set:
+      set_speed_color = COLORS.WHITE
+      if ui_state.status == UIStatus.ENGAGED:
+        max_color = COLORS.ENGAGED
+      elif ui_state.status == UIStatus.DISENGAGED:
+        max_color = COLORS.DISENGAGED
+      elif ui_state.status == UIStatus.OVERRIDE:
+        max_color = COLORS.OVERRIDE
+
+    max_text = tr("MAX")
+    max_text_width = measure_text_cached(self._font_semi_bold, max_text, FONT_SIZES.max_speed).x
+    rl.draw_text_ex(
+      self._font_semi_bold,
+      max_text,
+      rl.Vector2(x + (set_speed_width - max_text_width) / 2, y + 27),
+      FONT_SIZES.max_speed,
+      0,
+      max_color,
+    )
+
+    set_speed_text = CRUISE_DISABLED_CHAR if not self.is_cruise_set else str(round(self.set_speed))
+    speed_text_width = measure_text_cached(self._font_bold, set_speed_text, FONT_SIZES.set_speed).x
+    rl.draw_text_ex(
+      self._font_bold,
+      set_speed_text,
+      rl.Vector2(x + (set_speed_width - speed_text_width) / 2, y + 77),
+      FONT_SIZES.set_speed,
+      0,
+      set_speed_color,
+    )
+
+  def _draw_gap_lock(self, rect: rl.Rectangle) -> None:
+    """Chip under MAX while a gap lock is latched. Gone when the lock clears."""
+    text = self.gap_lock_chip
+    if not text:
+      return
+    set_speed_width = UI_CONFIG.set_speed_width_metric if ui_state.is_metric else UI_CONFIG.set_speed_width_imperial
+    x = rect.x + 60 + (UI_CONFIG.set_speed_width_imperial - set_speed_width) // 2
+    y = rect.y + 45 + UI_CONFIG.set_speed_height + 14
+    font_size = 36
+    text_size = measure_text_cached(self._font_bold, text, font_size)
+    w = max(float(set_speed_width), text_size.x + 28)
+    h = 58
+    chip = rl.Rectangle(x, y, w, h)
+    rl.draw_rectangle_rounded(chip, 0.35, 8, COLORS.BLACK_TRANSLUCENT)
+    rl.draw_rectangle_rounded_lines_ex(chip, 0.35, 8, 4, COLORS.ENGAGED)
+    rl.draw_text_ex(
+      self._font_bold,
+      text,
+      rl.Vector2(x + (w - text_size.x) / 2, y + (h - text_size.y) / 2),
+      font_size,
+      0,
+      COLORS.ENGAGED,
+    )
+
+  def _draw_stoplight(self, rect: rl.Rectangle) -> None:
+    """RED LIGHT / GREEN - GO chip in the MAX column while stopped in Drive."""
+    if not self.stoplight_chip:
+      return
+    text, rgba = self.stoplight_chip
+    color = rl.Color(*rgba)
+    set_speed_width = UI_CONFIG.set_speed_width_metric if ui_state.is_metric else UI_CONFIG.set_speed_width_imperial
+    x = rect.x + 60 + (UI_CONFIG.set_speed_width_imperial - set_speed_width) // 2
+    y = rect.y + 45
+    if self.is_cruise_available:
+      y += UI_CONFIG.set_speed_height + 14
+      if self.gap_lock_chip:
+        y += 58 + 12
+    font_size = 36
+    text_size = measure_text_cached(self._font_bold, text, font_size)
+    h = 58
+    dot_r = 13
+    w = max(float(set_speed_width), text_size.x + 28 + dot_r * 2 + 12)
+    chip = rl.Rectangle(x, y, w, h)
+    rl.draw_rectangle_rounded(chip, 0.35, 8, COLORS.BLACK_TRANSLUCENT)
+    rl.draw_rectangle_rounded_lines_ex(chip, 0.35, 8, 4, color)
+    rl.draw_circle(int(x + 14 + dot_r), int(y + h / 2), dot_r, color)
+    rl.draw_text_ex(
+      self._font_bold,
+      text,
+      rl.Vector2(x + 14 + dot_r * 2 + 12, y + (h - text_size.y) / 2),
+      font_size,
+      0,
+      color,
+    )
+
+  def _draw_map_speed_limit(self, rect: rl.Rectangle) -> None:
+    """MUTCD-style OSM speed-limit sign to the right of MAX."""
+    if not self.map_speed_valid:
+      return
+    set_speed_width = UI_CONFIG.set_speed_width_metric if ui_state.is_metric else UI_CONFIG.set_speed_width_imperial
+    x = rect.x + 60 + (UI_CONFIG.set_speed_width_imperial - set_speed_width) // 2 + set_speed_width + 18
+    y = rect.y + 45
+    w, h = 132, 168
+    sign = rl.Rectangle(x, y, w, h)
+    self._limit_sign_rect = sign
+    if self.temp_end_note:
+      draw_end_note(self._font_semi_bold, self.temp_end_note, x, y + h + 8)
+    if self.map_speed_temp:
+      draw_temp_plate(sign, self._font_bold)   # speed-sign Temp: this road, this drive
+    else:
+      rl.draw_rectangle_rounded(sign, 0.12, 8, rl.WHITE)
+      rl.draw_rectangle_rounded_lines_ex(sign, 0.12, 8, 4, rl.Color(180, 40, 40, 255))
+    label = tr("LIMIT")
+    label_w = measure_text_cached(self._font_semi_bold, label, 28).x
+    rl.draw_text_ex(self._font_semi_bold, label, rl.Vector2(x + (w - label_w) / 2, y + 14), 28, 0, rl.Color(40, 40, 40, 255))
+    num = str(round(self.map_speed_limit))
+    num_w = measure_text_cached(self._font_bold, num, 64).x
+    rl.draw_text_ex(self._font_bold, num, rl.Vector2(x + (w - num_w) / 2, y + 52), 64, 0, rl.BLACK)
+    # Small gray source tag (liveMapDataNAP.source): which map set this limit.
+    tag = MAP_SOURCE_TAGS.get(self.map_speed_source, "")
+    if tag:
+      tag_w = measure_text_cached(self._font_semi_bold, tag, 22).x
+      rl.draw_text_ex(self._font_semi_bold, tag, rl.Vector2(x + (w - tag_w) / 2, y + 128), 22, 0, rl.Color(120, 120, 120, 255))
+
+  def _draw_current_speed(self, rect: rl.Rectangle) -> None:
+    """Draw the current vehicle speed and unit."""
+    speed_text = str(round(self.speed))
+    speed_text_size = measure_text_cached(self._font_bold, speed_text, FONT_SIZES.current_speed)
+    speed_pos = rl.Vector2(rect.x + rect.width / 2 - speed_text_size.x / 2, 180 - speed_text_size.y / 2)
+    rl.draw_text_ex(self._font_bold, speed_text, speed_pos, FONT_SIZES.current_speed, 0, COLORS.WHITE)
+
+    unit_text = tr("km/h") if ui_state.is_metric else tr("mph")
+    unit_text_size = measure_text_cached(self._font_medium, unit_text, FONT_SIZES.speed_unit)
+    unit_pos = rl.Vector2(rect.x + rect.width / 2 - unit_text_size.x / 2, 290 - unit_text_size.y / 2)
+    rl.draw_text_ex(self._font_medium, unit_text, unit_pos, FONT_SIZES.speed_unit, 0, COLORS.WHITE_TRANSLUCENT)

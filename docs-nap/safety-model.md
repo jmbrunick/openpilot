@@ -92,7 +92,7 @@ After pulling this change, **flash the panda** (usual NAP/panda update path: on-
 ## Changing safety code
 
 1. Every edit to `tesla_preap.h` / `tesla_preap_blinker.h` needs a test in `test_tesla_preap.py` or `test_tesla_preap_blinker.py`
-2. Run `scons opendbc_repo/opendbc/safety/tests/libsafety/libsafety.so` after editing
+2. After editing, run the safety pytest; `libsafety` is compiled at import time by `libsafety_py` (opendbc no longer has a root SConstruct)
 3. Pre-push: full `pytest test_tesla_preap.py`, then CI (safety tests run on every branch push)
 4. If changing RX rate expectations, replay against a real drive log to confirm — see `scripts/nap/analyze_engagement.py` for a starter replay harness
 5. Device: rebuild panda firmware and reboot so `pandad` flashes. Confirm no "reflash panda" / signature mismatch in logs.

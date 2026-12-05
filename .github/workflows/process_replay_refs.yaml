@@ -197,8 +197,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          REPLAY=selfdrive/test/process_replay/test_processes.py
-          ASSEMBLE=tools/ci/assemble_replay_release.py
+          REPLAY=openpilot/selfdrive/test/process_replay/test_processes.py
+          ASSEMBLE=openpilot/tools/ci/assemble_replay_release.py
           test -x "${REPLAY}" -o -f "${REPLAY}"
           test -f "${ASSEMBLE}"
 
@@ -263,7 +263,7 @@ jobs:
           python3 "${ASSEMBLE}" \
             --operation generate-active \
             --source-sha "${SOURCE_SHA}" \
-            --fakedata-dir selfdrive/test/process_replay/fakedata \
+            --fakedata-dir openpilot/selfdrive/test/process_replay/fakedata \
             --release-dir "${WORK}/release" \
             --opendbc-sha "${OPENDBC_SHA}" \
             --cases-json "${WORK}/cases.json" \
