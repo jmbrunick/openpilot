@@ -147,6 +147,9 @@
     {"NAPLaneCenterTrim", {PERSISTENT, BOOL, "1"}},
     // Off-road notice after a drive where lane-center trim neared its cap.
     {"Offroad_LaneCenterTrim", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
+    // NAP sharp-turn off-tracking guard (selfdrive/nap/sharp_turn_offtrack): delays turn-in by ~1.2 m of road in
+    // sharp turns under 25 mph so the inside rear wheel clears the curb. Zero effect on highways. Default On.
+    {"NAPSharpTurnOfftrack", {PERSISTENT, BOOL, "1"}},
     // NAP cone_avoid (selfdrive/nap/cone_avoid): 0 Off, 1 Log-only, 2 Active. Default Log-only.
     {"NAPConeAvoid", {PERSISTENT, INT, "1"}},
     // Max lateral shift away from cones, m (clamped 0..2). Raise later as confidence grows.
