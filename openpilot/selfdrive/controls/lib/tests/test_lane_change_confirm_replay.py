@@ -540,7 +540,9 @@ def test_hard_opposite_yank_releases_promptly():
 
 
 def _slow_pull(sign):
-  # No fast rise: climbs 0.3 -> 3.0 Nm over 0.6 s, then held.
+  # No 2.2 Nm fast rise: climbs 0.3 -> 3.0 Nm over 0.6 s, then held.
+  # Same-direction confirms still use this. Opposite over-torque uses a
+  # 1.0 s ramp so it also misses the 1.5 Nm opposite-yank rise window.
   r = _armed_left()
   for k in range(60):
     r.step((sign * (0.3 + 2.7 * (k + 1) / 60), 1, 0, 1, 0, 1, 20.0))
@@ -551,9 +553,20 @@ def _slow_pull(sign):
 
 def test_slow_hard_pull_against_the_change_releases():
   # Opposite direction: the sustained 2.5 Nm line is an emergency.
-  r, crossed = _slow_pull(-1)
+  # Climb slower than _slow_pull so the rise from 0.55 Nm to the 1.5 Nm
+  # opposite-yank line takes longer than 0.25 s (that 0.6 s ramp would
+  # trip it). This case must still cancel on over-torque, not opp_fast_rise.
+  r = _armed_left()
+  steps = 100  # 0.3 -> 3.0 Nm over 1.0 s
+  for k in range(steps):
+    r.step((-1.0 * (0.3 + 2.7 * (k + 1) / steps), 1, 0, 1, 0, 1, 20.0))
+  crossed = r.t
+  _hold(r, 0.5, -3.0, pressed=1, hands=1)
   assert r.disengage_t, "sustained opposite pull must steerDisengage"
   assert r.disengage_t[0] <= crossed + 0.02
+  # 2.5 Nm is crossed ~0.18 s before the ramp ends, then 0.10 s sustain.
+  # The 1.5 Nm opposite-yank line would have fired ~0.45 s before the end.
+  assert r.disengage_t[0] >= crossed - 0.20
   assert r.dh.lane_change_state == LaneChangeState.off
 
 
