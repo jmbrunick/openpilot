@@ -10,6 +10,7 @@ from openpilot.cereal import log
 from opendbc.car.structs import car
 
 from opendbc.car.common.conversions import Conversions as CV
+from openpilot.common.nap_core_map import CARD_CORE
 from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper
 from openpilot.common.swaglog import cloudlog, ForwardingHandler
@@ -1028,8 +1029,9 @@ class Car:
 def main():
   # Core 4 (controlsd + selfdrived + card) ran at 100% with no headroom (Oct 14
   # route 0000019a: controlsState 563->456/min as the SoC heated, selfdrivedLagging).
-  # Core 6 only hosts camerad (~11%, non-RT, isolcpus).
-  config_realtime_process(6, Priority.CTRL_HIGH)
+  # Core 6 hosts camerad (~11%, non-RT, isolcpus) and nothing else realtime: plannerd/radard
+  # live on core 7 (common/nap_core_map.py).
+  config_realtime_process(CARD_CORE, Priority.CTRL_HIGH)
   car = Car()
   car.card_thread()
 

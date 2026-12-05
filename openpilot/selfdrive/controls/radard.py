@@ -11,6 +11,7 @@ from opendbc.car.structs import car
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL, Priority, config_realtime_process
+from openpilot.common.nap_core_map import RADARD_CORE
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.simple_kalman import KF1D
 from openpilot.selfdrive.controls.lib.path_obstacle import (
@@ -805,7 +806,7 @@ def _cone_lead_xs(model, radar_state) -> list[float]:
 
 # fuses camera and radar data for best lead detection
 def main() -> None:
-  config_realtime_process(6, Priority.CTRL_LOW)
+  config_realtime_process(RADARD_CORE, Priority.CTRL_LOW)  # NAP: off camerad's core 6, see nap_core_map
 
   # wait for stats about the car to come in from controls
   cloudlog.info("radard is waiting for CarParams")
