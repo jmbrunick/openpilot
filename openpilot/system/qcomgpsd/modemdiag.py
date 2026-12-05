@@ -1,7 +1,7 @@
 import select
 from struct import pack, unpack_from, calcsize
 
-from openpilot.common.serial import Serial
+from openpilot.common.serial import Serial, SerialException
 
 
 def _gen_crc16_reflected_table(poly: int) -> list[int]:
@@ -63,6 +63,10 @@ class ModemDiag:
     while self.TRAILER_CHAR not in raw_payload[-1]:
       select.select([self.serial.fd], [], [])
       raw = self.serial.read(0x10000)
+      if not raw:
+        # select() said readable but nothing came back: the modem dropped off USB (a modem reset hangs up the tty).
+        # pyserial raised here; without this we spin at ~80% CPU and grow raw_payload forever. Raising lets manager restart us.
+        raise SerialException("DIAG port reports readiness to read but returned no data (modem reset or disconnected?)")
       raw_payload.append(raw)
     raw_payload = b''.join(raw_payload)
     raw_payload, self.pend = raw_payload.split(self.TRAILER_CHAR, 1)
