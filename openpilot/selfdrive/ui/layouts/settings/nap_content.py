@@ -118,6 +118,7 @@ NAP_CONE_LINE_LOG = "NAPConeLineLog"
 NAP_OBSTACLE_CHIME = "NAPObstacleChime"
 NAP_OBSTACLE_LOG = "NAPObstacleLog"
 NAP_STOPLIGHT_CHIME = "NAPStoplightChime"
+NAP_QUIET_CHIMES = "NAPQuietChimes"
 NAP_MODEL_SPEED = "NAPModelSpeed"
 NAP_VISION_CHECK = "NAPVisionCheck"
 NAP_FORCE_OFFROAD = "NAPForceOffroad"
@@ -153,6 +154,13 @@ STOPLIGHT_CHIME_DESCRIPTION = (
   + "for the signal ahead. A red light shows a red flag on the screen; "
   + "when that red turns green you hear a ding, once per stop. Camera "
   + "only: it never brakes, steers, or changes engagement."
+)
+QUIET_CHIMES_DESCRIPTION = (
+  "Default On. Turns everyday chimes and prompts way down, like Tesla's "
+  + "Joe Mode — about 30% of the usual volume, still adjusted for cabin "
+  + "noise, and never so quiet you cannot hear them. Take Control "
+  + "Immediately and collision warnings (Brake / Risk of Collision) stay "
+  + "at full volume. Other alerts use the quiet volume. Off = normal volume."
 )
 CONE_LINE_HOLD_DESCRIPTION = (
   "Default On. After you push the wheel away from a line of cones or "

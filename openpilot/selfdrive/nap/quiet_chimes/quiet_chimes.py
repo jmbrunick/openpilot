@@ -1,0 +1,142 @@
+"""NAP Quiet Chimes (Tesla-style Joe Mode).
+
+When enabled, everyday chimes and prompts play at 30% of the volume soundd
+already chose (including ambient-noise scaling). A small floor keeps them
+audible in a quiet cabin. Take Control Immediately and collision warnings
+(FCW / AEB / Brake, Risk of Collision) stay at full volume. Other alerts,
+including soft-disable (which also uses the warningSoft sound), are quieted
+when soundd can tell them apart from FCW by alert type.
+
+soundd calls QuietChimes.scale(...) once per 20 Hz loop, not from the audio
+callback. The settings param is reread at most once a second.
+"""
+from __future__ import annotations
+
+import math
+
+PARAM_ENABLED = "NAPQuietChimes"  # BOOL, default On
+QUIET_SCALE = 0.30
+# After the 30% scale, do not drop below this while a sound is actually
+# playing. ~0.05 of full scale is still audible; a true zero stays zero.
+QUIET_FLOOR = 0.05
+PARAM_PERIOD_S = 1.0
+
+# cereal log.SelfdriveState.AudibleAlert plus soundd's escalated max sounds.
+# Kept as numbers so tests do not need cereal.
+# warningSoft=4, warningImmediateSystem=5, warningImmediateUser=11
+# CRITICAL_MAX=-1, DM_CRITICAL_MAX=-2 (internal ids in soundd.py)
+WARNING_SOFT = 4
+WARNING_IMMEDIATE_SYSTEM = 5
+WARNING_IMMEDIATE_USER = 11
+CRITICAL_MAX = -1
+DM_CRITICAL_MAX = -2
+
+# Take Control Immediately sounds. warningSoft is NOT in this set: it is
+# shared by FCW and soft-disable, so those are classified by alert type.
+IMMEDIATE_ALERT_IDS = frozenset({
+  WARNING_IMMEDIATE_SYSTEM,
+  WARNING_IMMEDIATE_USER,
+})
+
+# selfdriveState.alertType is "{eventName}/{eventType}", e.g. "fcw/permanent".
+# stockFcw currently has no sound; aeb/stockAeb use VisualAlert.fcw with
+# AudibleAlert.none. They are still classified so a later sound stays loud.
+COLLISION_EVENT_NAMES = frozenset({"fcw", "aeb", "stockAeb", "stockFcw"})
+
+
+def _as_int(value):
+  try:
+    return int(value)
+  except (TypeError, ValueError):
+    return None
+
+
+def collision_alert(alert_type: str = "") -> bool:
+  """True when alertType names an FCW / AEB / collision event."""
+  text = "" if alert_type is None else str(alert_type).strip()
+  if not text:
+    return False
+  name = text.split("/", 1)[0]
+  return name in COLLISION_EVENT_NAMES
+
+
+def is_critical(alert_id, sound_id=None, alert_type: str = "") -> bool:
+  """True when Quiet Chimes must leave this sound at full volume.
+
+  Take Control Immediately (and its escalated max sounds) always stay loud.
+  Collision warnings stay loud, identified by alert type (fcw, aeb, …),
+  not by the warningSoft sound alone. warningSoft without a type is treated
+  as loud — that sound is shared with FCW, so we fail safe when we cannot tell.
+  A known non-collision type (e.g. commIssue/softDisable) is not critical.
+  """
+  if collision_alert(alert_type):
+    return True
+  alert = _as_int(alert_id)
+  sound = _as_int(sound_id)
+  if alert in IMMEDIATE_ALERT_IDS or sound in IMMEDIATE_ALERT_IDS:
+    return True
+  if alert == DM_CRITICAL_MAX or sound == DM_CRITICAL_MAX:
+    return True
+  # CRITICAL_MAX is also the escalated warningSoft (FCW or soft-disable).
+  # Immediate-system escalation stays loud. Escalated warningSoft follows
+  # the type rule below (or fails safe if the type is missing).
+  if sound == CRITICAL_MAX and alert == WARNING_IMMEDIATE_SYSTEM:
+    return True
+  if alert == WARNING_SOFT or sound == CRITICAL_MAX or alert == CRITICAL_MAX:
+    if (alert_type or "").strip():
+      return False
+    return True
+  return False
+
+
+def scale_volume(volume, alert_id, enabled: bool, sound_id=None, alert_type: str = "") -> float:
+  """Return the volume soundd should play for this alert.
+
+  When Quiet Chimes is on, non-critical sounds are scaled to 30% of the
+  already ambient-adjusted volume, then floored so they stay audible.
+  Critical alerts and the off path are left unchanged.
+  """
+  try:
+    level = float(volume)
+  except (TypeError, ValueError):
+    level = 0.0
+  if not math.isfinite(level):
+    level = 0.0
+  if level <= 0.0 or (not enabled) or is_critical(alert_id, sound_id=sound_id, alert_type=alert_type):
+    return level
+  return max(level * QUIET_SCALE, QUIET_FLOOR)
+
+
+class QuietChimes:
+  """Periodic param reader + volume hook for soundd."""
+
+  def __init__(self, params=None, period_s: float = PARAM_PERIOD_S):
+    self._params = params
+    self._period_s = period_s
+    self._enabled = True  # matches the param default
+    self._last_read = None  # first scale() always reads
+
+  @property
+  def enabled(self) -> bool:
+    return self._enabled
+
+  def refresh(self, now: float) -> None:
+    if self._last_read is not None and (now - self._last_read) < self._period_s:
+      return
+    self._last_read = now
+    try:
+      params = self._params
+      if params is None:
+        from openpilot.common.params import Params
+        params = self._params = Params()
+      self._enabled = bool(params.get_bool(PARAM_ENABLED))
+    except Exception:
+      # Keep the last known value (default On if a read has never succeeded).
+      pass
+
+  def scale(self, alert_id, volume, now: float | None = None, sound_id=None, alert_type: str = "") -> float:
+    if now is None:
+      import time
+      now = time.monotonic()
+    self.refresh(now)
+    return scale_volume(volume, alert_id, self._enabled, sound_id=sound_id, alert_type=alert_type)

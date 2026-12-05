@@ -13,6 +13,7 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   NAP_CONE_LINE_HOLD,
   NAP_OBSTACLE_CHIME,
   NAP_STOPLIGHT_CHIME,
+  NAP_QUIET_CHIMES,
   NAP_MODEL_SPEED,
   NAP_DRIVER_LAT_HANDOFF,
   NAP_LOW_VIS_BACKOFF,
@@ -90,6 +91,9 @@ class DrivingMannerismsLayoutMici(NavScroller):
     stoplight_chime = BigParamControl("green light chime", NAP_STOPLIGHT_CHIME)
     stoplight_chime.set_value("On — ding when the red turns green while stopped")
 
+    quiet_chimes = BigParamControl("quiet chimes", NAP_QUIET_CHIMES)
+    quiet_chimes.set_value("On — everyday chimes at 30%; Take Control and collision stay loud")
+
     model_speed = BigParamControl("model speed", NAP_MODEL_SPEED)
     model_speed.set_value("On — Pre-AP: model eases for lights, signs, bends")
 
@@ -112,7 +116,7 @@ class DrivingMannerismsLayoutMici(NavScroller):
 
     self._toggles = (
       adaptive_accel, roundabout, lat_handoff, low_vis, cone_hold,
-      obstacle_chime, stoplight_chime, model_speed, one_pedal, gap_lock, hypermile, step_down, hill_climb,
+      obstacle_chime, stoplight_chime, quiet_chimes, model_speed, one_pedal, gap_lock, hypermile, step_down, hill_climb,
     )
     self._scroller.add_widgets([
       self._accel,
@@ -127,6 +131,7 @@ class DrivingMannerismsLayoutMici(NavScroller):
       cone_hold,
       obstacle_chime,
       stoplight_chime,
+      quiet_chimes,
       model_speed,
       one_pedal,
       gap_lock,
