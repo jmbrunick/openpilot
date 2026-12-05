@@ -16,6 +16,17 @@ class _P:
     return self.value
 
 
+
+def _step(c: UnifiedLeadController, on: bool, *, gap: float, v_ego: float, v_lead: float, a_lead: float,
+          gap_set_override_m: float | None = None) -> float:
+  return c.step(dt=0.05, present=True, gap=gap, v_ego=v_ego, v_lead=v_lead, a_lead=a_lead,
+                t_follow=1.9, lead_id=("radar", 1), gap_set_override_m=gap_set_override_m,
+                stop_gap_on=on)
+
+
+def _law(g: float, vl: float, al: float) -> float:
+  return 0.5
+
 def test_constants_unchanged():
   assert sg.STOP_GAP_SETTLE_M == 3.0
   assert STOP_DISTANCE_M == 6.0  # the global standstill distance is not touched
@@ -71,10 +82,8 @@ def test_controller_unchanged_when_off_or_not_stopping():
   for v_lead, a_lead in ((12.0, 0.0), (12.0, -0.5), (1.0, 0.0)):
     on, off = UnifiedLeadController(), UnifiedLeadController()
     for _ in range(200):
-      kw = dict(dt=0.05, present=True, gap=25.0, v_ego=12.0, v_lead=v_lead, a_lead=a_lead,
-                t_follow=1.9, lead_id=("radar", 1))
-      a_on = on.step(**kw, stop_gap_on=True)
-      a_off = off.step(**kw, stop_gap_on=False)
+      a_on = _step(on, True, gap=25.0, v_ego=12.0, v_lead=v_lead, a_lead=a_lead)
+      a_off = _step(off, False, gap=25.0, v_ego=12.0, v_lead=v_lead, a_lead=a_lead)
     assert a_on == a_off
 
 
@@ -83,10 +92,8 @@ def test_controller_brakes_less_behind_a_stopping_lead():
   lead's decel (holding ~25 m); the stop regime plans to land 3 m back."""
   on, off = UnifiedLeadController(), UnifiedLeadController()
   for _ in range(20):
-    kw = dict(dt=0.05, present=True, gap=25.0, v_ego=6.0, v_lead=6.0, a_lead=-2.0,
-              t_follow=1.9, lead_id=("radar", 1))
-    a_on = on.step(**kw, stop_gap_on=True)
-    a_off = off.step(**kw, stop_gap_on=False)
+    a_on = _step(on, True, gap=25.0, v_ego=6.0, v_lead=6.0, a_lead=-2.0)
+    a_off = _step(off, False, gap=25.0, v_ego=6.0, v_lead=6.0, a_lead=-2.0)
   assert a_off < -1.5
   assert -1.5 < a_on < 0.0
   assert on.stop_gap_w > 0.8
@@ -95,14 +102,13 @@ def test_controller_brakes_less_behind_a_stopping_lead():
 def test_gap_lock_keeps_its_meters():
   on, off = UnifiedLeadController(), UnifiedLeadController()
   for _ in range(20):
-    kw = dict(dt=0.05, present=True, gap=25.0, v_ego=6.0, v_lead=6.0, a_lead=-2.0,
-              t_follow=1.9, lead_id=("radar", 1), gap_set_override_m=25.0)
-    assert on.step(**kw, stop_gap_on=True) == off.step(**kw, stop_gap_on=False)
+    kw = {"gap": 25.0, "v_ego": 6.0, "v_lead": 6.0, "a_lead": -2.0, "gap_set_override_m": 25.0}
+    assert _step(on, True, **kw) == _step(off, False, **kw)
 
 
 def test_should_stop_owned_and_launch():
   s = sg.StopGap()
-  law = lambda g, vl, al: 0.5
+  law = _law
   for _ in range(40):
     s.apply(0.0, dt=0.05, enabled=True, gap=3.1, v_ego=0.0, v_lead=0.0, a_lead=0.0,
             law=law, gap_set_m=6.0, stop_distance_m=6.0)
