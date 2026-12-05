@@ -30,6 +30,7 @@ from openpilot.selfdrive.controls.lib.preap_driver_brake import (
   driver_brake_applied,
   preap_pedal_long,
 )
+from openpilot.selfdrive.selfdrived.valid_hold import InvalidHold
 from openpilot.selfdrive.selfdrived.housekeeping_comm import (
   HOUSEKEEPING_SERVICES,
   classify_comm_issue,
@@ -160,6 +161,8 @@ class SelfdriveD:
     self.last_functional_fan_frame = 0
     self.events_prev = []
     self.logged_comm_issue = None
+    self._valid_hold = InvalidHold()      # NAP: a one-frame valid=False blip is not a commIssue
+    self._locationd_hold = InvalidHold()  # NAP: same for locationdTemporaryError
     self.not_running_prev = None
     self.personality = self._personality_param = self.params.get("LongitudinalPersonality", return_default=True)
     self._follow_hud_dist = None
@@ -617,6 +620,8 @@ class SelfdriveD:
     )
     # all_checks ignores deviceState and managerState. Driving services
     # still use the strict alive / freq / valid results below.
+    # NAP: only a valid=False that holds for VALID_HOLD_S counts; evaluated every cycle so the timer never goes stale
+    valid_ok = not self._valid_hold.update(not self.sm.all_valid(), self.sm.frame * DT_CTRL)
     comm_kind = None
     warmup_sec = 5.
     big_model_settling = self.big_model_loading or time.monotonic() < self.big_model_ready_t + warmup_sec
@@ -624,7 +629,7 @@ class SelfdriveD:
       comm_kind = classify_comm_issue(
         all_alive=self.sm.all_alive(),
         all_freq_ok=self.sm.all_freq_ok(),
-        all_valid=self.sm.all_valid(),
+        all_valid=valid_ok,
         housekeeping_silent=housekeeping_silent,
       )
     if comm_kind == "commIssue":
@@ -649,7 +654,8 @@ class SelfdriveD:
       # the defaults of a message that was never received are not a localizer failure
       if self.sm.seen['deviceMotion'] and not self.sm['deviceMotion'].posenetOK:
         self.events.add(EventName.posenetInvalid)
-      if self.sm.seen['deviceMotion'] and not self.sm['deviceMotion'].inputsOK:
+      locationd_bad = self.sm.seen['deviceMotion'] and not self.sm['deviceMotion'].inputsOK
+      if self._locationd_hold.update(bool(locationd_bad), self.sm.frame * DT_CTRL):
         self.events.add(EventName.locationdTemporaryError)
       if (self.sm.seen['vehicleParameters'] and not self.sm['vehicleParameters'].valid and cal_status == log.ExtrinsicsCalibration.Status.calibrated and
           not TESTING_CLOSET and (not SIMULATION or REPLAY)):
