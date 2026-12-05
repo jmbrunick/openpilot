@@ -175,8 +175,10 @@
     {"NAPStoplightChime", {PERSISTENT, BOOL, "1"}},
     // Settings → NAP → Driving Mannerisms → Quiet Chimes. Default On.
     // Everyday chimes and prompts play at 30% of the usual (ambient-scaled)
-    // volume, with a small floor so they stay audible. Take-control,
-    // soft-disable, and forward-collision warnings stay at full volume.
+    // volume, with a small floor so they stay audible. Take Control
+    // Immediately and collision warnings (FCW / AEB) stay at full volume.
+    // Other warningSoft alerts (soft-disable) are quieted when alertType
+    // distinguishes them from FCW.
     {"NAPQuietChimes", {PERSISTENT, BOOL, "1"}},
     // Pre-AP model-speed blend (nap_model_speed.py) plus its inputs: stop
     // verification (stopverifyd), the stop-sign detector and the stop-sign

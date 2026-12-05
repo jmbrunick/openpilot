@@ -92,7 +92,7 @@ class DrivingMannerismsLayoutMici(NavScroller):
     stoplight_chime.set_value("On — ding when the red turns green while stopped")
 
     quiet_chimes = BigParamControl("quiet chimes", NAP_QUIET_CHIMES)
-    quiet_chimes.set_value("On — everyday chimes at 30%; take-control stays loud")
+    quiet_chimes.set_value("On — everyday chimes at 30%; Take Control and collision stay loud")
 
     model_speed = BigParamControl("model speed", NAP_MODEL_SPEED)
     model_speed.set_value("On — Pre-AP: model eases for lights, signs, bends")

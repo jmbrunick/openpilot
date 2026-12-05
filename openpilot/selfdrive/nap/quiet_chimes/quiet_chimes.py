@@ -2,8 +2,10 @@
 
 When enabled, everyday chimes and prompts play at 30% of the volume soundd
 already chose (including ambient-noise scaling). A small floor keeps them
-audible in a quiet cabin. Take-control, soft-disable, and forward-collision
-warnings stay at full volume.
+audible in a quiet cabin. Take Control Immediately and collision warnings
+(FCW / AEB / Brake, Risk of Collision) stay at full volume. Other alerts,
+including soft-disable (which also uses the warningSoft sound), are quieted
+when soundd can tell them apart from FCW by alert type.
 
 soundd calls QuietChimes.scale(...) once per 20 Hz loop, not from the audio
 callback. The settings param is reread at most once a second.
@@ -29,24 +31,65 @@ WARNING_IMMEDIATE_USER = 11
 CRITICAL_MAX = -1
 DM_CRITICAL_MAX = -2
 
-CRITICAL_ALERT_IDS = frozenset({
-  WARNING_SOFT,
+# Take Control Immediately sounds. warningSoft is NOT in this set: it is
+# shared by FCW and soft-disable, so those are classified by alert type.
+IMMEDIATE_ALERT_IDS = frozenset({
   WARNING_IMMEDIATE_SYSTEM,
   WARNING_IMMEDIATE_USER,
-  CRITICAL_MAX,
-  DM_CRITICAL_MAX,
 })
 
+# selfdriveState.alertType is "{eventName}/{eventType}", e.g. "fcw/permanent".
+# stockFcw currently has no sound; aeb/stockAeb use VisualAlert.fcw with
+# AudibleAlert.none. They are still classified so a later sound stays loud.
+COLLISION_EVENT_NAMES = frozenset({"fcw", "aeb", "stockAeb", "stockFcw"})
 
-def is_critical(alert_id) -> bool:
-  """True for take-control / soft-disable / FCW warning sounds."""
+
+def _as_int(value):
   try:
-    return int(alert_id) in CRITICAL_ALERT_IDS
+    return int(value)
   except (TypeError, ValueError):
+    return None
+
+
+def collision_alert(alert_type: str = "") -> bool:
+  """True when alertType names an FCW / AEB / collision event."""
+  text = "" if alert_type is None else str(alert_type).strip()
+  if not text:
     return False
+  name = text.split("/", 1)[0]
+  return name in COLLISION_EVENT_NAMES
 
 
-def scale_volume(volume, alert_id, enabled: bool) -> float:
+def is_critical(alert_id, sound_id=None, alert_type: str = "") -> bool:
+  """True when Quiet Chimes must leave this sound at full volume.
+
+  Take Control Immediately (and its escalated max sounds) always stay loud.
+  Collision warnings stay loud, identified by alert type (fcw, aeb, …),
+  not by the warningSoft sound alone. warningSoft without a type is treated
+  as loud — that sound is shared with FCW, so we fail safe when we cannot tell.
+  A known non-collision type (e.g. commIssue/softDisable) is not critical.
+  """
+  if collision_alert(alert_type):
+    return True
+  alert = _as_int(alert_id)
+  sound = _as_int(sound_id)
+  if alert in IMMEDIATE_ALERT_IDS or sound in IMMEDIATE_ALERT_IDS:
+    return True
+  if alert == DM_CRITICAL_MAX or sound == DM_CRITICAL_MAX:
+    return True
+  # CRITICAL_MAX is also the escalated warningSoft (FCW or soft-disable).
+  # Immediate-system escalation stays loud. Escalated warningSoft follows
+  # the type rule below (or fails safe if the type is missing).
+  if sound == CRITICAL_MAX and alert == WARNING_IMMEDIATE_SYSTEM:
+    return True
+  if alert == WARNING_SOFT or sound == CRITICAL_MAX or alert == CRITICAL_MAX:
+    if (alert_type or "").strip():
+      return False
+    return True
+  return False
+
+
+def scale_volume(volume, alert_id, enabled: bool, sound_id=None, alert_type: str = "") -> float:
   """Return the volume soundd should play for this alert.
 
   When Quiet Chimes is on, non-critical sounds are scaled to 30% of the
@@ -59,7 +102,7 @@ def scale_volume(volume, alert_id, enabled: bool) -> float:
     level = 0.0
   if not math.isfinite(level):
     level = 0.0
-  if level <= 0.0 or (not enabled) or is_critical(alert_id):
+  if level <= 0.0 or (not enabled) or is_critical(alert_id, sound_id=sound_id, alert_type=alert_type):
     return level
   return max(level * QUIET_SCALE, QUIET_FLOOR)
 
@@ -91,9 +134,9 @@ class QuietChimes:
       # Keep the last known value (default On if a read has never succeeded).
       pass
 
-  def scale(self, alert_id, volume, now: float | None = None) -> float:
+  def scale(self, alert_id, volume, now: float | None = None, sound_id=None, alert_type: str = "") -> float:
     if now is None:
       import time
       now = time.monotonic()
     self.refresh(now)
-    return scale_volume(volume, alert_id, self._enabled)
+    return scale_volume(volume, alert_id, self._enabled, sound_id=sound_id, alert_type=alert_type)

@@ -159,8 +159,8 @@ QUIET_CHIMES_DESCRIPTION = (
   "Default On. Turns everyday chimes and prompts way down, like Tesla's "
   + "Joe Mode — about 30% of the usual volume, still adjusted for cabin "
   + "noise, and never so quiet you cannot hear them. Take Control "
-  + "Immediately, soft-disable, and forward-collision warnings stay at "
-  + "full volume. Off = normal volume."
+  + "Immediately and collision warnings (Brake / Risk of Collision) stay "
+  + "at full volume. Other alerts use the quiet volume. Off = normal volume."
 )
 CONE_LINE_HOLD_DESCRIPTION = (
   "Default On. After you push the wheel away from a line of cones or "
