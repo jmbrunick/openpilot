@@ -207,19 +207,15 @@ Do these at a quiet road / parking lot first, then a known pothole stretch. Peda
 14. **Gas-lift open-road climb (A3):** below MAX, no lead: engage-on-gas then lift (or tap gas while long is on). Takeover should climb toward MAX at Mannerisms **Acceleration** 1–10 — Accel 1 lazy, Accel 10 quicker — not sit at post-lift aEgo / coast. Must not punch past HUD MAX. **Lead / FCW:** must still slow; no climb through a car ahead. **Engage-on-gas then lift** still works with **One-Pedal Long On**. **Tap gas while long is already on** is One-Pedal **Off** (On would pause long).
 15. **One-Pedal Long On:** Mannerisms toggle Off by default. Turn On. Foot off, long holding speed: press gas from rest — long should **pause** silently (lat stays, no disengage chime, session still up). Drive on the pedal; **lift must stay paused** (Tesla stock regen via interceptor RELEASE, not OP climbing back to MAX). Press gas again: accel, still no OP long, still not a full disable. **One SET** resumes at held MAX. **Foot already on the accelerator, then one SET:** long must arm; lift must start long (A+B / A3) — must not pause. A second pull inside the window stays armed. Toggle Off: gas tap then lift should resume long and climb (A3). Brake still pauses long and still resumes as today (this latch is gas-pause only). At a stop, one SET then gas still resumes (does not pause).
 
-## Driver monitoring simulate looking
+## Driver monitoring Vision Check
 
 Stock DM stays on while engaged. Vision timeouts stay **3 / 5 / 11 s** (`DRIVER_MONITOR_SETTINGS` in `selfdrive/monitoring/policy.py`). The #103 hands-on-only first-band reset did not stop look-at-road nagging: light rim contact is not what `dmonitoringd` treats as looking, orange/red still fired, and `maybe_distracted` (no face / uncertain) kept draining.
 
-Triple-tap **NAP** (1.0 s window → side popup; not under Driving Mannerisms) order: **Force Offroad**, **Simulate Look**, **False Alert Ignore**. On nap-dev, Simulate Look defaults **On** and False Alert Ignore defaults **Off**. They are **mutually exclusive** — turning one On clears the other (and aborts the other in-flight path). Both Off is allowed. A stale both-On from older installs resolves to Simulate Look On / FAI Off on first read. Shared cadence: after awareness has gone **past 1.0 s**, fire uniform in **(1.0 s, 3.0 s]** of that countdown and **hold** (minimum 0.5 s, until awareness is 1.0). Not a mute and not `driver_interacting` full reset.
+Triple-tap **NAP** (1.0 s window → side popup; not under Driving Mannerisms) order: **Force Offroad**, **Vision Check**, **Cone line log**. Vision Check (`NAPVisionCheck`) defaults **On**. While engaged, after awareness has gone **past 1.0 s**, fire uniform in **(1.0 s, 3.0 s]** of that countdown and **hold** (minimum 0.5 s, until awareness is 1.0). It treats you as looking on the distraction / look-away path (no-face, uncertain, phone, pose, and eye false nags) so those alerts do not escalate. Not a mute and not `driver_interacting` full reset.
 
-`NAPDmSimulateLooking` restores the pre-FAI **full looking-path wipe** on that cadence: face + low std + `driver_distracted` / filter + pose / eye / phone type bits. That recovers no-face, uncertain, phone, pose, and eye false nags the way Simulate Look did before the False Alert Ignore split. It is not a mute of hard cancels.
+Sleep detection stays exactly as comma ships it: `driverState.sleepProb`, the always-on sleep filter, and the `sleepWarning` event are untouched, and sleep warnings still fire with Vision Check on. Looking-away and no-face distraction alerts use comma's stock ~6 mph / 10 km/h (`_ALERT_MIN_SPEED`) exemption; there is no NAP override of that threshold. Vision Check only suppresses those alerts (the looking-path wipe); it never adds or advances an alert. Always-on DM when not engaged is unchanged. Hands-on ≥ 2 / steer disengage, door, reverse, and stalk cancel are unchanged. Turn Off for stock distracted-alert behavior.
 
-`NAPDmFalseAlertIgnore` (only when Simulate Look is Off) owns the **phone-only** path: when `phoneProb` is above `_PHONE_THRESH` (0.5) and pose/eye are **not** alarming, it soft-clears only `distracted_types['phone']` so a false device “Driver Distracted” can recover without a real glance. If pose or eye are actively alarming, it does **not** start or keep a hold — those timers keep draining. Phone + pose together: pose still drains; once pose/eye are clear, remaining phone can soft-clear on the same cadence.
-
-Below **2 mph** (`DM_LOOKAWAY_GATE_MPH`; strictly below, ~0.89 m/s) looking-away / distraction / eyes-off-road alerts do **not** fire, whether Simulate Look / FAI are On or Off. This reuses the stock standstill exemption (pause before the green prompt; recover if already orange) and ORs in ego speed, because Pre-AP `CS.standstill` is only true when fully stopped — creeping at a light still nagged. Toggles stay as set. Above 2 mph, Sim Look / FAI / stock 3 / 5 / 11 s are unchanged. FCW / AEB / hard cancels are not this path.
-
-Always-on DM when not engaged does **not** simulate or ignore. Either toggle **Off** = that path is stock. Mutex: only one On. Hands-on ≥ 2 / steer disengage, door, reverse, and stalk cancel are unchanged.
+A saved `NAPDmSimulateLooking` value from older nap-alpha builds is copied once to `NAPVisionCheck` at boot, then the old key is dropped.
 
 ## Where to look
 
@@ -236,6 +232,6 @@ Always-on DM when not engaged does **not** simulate or ignore. Either toggle **O
 - `selfdrive/car/tesla/tests/test_preap_force_offroad_handoff.py` — handoff ordering + kill-on-long
 - `selfdrive/car/tesla/tests/test_preap_blinker_lat_pause.py` — blinker lat pause, latched turn keeps long, brake still drops long
 - `selfdrive/car/tesla/tests/test_preap_sticky_max.py` — sticky MAX across brake pause, one vs double SET, cancel
-- `selfdrive/monitoring/dm_toggles.py` — mutually exclusive write/read helpers (Simulate Look wins stale both-On)
-- `selfdrive/monitoring/policy.py` — Simulate Look (`NAPDmSimulateLooking`) full looking-path wipe; False Alert Ignore (`NAPDmFalseAlertIgnore`) phone-only soft-clear; `DM_LOOKAWAY_GATE_MPH` (2 mph) look-away pause
-- `selfdrive/monitoring/test_monitoring.py` — Simulate Look full-wipe recover; FAI phone-only vs pose/eye; Off is stock; mutual exclusion; look-away pause below 2 mph
+- `selfdrive/monitoring/nap_vision_check.py` — Vision Check (`NAPVisionCheck`) looking-path wipe, boot migration, and the one hook into comma's policy
+- `selfdrive/monitoring/policy.py` — comma's driver monitoring; one `apply_vision_check` hook after the stock sleep warning
+- `selfdrive/monitoring/test_nap_vision_check.py` — On suppresses distraction alerts; sleep warnings still fire; Off matches stock
