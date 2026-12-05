@@ -2,14 +2,15 @@
 
 Companion Dash is not a driving process. If it crashes, fails to bind
 port 80 (or 7070), or fails to preimport, selfdrived must not raise
-processNotRunning (NO_ENTRY + SOFT_DISABLE).
+processNotRunning (NO_ENTRY + SOFT_DISABLE). Same for qcomgpsd (GPS).
 """
 from __future__ import annotations
 
 from collections.abc import Iterable
 from typing import Any
 
-OPTIONAL_PROCESS_NAMES = frozenset({"nap_dash", "pathobstacled", "stoplightd", "stopverifyd"})
+# qcomgpsd: the modem resets itself every few minutes on this device; GPS must never soft-disable openpilot.
+OPTIONAL_PROCESS_NAMES = frozenset({"nap_dash", "pathobstacled", "stoplightd", "stopverifyd", "qcomgpsd"})
 
 
 def missing_required_processes(processes: Iterable[Any], optional_names: set[str] | frozenset[str] | None = None) -> list[str]:

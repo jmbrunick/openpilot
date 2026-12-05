@@ -16,7 +16,7 @@ from openpilot.common.gpio import gpio_init, gpio_set
 from openpilot.common.utils import retry
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.common.hardware.comma.pins import GPIO
-from openpilot.common.serial import Serial
+from openpilot.common.serial import Serial, SerialException
 from openpilot.common.swaglog import cloudlog
 from openpilot.system.qcomgpsd.modemdiag import ModemDiag, DIAG_LOG_F, setup_logs, send_recv
 from openpilot.system.qcomgpsd.structs import (dict_unpacker, position_report, relist,
@@ -179,6 +179,25 @@ def wait_for_modem():
     time.sleep(0.5)
 
 
+def reconnect_diag(old: ModemDiag | None = None) -> ModemDiag:
+  """A fresh DIAG session after the modem reset (or on first start). Waits for the modem to come back
+  and retries until the GNSS setup sticks, so a modem reset never takes qcomgpsd down."""
+  if old is not None:
+    try:
+      old.serial.close()
+    except Exception:
+      pass
+  while True:
+    wait_for_modem()
+    try:
+      diag = ModemDiag()
+      setup_quectel(diag)
+      return diag
+    except (SerialException, OSError):
+      cloudlog.exception("modem not ready for DIAG setup, retrying")
+      time.sleep(1.0)
+
+
 def main() -> NoReturn:
   unpack_gps_meas, size_gps_meas = dict_unpacker(gps_measurement_report, True)
   unpack_gps_meas_sv, size_gps_meas_sv = dict_unpacker(gps_measurement_report_sv, True)
@@ -220,7 +239,14 @@ def main() -> NoReturn:
   pm = messaging.PubMaster(['qcomGnss', 'gpsLocation'])
 
   while 1:
-    opcode, payload = diag.recv()
+    try:
+      opcode, payload = diag.recv()
+    except (SerialException, OSError):
+      # Dec 4 2026: the modem drops off USB every ~3-5 min on this device (modem reset hangs up the tty).
+      # Crashing here made manager flag qcomgpsd not running and soft-disabled openpilot mid-drive.
+      cloudlog.warning("modem reset: DIAG port hung up, reconnecting")
+      diag = reconnect_diag(diag)
+      continue
     if opcode != DIAG_LOG_F:
       cloudlog.error(f"Unhandled opcode: {opcode}")
       continue
