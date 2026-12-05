@@ -179,6 +179,10 @@
     // always on upstream). Default On. The NAP unified controller stays in
     // charge; this only lets the model plan feed it. Off = no model ceiling.
     {"NAPModelSpeed", {PERSISTENT, BOOL, "1"}},
+    // Stop gap (controls/lib/stop_gap.py). Default On. Behind a lead that is
+    // coming to a full stop, settle ~3 m (10 ft) back instead of holding the
+    // moving city/hwy follow gap down to the stop. Off = the follow law only.
+    {"NAPStopGap", {PERSISTENT, BOOL, "1"}},
     // Triple-tap Settings → NAP. Default On. While engaged, treat the
     // driver as looking on the distraction / look-away path so those
     // alerts do not escalate. Sleep detection stays as comma ships it.

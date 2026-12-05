@@ -59,8 +59,9 @@ from openpilot.selfdrive.controls.lib.lead_approach import (
   resolve_lead_close_hold,
 )
 from openpilot.selfdrive.controls.lib.follow_distance import FollowDistanceBlend, NAP_FOLLOW_DISTANCE_RANGE
+from openpilot.selfdrive.controls.lib.stop_gap import stop_gap_param_enabled
 from openpilot.selfdrive.controls.lib.nap_model_speed import (
-  model_speed_param_enabled,
+  model_speed_param_enabled, plan_stop_intent,
   LOG_PERIOD_S as MODEL_BLEND_LOG_PERIOD_S, NODE_STOP, STOPLINE_M, WHY_CODE, BlendInputs, ModelSpeedBlend,
   format_log_line as model_blend_log_line,
 )
@@ -113,6 +114,7 @@ def get_preap_follow_cap_strength(v_ego, lead_distance, lead_speed, t_follow):
 
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 STOP_MAP_STALE_S = 1.0  # stopmapd publishes at 5 Hz
+STOP_GAP_HINT_RANGE_M = 200.0  # a mapped stop line this close starts the stop gap sooner
 ALLOW_THROTTLE_THRESHOLD = 0.4
 MIN_ALLOW_THROTTLE_SPEED = 2.5
 
@@ -198,6 +200,7 @@ class LongitudinalPlanner:
     self.nap_follow_dist = self._params.get("NAPFollowDistance", return_default=True) if self._is_preap else None
     self.nap_adaptive_accel = self._params.get_bool("NAPAdaptiveAccel") if self._is_preap else False
     self._model_speed_on = model_speed_param_enabled(self._params) if self._is_preap else False
+    self._stop_gap_on = stop_gap_param_enabled(self._params) if self._is_preap else False
     self._hypermile_on = read_hypermile_params(self._params) if self._is_preap else False
     self._hypermile_hill_climb = read_hypermile_hill_climb(self._params) if self._is_preap else False
     self._hill_pitch = 0.0
@@ -349,6 +352,7 @@ class LongitudinalPlanner:
       self._sc_mode = read_sight_cap_mode(self._params)
       self._gap_lock_enabled = gap_lock_param_enabled(self._params)
       self._model_speed_on = model_speed_param_enabled(self._params)
+      self._stop_gap_on = stop_gap_param_enabled(self._params)
 
     if len(sm['carControl'].orientationNED) == 3:
       accel_coast = get_coast_accel(sm['carControl'].orientationNED[1])
@@ -744,6 +748,21 @@ class LongitudinalPlanner:
       self.model_blend_verify_req = self.model_blend_verify_state = 0
       cloudlog.exception("model speed blend fault: NAP command stays in force")
       return a_cmd
+
+  @classmethod
+  def _stop_gap_hint(cls, sm, v_ego: float) -> bool:
+    """A stop ahead (fresh mapped stop line in range, or the model's plan stops): the stop gap starts sooner."""
+    try:
+      line = cls._stop_map_input(sm)
+      if line and float(line["node_dist"]) - STOPLINE_M <= STOP_GAP_HINT_RANGE_M:
+        return True
+    except Exception:
+      pass
+    try:
+      intent, _ = plan_stop_intent(float(v_ego), list(sm['modelV2'].velocity.x))
+      return bool(intent)
+    except Exception:
+      return False
 
   @staticmethod
   def _stop_map_input(sm) -> dict:
@@ -1231,6 +1250,8 @@ class LongitudinalPlanner:
           v_lat=v_lat,
           long_on=long_on,
           a_ceiling=a_curve,
+          stop_gap_on=self._stop_gap_on,
+          stop_hint=self._stop_gap_hint(sm, v_ego),
         ))
       except Exception:
         self._note_unified_fault()
@@ -1258,7 +1279,13 @@ class LongitudinalPlanner:
     self.unified_a_target = command
     if gap is None:
       return
-    if self.fcw or self.output_should_stop or bool(sm["controlsState"].forceDecel):
+    # Stop gap: while it owns a stop, the MPC's lead stop (6 m back) does not end
+    # the approach early. FCW and force-decel still take the deeper command.
+    force_decel = bool(sm["controlsState"].forceDecel)
+    sg_stop = self._unified.stop_gap_should_stop() if self._stop_gap_on else None
+    if sg_stop is not None and not self.fcw and not force_decel:
+      self.output_should_stop = bool(sg_stop)
+    if self.fcw or self.output_should_stop or force_decel:
       command = min(command, existing)
     self.output_a_target = float(command)
     # Curve is a ceiling only. A deeper lead / Gap Lock brake is kept;
