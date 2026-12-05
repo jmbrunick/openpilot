@@ -75,6 +75,7 @@ from openpilot.selfdrive.controls.lib.crossing_vehicle import (
   crossing_stop_guard_active,
 )
 from openpilot.selfdrive.controls.lib.lead_leaving import CLEAR_MARGIN_M, EGO_HALF_WIDTH_M, LEAD_HALF_WIDTH_M
+from openpilot.selfdrive.controls.lib.stop_gap import StopGap
 
 # Same standstill gap long_mpc uses for the follow obstacle.
 STOP_DISTANCE_M = 6.0
@@ -1028,6 +1029,8 @@ class UnifiedLeadController:
     self.last_rapid_path_credit = 1.0
     self._approach = ApproachInputs()
     self._cross = CrossingFollow()
+    self._stop_gap = StopGap()
+    self.stop_gap_w = 0.0
     self.crossing_classified = False
     self.crossing_stop_guard = False
     self._track_age = 0.0
@@ -1052,7 +1055,8 @@ class UnifiedLeadController:
            gap_set_override_m: float | None = None,
            v_curve_cap: float | None = None,
            v_lat: float = 0.0, long_on: bool = True,
-           a_ceiling: float | None = None) -> float:
+           a_ceiling: float | None = None,
+           stop_gap_on: bool = True, stop_hint: bool = False) -> float:
     """One planner frame. Returns the slewed road-relative accel, or 0 with no lead.
 
     `a_ceiling` is the path-ahead accel ceiling (curve follow / curve
@@ -1075,6 +1079,7 @@ class UnifiedLeadController:
       self._cutin_from = float(seed_a if self._prev is None else self._prev)
       self._conf = 0.0
       self._lead_id = lead_id
+      self._stop_gap.reset()
       # Do not inherit the previous lead's accel. Speed starts at this sample.
       # A pulling-away cut-in is seeded from the first radar accel so the
       # 0 → aLeadK step is not read as brake onset. Every other new lead
@@ -1165,6 +1170,23 @@ class UnifiedLeadController:
         pass
       else:
         desired = filtered
+    # Stop gap (stop_gap.py): a lead committed to a full stop is also followed
+    # as a stopped object at its projected stopping point, settling
+    # STOP_GAP_SETTLE_M behind it instead of holding the moving time gap.
+    # Gap Lock keeps its own meters.
+    desired = self._stop_gap.apply(
+      desired, dt=frame_dt, enabled=bool(stop_gap_on) and gap_set_override_m is None,
+      gap=float(gap), v_ego=float(v_ego), v_lead=float(self._v_f),
+      # Braking read: the firmer of this frame's radar decel and the filtered /
+      # anticipated one, so a building brake is not under-read. Move-off read:
+      # the quicker of the two to go positive.
+      a_lead=min(float(a_eff), float(a_lead)), a_move=max(float(a_eff), float(a_lead)),
+      law=lambda g, vl, al: unified_follow_desired(g, v_ego, vl, al, t_follow, **law_kw),
+      gap_set_m=gap_set_m(float(self._v_f), t_follow), stop_distance_m=STOP_DISTANCE_M,
+      hint=bool(stop_hint),
+      on_path=1.0 - _leave_fade(y_rel, curvature, gap, path_lat, leave_w),
+    )
+    self.stop_gap_w = float(self._stop_gap.w)
     # Crossing lead: the law sees a smoothed fraction of the closing speed,
     # so it eases off instead of stopping. A pulling-away cut-in is left
     # on its own rule. When the exit sweep begins and the driver has not
@@ -1296,6 +1318,12 @@ class UnifiedLeadController:
       # Pin to the published command so leaving the hold cannot step.
       self._cutin_from = float(nxt)
     return nxt
+
+  def stop_gap_should_stop(self) -> bool | None:
+    """Stop gap's should-stop while it owns the stop (see stop_gap.py), else None."""
+    if self._pullaway or self._prev is None:
+      return None
+    return self._stop_gap.should_stop()
 
   def _update_pullaway(self, dt: float, gap: float, v_ego: float, v_lead: float,
                        a_lead: float) -> None:

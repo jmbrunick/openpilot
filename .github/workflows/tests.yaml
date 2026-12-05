@@ -79,6 +79,7 @@ jobs:
           openpilot/selfdrive/controls/tests/test_unified_far_gap_gate.py \
           openpilot/selfdrive/controls/tests/test_unified_far_gap_catchup.py \
           openpilot/selfdrive/controls/tests/test_unified_lead_planner.py \
+          openpilot/selfdrive/controls/tests/test_stop_gap.py \
           openpilot/selfdrive/controls/tests/test_curve_preview.py \
           openpilot/selfdrive/controls/tests/test_curve_follow.py \
           openpilot/selfdrive/controls/tests/test_curve_follow_planner.py \
