@@ -105,6 +105,7 @@ jobs:
           openpilot/selfdrive/controls/lib/tests/test_nap_roundabout_cap20.py \
           openpilot/selfdrive/controls/lib/tests/test_nap_model_speed.py \
           openpilot/selfdrive/controls/tests/test_nap_model_speed_planner.py \
+          openpilot/selfdrive/nap/lane_center_trim/tests/test_trim.py \
           openpilot/selfdrive/nap_stopverify/tests/test_stopverify.py \
           openpilot/selfdrive/nap_stopsign/tests/test_stopsign.py \
           openpilot/selfdrive/nap_stopmap/tests/test_stopmap.py \

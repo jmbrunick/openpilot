@@ -154,6 +154,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     roundaboutTemplateRefused @126;   # NAP roundabout template: a gate failed before entry, model steers
     napStoppingRedLight @127;         # NAP model-speed blend: confirmed stop at a mapped signal (NAPModelSpeed)
     napStoppingStopSign @128;         # NAP model-speed blend: confirmed stop at a mapped stop sign (NAPModelSpeed)
+    laneCenterTrimRecalibrate @129;   # NAP lane-center trim: correction near cap; recalibrate when parked
 
     lowBatteryDEPRECATED @40;
     soundsUnavailableDEPRECATED @47;
@@ -934,6 +935,7 @@ struct ControlsState @0x97ff69c53601abf1 {
   ringTemplateExitM @82 :Float32;  # m of arc to the selected exit leg, -1 = circulating / none
   ringTemplateHold @83 :Bool;      # takeover on a ring: no automatic lateral resume until 20 m past the exit
   ringTemplateCap @84 :Bool;       # roundabout cap (NAPRoundaboutCap20): 4.0 m/s^2 lateral limit requested this frame (<= 21 mph)
+  laneCenterTrimAlert @85 :Bool;  # NAP lane-center trim: recalibrate banner (held ~5 s, once per drive)
 
   lateralControlState :union {
     pidState @53 :LateralPIDState;

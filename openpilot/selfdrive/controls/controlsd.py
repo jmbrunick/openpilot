@@ -566,11 +566,14 @@ class Controls:
     model_or_plan_curvature = self._obstacle_avoid_curvature(float(model_or_plan_curvature), CS, bool(CC.latActive))
     model_or_plan_curvature = self.cone_avoid.apply(model_or_plan_curvature, CS, self.sm, dt=DT_CTRL,  # NAP cone_avoid
       lat_active=bool(CC.latActive) and not bool(self._lat_handoff.yielded), lane_change=bool(alc_active))
+    cal_ok = (not self.sm.valid['extrinsicsCalibration'] or
+              self.sm['extrinsicsCalibration'].calStatus == log.ExtrinsicsCalibration.Status.calibrated)
     model_or_plan_curvature = self.lane_trim.apply(  # NAP lane-center trim (steady offset only)
       model_or_plan_curvature, model_v2, float(CS.vEgo), bool(CC.latActive) and not bool(self._lat_handoff.yielded),
       bool(alc_active) or self._cone_zone or abs(self.cone_avoid.dk) > 1e-6 or bool(self.rb_assist.active) or
       bool(self.rb_template.active) or bool(self.sm.valid['lateralManeuverPlan']) or bool(CS.steeringPressed) or
-      bool(CS.leftBlinker) or bool(CS.rightBlinker), bool(self.sm.updated['modelV2']))
+      bool(CS.leftBlinker) or bool(CS.rightBlinker), bool(self.sm.updated['modelV2']),
+      calibrated=cal_ok)
     # Low visibility eases the lateral target toward the wheel. Longitudinal
     # accel above is unchanged, and latActive / enabled are unchanged.
     # Not inside a cone corridor (Oct 14 seg 25: the alert was on while the cones closed in).
@@ -700,6 +703,7 @@ class Controls:
     cs.coneAvoidOffset, cs.coneAvoidApplied, cs.coneAvoidClear = float(ca.offset_m), float(ca.applied_m), float(ca.clear_m)
     cs.coneAvoidTakeOver, cs.coneAvoidLowConf, cs.coneAvoidMode = bool(ca.take_over and ca.mode == 2), bool(ca.low_conf), int(ca.mode)
     cs.coneLegacyWouldSteer = float(getattr(self, "_legacy_cone_shift_log", 0.0))
+    cs.laneCenterTrimAlert = bool(self.lane_trim.alert)  # NAP lane-center trim
     self.rb_template.publish(cs)  # NAP roundabout template
     cs.longControlState = self.LoC.long_control_state
     cs.upAccelCmd = float(self.LoC.pid.p)

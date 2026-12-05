@@ -437,6 +437,9 @@ class SelfdriveD:
     # Handle calibration status
     cal_status = self.sm['extrinsicsCalibration'].calStatus
     if cal_status != log.ExtrinsicsCalibration.Status.calibrated:
+      if getattr(self, '_lane_trim_offroad', False):
+        set_offroad_alert("Offroad_LaneCenterTrim", False)
+        self._lane_trim_offroad = False
       if cal_status == log.ExtrinsicsCalibration.Status.uncalibrated:
         self.events.add(EventName.calibrationIncomplete)
       elif cal_status == log.ExtrinsicsCalibration.Status.recalibrating:
@@ -480,6 +483,15 @@ class SelfdriveD:
       rb_ev = getattr(EventName, rb_ev, None) if rb_ev else None
       if rb_ev is not None:
         self.events.add(rb_ev)
+
+    # NAP lane-center trim: once-per-drive recalibrate banner (no sound, no disengage).
+    if bool(getattr(self.sm['controlsState'], 'laneCenterTrimAlert', False)):
+      ev = getattr(EventName, 'laneCenterTrimRecalibrate', None)
+      if ev is not None:
+        self.events.add(ev)
+      if not getattr(self, '_lane_trim_offroad', False):
+        set_offroad_alert("Offroad_LaneCenterTrim", True)
+        self._lane_trim_offroad = True
 
     # NAP model-speed blend: "Stopping for red light / stop sign" (confirmed stops only).
     if self.enabled and self.nap_model_speed:

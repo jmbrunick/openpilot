@@ -145,6 +145,8 @@
     // NAP lane-center trim (selfdrive/nap/lane_center_trim): slow, capped curvature that removes a
     // steady left/right offset from lane centre. Default On.
     {"NAPLaneCenterTrim", {PERSISTENT, BOOL, "1"}},
+    // Off-road notice after a drive where lane-center trim neared its cap.
+    {"Offroad_LaneCenterTrim", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
     // NAP cone_avoid (selfdrive/nap/cone_avoid): 0 Off, 1 Log-only, 2 Active. Default Log-only.
     {"NAPConeAvoid", {PERSISTENT, INT, "1"}},
     // Max lateral shift away from cones, m (clamped 0..2). Raise later as confidence grows.

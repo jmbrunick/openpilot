@@ -1321,6 +1321,17 @@ if _nap_stop_sign is not None:
       Priority.LOW, VisualAlert.none, AudibleAlert.none, 0.2),
   }
 
+# NAP lane-center trim: correction near its cap. No sound, no disengage.
+_lane_trim_recal = getattr(EventName, "laneCenterTrimRecalibrate", None)
+if _lane_trim_recal is not None:
+  EVENTS[_lane_trim_recal] = {
+    ET.WARNING: Alert(
+      "Lane centering correction large",
+      "Recalibrate when parked",
+      AlertStatus.normal, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.none, 5.0),
+  }
+
 
 def obstacle_chime_alert(CP, CS, sm, metric, soft_disable_time, personality):
   """Small text only. The wav is selected in soundd from this alert type.
