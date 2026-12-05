@@ -20,6 +20,7 @@ from openpilot.common.swaglog import cloudlog, add_file_handler
 from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware.hw import Paths
 from openpilot.selfdrive.monitoring.nap_vision_check import migrate_vision_check_param
+from openpilot.system.manager.nap_training_migration import migrate_training_version
 
 
 def manager_init() -> None:
@@ -31,6 +32,8 @@ def manager_init() -> None:
   # Copy a saved Vision Check preference off the legacy key, then drop it.
   # Must run before clear_all, which deletes undeclared keys.
   migrate_vision_check_param(params)
+  # Carry a finished earlier training guide over to this version (hardwared gates on it).
+  migrate_training_version(params)
   # NAP settings migration: this first clear_all also unlinks every saved
   # param whose key is no longer declared (e.g. NAPDmFalseAlertIgnore,
   # ExperimentalMode, TermsVersion, IsOnroad), so old saved values from

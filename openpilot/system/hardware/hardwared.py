@@ -282,24 +282,11 @@ def hardware_thread(end_event, hw_queue, thermal_queue=None, sys_cache=None) -> 
     thermal_reader.start()
   thermal_cache = ThermalCache(thermal_queue)
 
-  def _booted_latched():
-    # HARDWARE.booted() is a sudo read of /sys/kernel/debug/msm_vidc (video
-    # codec debugfs). Polling it at 2 Hz forever contends with the encoders.
-    # Oct 14 route 196 seg 0: one read blocked 19.8 s at startup and panda
-    # stayed in ELM327 until it returned (controlsMismatch on engage).
-    # Stock only needs it until it first reads True, so latch it.
-    state = {"booted": False}
-    def read():
-      if not state["booted"]:
-        state["booted"] = bool(HARDWARE.booted())
-      return state["booted"]
-    return read
-
   # All other system-file reads are off the publish loop too; see sysfs_reader.py.
   if sys_cache is None:
     sys_cache = SysReadCache({
       "free_space": 100.0, "memory": 0, "gpu": 0, "cpu": [], "screen_brightness": 0,
-      "booted": False, "power_draw": 0.0, "som_power_draw": 0.0,
+      "power_draw": 0.0, "som_power_draw": 0.0,
     })
     sys_readers = {
       "free_space": lambda: get_available_percent(default=100.0),
@@ -307,7 +294,6 @@ def hardware_thread(end_event, hw_queue, thermal_queue=None, sys_cache=None) -> 
       "gpu": lambda: int(round(HARDWARE.get_gpu_usage_percent())),
       "cpu": lambda: [int(round(n)) for n in system_stats.cpu_usage_percent()] if system_stats is not None else [],
       "screen_brightness": HARDWARE.get_screen_brightness,
-      "booted": _booted_latched(),
       "power_draw": HARDWARE.get_current_power_draw,
       "som_power_draw": HARDWARE.get_som_power_draw,
     }
@@ -482,8 +468,8 @@ def hardware_thread(end_event, hw_queue, thermal_queue=None, sys_cache=None) -> 
     # must be at an engageable thermal band to go onroad
     startup_conditions["device_temp_engageable"] = thermal_status < ThermalStatus.overheated
 
-    # ensure device is fully booted
-    startup_conditions["device_booted"] = startup_conditions.get("device_booted", False) or bool(sys_cache.get("booted", False))
+    # No device_booted condition: upstream 0.11.3 removed HARDWARE.booted(), and the
+    # rebased NAP latch read raised AttributeError forever, so started never went true.
     timer.mark("startup_params")
     startup_conditions["not_flashing_chestnut"] = not chestnut.flashing
 

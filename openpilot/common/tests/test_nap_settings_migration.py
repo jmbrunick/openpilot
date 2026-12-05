@@ -70,3 +70,36 @@ def test_legacy_vision_check_is_copied_before_clear_all():
   # clear_all after the migration leaves NAPVisionCheck in place.
   params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
   assert params.get_bool(PARAM_VISION_CHECK) is True
+
+
+def test_old_training_completion_carries_over_to_current_version():
+  """hardwared gates start on CompletedTrainingVersion == training_version; upstream 0.11.3
+  changed it from "0.2.0" to "2", which left a finished driver stuck offroad."""
+  from openpilot.common.version import training_version
+  from openpilot.system.manager.nap_training_migration import PARAM_TRAINING, migrate_training_version
+
+  params = Params()
+  params.put(PARAM_TRAINING, "0.2.0", block=True)
+  assert migrate_training_version(params) is True
+  assert params.get(PARAM_TRAINING) == training_version
+
+  # Already current: nothing to write.
+  assert migrate_training_version(params) is False
+  assert params.get(PARAM_TRAINING) == training_version
+
+  # Never trained ("0" default or missing): the guide must still be shown.
+  params.put(PARAM_TRAINING, "0", block=True)
+  assert migrate_training_version(params) is False
+  assert params.get(PARAM_TRAINING) == "0"
+  params.remove(PARAM_TRAINING)
+  assert migrate_training_version(params) is False
+  assert params.get(PARAM_TRAINING) in (None, "0")
+
+
+def test_manager_init_runs_training_migration_before_clear_all():
+  import inspect
+
+  from openpilot.system.manager import manager
+
+  src = inspect.getsource(manager.manager_init)
+  assert src.index("migrate_training_version(params)") < src.index("params.clear_all(")

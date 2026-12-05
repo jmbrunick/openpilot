@@ -97,7 +97,7 @@ def test_13s_hung_power_draw_read_does_not_stop_2hz_device_state():
 
 BLOCKING_CALLS = {
   "get_current_power_draw", "get_som_power_draw", "get_gpu_usage_percent", "get_screen_brightness",
-  "booted", "get_available_percent", "virtual_memory", "cpu_percent", "get_msg",
+  "get_available_percent", "virtual_memory", "cpu_percent", "get_msg",
 }
 
 
