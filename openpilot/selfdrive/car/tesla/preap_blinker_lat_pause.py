@@ -1211,7 +1211,8 @@ def _update_preap(cs, can_parsers):
     alc_direction = int(hold._alc_direction or 0) if hold._alc_keep else 0
     engagement._nap_emergency_yank = is_emergency_yank(
       torque_nm=torque_nm, hands_on_level=hands, fast_rise=fast_rise,
-      over_torque=tracker.over_torque, alc_direction=alc_direction)
+      over_torque=tracker.over_torque, alc_direction=alc_direction,
+      opp_fast_rise=tracker.fast_rise_opp)
   ret = _ORIG_UPDATE(cs, can_parsers)
   engagement = getattr(cs, "engagement", None)
   if engagement is not None and getattr(engagement, "_nap_yield_instead", False):

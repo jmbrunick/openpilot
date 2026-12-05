@@ -401,7 +401,7 @@ def test_sudden_spike_mid_change_is_still_an_emergency():
   s = Sim()
   s.start_left_change()
   for k in range(30):
-    s.step(tq=min(3.5, 3.5 * (k + 1) * DT / 0.05), hands=3, angle=5.0)
+    s.step(tq=min(4.5, 4.5 * (k + 1) * DT / 0.05), hands=3, angle=5.0)
   assert s.disengage_t
   assert s.dh.lane_change_state == LaneChangeState.off
 

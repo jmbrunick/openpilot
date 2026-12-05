@@ -296,6 +296,7 @@ class DesireHelper:
       fast_rise=fast_rise,
       over_torque=self._yank.over_torque,
       alc_direction=lc_dir,
+      opp_fast_rise=self._yank.fast_rise_opp,
     )
     # Driver turning in the lane-change direction (wheel angle well past
     # any lane change): end the change and drop the target for good.
