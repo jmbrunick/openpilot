@@ -64,6 +64,8 @@ controls; the lamp-lit phase blocks it).
 
 from opendbc.car.tesla.values import STEER_THRESHOLD
 
+from openpilot.selfdrive.nap.alc_nudge_yank import same_direction_nudge_is_confirm
+
 # Same factor as driver_lateral_handoff.SOFT_YIELD_TRIGGER_NM. Kept here so
 # this module does not import the handoff (the handoff imports us).
 SOFT_YIELD_TRIGGER_NM = 0.55 * float(STEER_THRESHOLD)
@@ -122,7 +124,9 @@ def is_emergency_yank(*, torque_nm: float, hands_on_level: int, fast_rise: bool,
   # Sustained same-direction over-torque is a takeover, not an emergency.
   if over_torque and not same_direction:
     return True
-  return bool(fast_rise)
+  # NAP alc_nudge_yank: a same-direction fast rise at or below SAME_DIR_YANK_NM is a lane-change confirm.
+  return bool(fast_rise) and not same_direction_nudge_is_confirm(
+    torque_nm=torque_nm, same_direction=same_direction, alc_direction=alc_direction)
 
 
 def is_driver_takeover(*, torque_nm: float, over_torque_s: float,

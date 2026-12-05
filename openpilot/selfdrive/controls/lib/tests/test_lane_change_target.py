@@ -25,9 +25,9 @@ from openpilot.selfdrive.controls.lib.driver_lateral_handoff import (
 )
 from openpilot.selfdrive.controls.lib.lane_change_nudge import (
   EMERGENCY_SUSTAIN_S,
-  EMERGENCY_TORQUE_NM,
   SOFT_YIELD_TRIGGER_NM,
 )
+from openpilot.selfdrive.nap.alc_nudge_yank import SAME_DIR_YANK_NM
 from openpilot.selfdrive.controls.lib.lane_change_target import (
   CENTERED_HOLD_S,
   CENTERED_TOL_M,
@@ -249,7 +249,7 @@ def test_same_direction_emergency_yank_cancels_and_does_not_resume():
   _start(dh)
   y, _ = _drive_to(dh, 0.0, -1.2)
   yank = _CS(left=True, steering_pressed=True,
-             steering_torque=EMERGENCY_TORQUE_NM + 0.25, hands_on=3)
+             steering_torque=SAME_DIR_YANK_NM + 0.25, hands_on=3)
   # Same-direction level 3 alone is a firm confirm; the hard torque must
   # be held EMERGENCY_SUSTAIN_S (0.10 s = 3 model frames incl. the first).
   for _ in range(int(round(EMERGENCY_SUSTAIN_S / DT_MDL)) + 1):
@@ -259,7 +259,7 @@ def test_same_direction_emergency_yank_cancels_and_does_not_resume():
   assert not dh.target_locked
   # Handoff releases immediately on the yank.
   h = DriverLateralHandoff(enabled=True)
-  out = h.update(engaged=True, lat_would_be_active=True, steering_torque=EMERGENCY_TORQUE_NM + 0.25,
+  out = h.update(engaged=True, lat_would_be_active=True, steering_torque=SAME_DIR_YANK_NM + 0.25,
                  steering_rate_deg=0.0, alc_active=True, hands_on_level=3,
                  emergency_yank=True, lane_change_confirm=False, v_ego=MPH_45)
   assert out.yielded and not lat_active_after_handoff(True, out.yielded)

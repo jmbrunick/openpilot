@@ -90,6 +90,7 @@ def test_focused_tests_and_mutations_are_pinned():
     "openpilot/selfdrive/controls/lib/tests/test_lane_change_target.py",
     "openpilot/selfdrive/controls/lib/tests/test_lane_change_lock.py",
     "openpilot/selfdrive/controls/lib/tests/test_lane_change_turn.py",
+    "openpilot/selfdrive/nap/alc_nudge_yank/tests/test_alc_nudge_yank.py",
     "openpilot/selfdrive/mapd/tests/test_roundabout.py",
     "openpilot/selfdrive/mapd/tests/test_roundabout_map.py",
     "openpilot/selfdrive/controls/lib/tests/test_roundabout_guide.py",

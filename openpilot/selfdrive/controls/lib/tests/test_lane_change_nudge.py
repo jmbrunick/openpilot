@@ -32,6 +32,7 @@ from openpilot.selfdrive.controls.lib.lane_change_nudge import (
   steer_disengage_this_frame,
   tipped_lane_change_driver_release,
 )
+from openpilot.selfdrive.nap.alc_nudge_yank import SAME_DIR_YANK_NM
 from openpilot.selfdrive.controls.lib.stalk_tip_turn import STALK_TIP_HOLD_S
 
 FIRM_NUDGE_NM = 2.0 * SOFT_YIELD_TRIGGER_NM  # 1.1 Nm, hands-on 1–2 still a confirm
@@ -232,9 +233,9 @@ def test_emergency_yank_same_direction_releases_and_cancels():
   dh = DesireHelper()
   _arm_left(dh, MPH_45)
   assert dh.lane_change_state == LaneChangeState.preLaneChange
-  # Hard same-direction yank held past the sustain time.
+  # Hard same-direction yank (above the NAP same-direction line) held past the sustain time.
   yank = _CS(v_ego=MPH_45, left=True, steering_pressed=True,
-             steering_torque=EMERGENCY_TORQUE_NM + 0.25, hands_on=2)
+             steering_torque=SAME_DIR_YANK_NM + 0.25, hands_on=2)
   for _ in range(int(round(EMERGENCY_SUSTAIN_S / DT_MDL)) + 1):
     if dh.lane_change_state == LaneChangeState.off:
       break
@@ -280,5 +281,5 @@ def test_fast_torque_rise_is_an_emergency_yank():
   dh.update(_CS(v_ego=MPH_45, left=True, steering_torque=0.0), True, 1.0)
   for _ in range(int(round(EMERGENCY_SUSTAIN_S / DT_MDL)) + 1):
     dh.update(_CS(v_ego=MPH_45, left=True, steering_pressed=True,
-                  steering_torque=EMERGENCY_RISE_NM, hands_on=1), True, 1.0)
+                  steering_torque=SAME_DIR_YANK_NM + 0.25, hands_on=1), True, 1.0)
   assert dh.lane_change_state == LaneChangeState.off
