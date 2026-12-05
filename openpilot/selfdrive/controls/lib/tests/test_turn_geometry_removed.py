@@ -55,8 +55,8 @@ def test_roundabout_bias_is_the_legacy_outer_bias():
     assert expected != 0.0
     assert roundabout_lateral_curvature_bias(h, is_rhd=rhd) == expected
   assert roundabout_lateral_curvature_bias(None) == 0.0
-  with pytest.raises(TypeError):
-    roundabout_lateral_curvature_bias(h, turn_geometry_active=True)
+  import inspect
+  assert "turn_geometry_active" not in inspect.signature(roundabout_lateral_curvature_bias).parameters
 
 
 def test_is_preap_car():
