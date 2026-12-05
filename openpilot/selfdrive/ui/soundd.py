@@ -25,6 +25,7 @@ from openpilot.selfdrive.ui.stoplight_chime import (
   floor_volume as stoplight_floor_volume,
   should_ding as stoplight_should_ding,
 )
+from openpilot.selfdrive.nap.quiet_chimes.quiet_chimes import QuietChimes
 
 SAMPLE_RATE = 48000
 SAMPLE_BUFFER = 4096 # (approx 100ms)
@@ -108,6 +109,7 @@ class Soundd:
     self.pending_stop = False
 
     self.spl_filter_weighted = FirstOrderFilter(0, 2.5, FILTER_DT, initialized=False)
+    self._quiet_chimes = QuietChimes()
 
   def load_sounds(self):
     self.loaded_sounds: dict[int, np.ndarray] = {}
@@ -249,6 +251,9 @@ class Soundd:
         # Quiet cabin cannot drop the NAP chimes below 0.7. Other sounds stay scaled.
         self.current_volume = floor_volume(self.current_alert, self.current_volume)
         self.current_volume = stoplight_floor_volume(self.current_alert, self.current_volume)
+        # Quiet Chimes (Joe Mode): 30% of that volume, except critical alerts.
+        # Runs here in the 20 Hz loop, never in the audio callback; the param is reread at most once a second.
+        self.current_volume = self._quiet_chimes.scale(self.current_alert, self.current_volume)
 
         rk.keep_time()
 
