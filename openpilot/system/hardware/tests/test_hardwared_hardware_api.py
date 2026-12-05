@@ -102,11 +102,11 @@ def test_startup_conditions_can_all_become_true():
   sys_cache_gets: set[str] = set()
   for n in ast.walk(fn):
     if (isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name) and n.value.id == "startup_conditions"
-        and isinstance(n.slice, ast.Constant)):
+        and isinstance(n.slice, ast.Constant) and isinstance(n.slice.value, str)):
       keys.add(n.slice.value)
     if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get"
         and isinstance(n.func.value, ast.Name) and n.func.value.id == "sys_cache" and n.args
-        and isinstance(n.args[0], ast.Constant)):
+        and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str)):
       sys_cache_gets.add(n.args[0].value)
   assert "completed_training" in keys and "not_flashing_chestnut" in keys
   # every sys_cache value the conditions read must be one a reader actually fills
