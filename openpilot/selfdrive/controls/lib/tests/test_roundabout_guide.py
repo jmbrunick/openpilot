@@ -450,7 +450,7 @@ def test_params_and_menu_wiring():
 def test_controlsd_applies_assist_before_legacy_bias_and_pins_nothing_else():
   src = (ROOT / "selfdrive" / "controls" / "controlsd.py").read_text()
   assert "'gpsLocation', 'gpsLocationExternal'" in src
-  assert "RoundaboutAssist(self._turn_geom_preap, self.params)" in src
+  assert "RoundaboutAssist(self._is_preap, self.params)" in src
   i_assist = src.index("self.rb_assist.update(")
   i_bias = src.index("rb_bias = roundabout_lateral_curvature_bias(\n")
   i_handoff = src.index("new_desired_curvature = handoff_new_desired_curvature(")

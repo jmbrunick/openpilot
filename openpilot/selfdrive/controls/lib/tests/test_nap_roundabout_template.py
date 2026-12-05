@@ -379,7 +379,7 @@ def test_hook_publishes_fields():
 
 def test_controlsd_single_hook_and_order():
   src = (REPO / "selfdrive/controls/controlsd.py").read_text()
-  assert src.count("RoundaboutTemplateHook(self._turn_geom_preap, self.params)") == 1
+  assert src.count("RoundaboutTemplateHook(self._is_preap, self.params)") == 1
   i_assist = src.index("self.rb_assist.update(")
   i_tmpl = src.index("self.rb_template.update(")
   i_bias = src.index("rb_bias = roundabout_lateral_curvature_bias(\n")

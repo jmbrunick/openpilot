@@ -30,9 +30,7 @@ from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.controls.lib.lane_change_nudge import TippedLaneChangeTorque
 from openpilot.selfdrive.controls.lib.lane_change_turn import LaneChangeTurnHold, blinker_with_turn_hold
 from openpilot.selfdrive.controls.lib.drive_helpers import MAX_LATERAL_ACCEL_NO_ROLL, clip_curvature
-from openpilot.selfdrive.controls.lib.lat_turn_geometry import (
-  PARAM_TURN_GEOMETRY, is_preap_car, turn_geometry_active,
-)
+from openpilot.common.nap_preap import is_preap_car
 from openpilot.selfdrive.mapd.roundabout import (
   live_map_roundabout_hint, roundabout_lateral_curvature_bias,
 )
@@ -81,12 +79,10 @@ class Controls:
     self.pm = messaging.PubMaster(['carControl', 'controlsState'])
 
     self.steer_limited_by_safety = False
-    self._turn_geom_preap = is_preap_car(self.CP)
-    self._turn_geom_active = False
-    self._turn_geom_param_frame = -1
+    self._is_preap = is_preap_car(self.CP)
     # Roundabout Steering Assist (NAPRoundaboutAssist, Pre-AP only, default Off).
-    self.rb_assist = RoundaboutAssist(self._turn_geom_preap, self.params)
-    self.rb_template = RoundaboutTemplateHook(self._turn_geom_preap, self.params)  # NAP roundabout template
+    self.rb_assist = RoundaboutAssist(self._is_preap, self.params)
+    self.rb_template = RoundaboutTemplateHook(self._is_preap, self.params)  # NAP roundabout template
     self.curvature = 0.0
     self.desired_curvature = 0.0
     self.blinker_lat_hold = BlinkerLateralHold()
@@ -536,12 +532,6 @@ class Controls:
       model_or_plan_curvature = model_v2.action.desiredCurvature
     rb_hint = live_map_roundabout_hint(self.sm['liveMapDataNAP'] if self.sm.valid.get('liveMapDataNAP', False) else None)
     is_rhd = bool(self.sm['driverMonitoringState'].isRHD) if self.sm.valid.get('driverMonitoringState', False) else False
-    # Turn geometry ON: no roundabout outer bias (modeld owns turn-in timing).
-    if self._turn_geom_param_frame < 0 or self._turn_geom_param_frame >= 100:
-      self._turn_geom_param_frame = 0
-      self._turn_geom_active = turn_geometry_active(
-        self._turn_geom_preap, bool(self.params.get_bool(PARAM_TURN_GEOMETRY)))
-    self._turn_geom_param_frame += 1
     # Map-guided ring curvature blend (identity unless the toggle is On near a mapped ring).
     # The hint is read by alive, not valid: liveMapDataNAP is invalid without a speed match.
     rb_assist_hint = rb_hint
@@ -561,7 +551,7 @@ class Controls:
       lane_change=bool(alc_active) or bool(self.sm.valid['lateralManeuverPlan']), hint=rb_assist_hint,
       assist_active=bool(self.rb_assist.active))
     rb_bias = roundabout_lateral_curvature_bias(
-      rb_hint, is_rhd=is_rhd, turn_geometry_active=self._turn_geom_active,
+      rb_hint, is_rhd=is_rhd,
     )
     rb_bias = 0.0 if self.rb_template.active else rb_bias
     # The legacy outer bias never stacks on the assist.

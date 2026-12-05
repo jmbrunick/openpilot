@@ -25,9 +25,7 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   NAP_ONE_PEDAL_LONG,
 )
 from openpilot.selfdrive.ui.layouts.settings.nap_lateral import (
-  LAT_REF_OFFSET_LABELS, LAT_REF_OFFSET_PRESETS, NAP_LAT_REF_OFFSET, NAP_LAT_TURN_GEOM,
-  NAP_ROUNDABOUT_ASSIST, NAP_ROUNDABOUT_CAP20, NAP_ROUNDABOUT_TEMPLATE, NAP_TURN_IN_DELAY, TURN_IN_DELAY_LABELS, TURN_IN_DELAY_STEPS,
-  lat_ref_offset_index,
+  NAP_ROUNDABOUT_ASSIST, NAP_ROUNDABOUT_CAP20, NAP_ROUNDABOUT_TEMPLATE,
 )
 from opendbc.car.tesla.preap.nap_params import NAPParamKeys
 
@@ -66,30 +64,6 @@ class DrivingMannerismsLayoutMici(NavScroller):
       values=FOLLOW_DISTANCE_VALUES,
       labels=FOLLOW_DISTANCE_LABELS,
       default_value=FOLLOW_DISTANCE_DEFAULT,
-    )
-
-    self._turn_in_delay = BigMultiValueParamToggle(
-      "turn-in timing",
-      NAP_TURN_IN_DELAY,
-      values=list(TURN_IN_DELAY_STEPS),
-      labels=TURN_IN_DELAY_LABELS,
-      default_value=0,
-    )
-
-    # Same three lateral controls as the 3X Driving Mannerisms page. The
-    # comma four button is shorter, so the value line is the short form.
-    turn_geom = BigParamControl("turn geometry", NAP_LAT_TURN_GEOM)
-    turn_geom.set_value("On — later low-speed turn-in")
-
-    presets = list(LAT_REF_OFFSET_PRESETS)
-    if self._params.get(NAP_LAT_REF_OFFSET, return_default=True) not in presets:
-      self._params.put(NAP_LAT_REF_OFFSET, float(presets[lat_ref_offset_index(self._params)]))
-    self._ref_offset = BigMultiValueParamToggle(
-      "rear reference offset",
-      NAP_LAT_REF_OFFSET,
-      values=presets,
-      labels=LAT_REF_OFFSET_LABELS,
-      default_value=0.35,
     )
 
     roundabout = BigParamControl("roundabout steering", NAP_ROUNDABOUT_ASSIST)
@@ -137,7 +111,7 @@ class DrivingMannerismsLayoutMici(NavScroller):
     hill_climb.set_visible(lambda: self._params.get_bool(NAP_HYPERMILE))
 
     self._toggles = (
-      adaptive_accel, turn_geom, roundabout, lat_handoff, low_vis, cone_hold,
+      adaptive_accel, roundabout, lat_handoff, low_vis, cone_hold,
       obstacle_chime, stoplight_chime, model_speed, one_pedal, gap_lock, hypermile, step_down, hill_climb,
     )
     self._scroller.add_widgets([
@@ -145,9 +119,6 @@ class DrivingMannerismsLayoutMici(NavScroller):
       adaptive_accel,
       self._follow_distance_city,
       self._follow_distance_hwy,
-      self._turn_in_delay,
-      turn_geom,
-      self._ref_offset,
       roundabout,
       rb_template,
       rb_cap20,

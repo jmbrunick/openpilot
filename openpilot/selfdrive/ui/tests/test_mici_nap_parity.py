@@ -7,12 +7,10 @@ ROOT = Path(__file__).resolve().parents[3]
 def test_comma_four_has_the_3x_lateral_controls():
   mici = (ROOT / "selfdrive/ui/mici/layouts/settings/driving_mannerisms.py").read_text()
   tici = (ROOT / "selfdrive/ui/layouts/settings/driving_mannerisms.py").read_text()
-  for key in ("NAP_LAT_TURN_GEOM", "NAP_LAT_REF_OFFSET", "NAP_ROUNDABOUT_ASSIST"):
+  for key in ("NAP_ROUNDABOUT_ASSIST",):
     assert key in tici and key in mici
   widgets = mici.split("self._scroller.add_widgets", 1)[1]
-  assert widgets.index("self._turn_in_delay") < widgets.index("turn_geom")
-  assert widgets.index("turn_geom") < widgets.index("self._ref_offset")
-  assert widgets.index("self._ref_offset") < widgets.index("roundabout")
+  assert widgets.index("self._follow_distance_hwy") < widgets.index("roundabout")
   assert widgets.index("roundabout") < widgets.index("lat_handoff")
 
 

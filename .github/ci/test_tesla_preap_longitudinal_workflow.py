@@ -84,7 +84,7 @@ def test_focused_tests_and_mutations_are_pinned():
     "openpilot/selfdrive/controls/tests/test_crossing_vehicle.py",
     "openpilot/selfdrive/controls/tests/test_crossing_stopped_guard.py",
     "openpilot/selfdrive/controls/lib/tests/test_curve_max_hold.py",
-    "openpilot/selfdrive/controls/lib/tests/test_lat_turn_geometry.py",
+    "openpilot/selfdrive/controls/lib/tests/test_turn_geometry_removed.py",
     "openpilot/selfdrive/controls/lib/tests/test_lane_change_confirm_replay.py",
     "openpilot/selfdrive/controls/lib/tests/test_lane_change_nudge.py",
     "openpilot/selfdrive/controls/lib/tests/test_lane_change_target.py",

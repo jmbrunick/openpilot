@@ -90,7 +90,7 @@ jobs:
           openpilot/selfdrive/car/tests/test_curve_follow_card_max.py \
           openpilot/selfdrive/controls/tests/test_lead_leaving.py \
           openpilot/selfdrive/controls/lib/tests/test_curve_max_hold.py \
-          openpilot/selfdrive/controls/lib/tests/test_lat_turn_geometry.py \
+          openpilot/selfdrive/controls/lib/tests/test_turn_geometry_removed.py \
           openpilot/selfdrive/controls/lib/tests/test_lane_change_confirm_replay.py \
           openpilot/selfdrive/controls/lib/tests/test_lane_change_nudge.py \
           openpilot/selfdrive/controls/lib/tests/test_lane_change_target.py \

@@ -5,10 +5,9 @@ pack) — not steer. Decel onset ~140 m (was 200 m, Oct 1) so 35 mph can hit 18 
 ring. Kinematic a (not Lookahead comfort −0.55) toward OSM maxspeed when
 present. Clamp aTarget ≤ 0 while approaching / on the ring.
 
-Lateral: the legacy ~3.2 m outer path bias (#223) is applied only when the
-turn geometry correction (NAPLatTurnGeom, default On for Pre-AP) is off.
-With the correction on, modeld owns turn-in timing / rear-axle reference and
-roundabouts get no extra lateral bias (no double compensation).
+Lateral: the legacy ~3.2 m outer path bias (#223) is applied on the model /
+maneuver curvature (the turn geometry correction that used to replace it was
+removed Dec 4 2026).
 
 Yield-before-merge, continue-circulate desire, and UI chip are later tips.
 """
@@ -62,7 +61,7 @@ RB_NEAR_SPEED_MS = 2.5 * CV.MPH_TO_MS
 RB_ON_RING_DECEL_M = 28.0
 RB_DECEL_D_MIN_M = 12.0
 
-# Legacy outer path bias (turn geometry correction OFF only). openpilot +y is left. EP1: OP lat R=14.9 vs OSM 18.2
+# Legacy outer path bias. openpilot +y is left. EP1: OP lat R=14.9 vs OSM 18.2
 # (−3.3 m inside); 0.45 m was far too small. 3.2 m counters that cut and
 # sits near the outer half of the circulating lane / ring, not the island.
 RB_OUTER_OFFSET_M = 3.2
@@ -393,19 +392,12 @@ def roundabout_outer_curvature_bias(offset_m: float, lookahead_m: float = RB_PAT
   return 2.0 * float(offset_m) / (L * L)
 
 
-def roundabout_lateral_curvature_bias(hint: RoundaboutHint | None, *, is_rhd: bool = False,
-                                      turn_geometry_active: bool = False) -> float:
+def roundabout_lateral_curvature_bias(hint: RoundaboutHint | None, *, is_rhd: bool = False) -> float:
   """Curvature add-on controlsd applies to the model / maneuver curvature.
 
-  Turn geometry correction ON (NAPLatTurnGeom, Pre-AP default): 0. The
-  3.2 m outer bias was tuned against the EP1 inside cut, which included
-  early turn-in / corner clipping that the correction now handles in
-  modeld; keeping both would double-compensate (run wide on entry).
-  Correction OFF: legacy #223 outer bias, unchanged from 1119c0f.
-  Roundabout detection and speed ease are not affected either way.
+  Legacy #223 outer bias, unchanged from 1119c0f. Roundabout detection and
+  speed ease are not affected.
   """
-  if turn_geometry_active:
-    return 0.0
   return roundabout_outer_curvature_bias(
     roundabout_outer_path_offset_m(
       on_roundabout=bool(hint.on_roundabout) if hint is not None else False,

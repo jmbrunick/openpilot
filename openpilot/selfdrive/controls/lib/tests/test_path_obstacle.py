@@ -641,7 +641,6 @@ def test_wiring_stays_off_the_control_core_and_off_longitudinal():
   assert "driveOverReason" in text("cereal/custom.capnp")
   assert "modelLeadAgree" in text("cereal/custom.capnp")
   assert "lowSpeed" in lib
-  assert "self._all_items.append(self._turn_in_buttons)" in manner
 
   proc = text("selfdrive/pathobstacled/pathobstacled.py")
   radar = text("selfdrive/controls/radard.py")

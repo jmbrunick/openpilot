@@ -17,6 +17,10 @@ REMOVED_KEYS = (
   "IsOnroad",
   "UsbGpuPresent",
   "UsbGpuCompiled",
+  # Turn geometry correction removed Dec 4 2026 (steering uses the stock model action head).
+  "NAPLatTurnGeom",
+  "NAPLatRefOffset",
+  "NAPTurnInDelay",
 )
 
 

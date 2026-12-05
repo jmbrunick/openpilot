@@ -34,9 +34,6 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   ONE_PEDAL_LONG_DESCRIPTION,
 )
 from openpilot.selfdrive.ui.layouts.settings.nap_lateral import (
-  LAT_REF_OFFSET_DESCRIPTION, LAT_REF_OFFSET_LABELS, LAT_REF_OFFSET_PRESETS,
-  LAT_TURN_GEOM_DESCRIPTION, NAP_LAT_REF_OFFSET, NAP_LAT_TURN_GEOM, lat_ref_offset_index,
-  NAP_TURN_IN_DELAY, TURN_IN_DELAY_DESCRIPTION, TURN_IN_DELAY_LABELS, TURN_IN_DELAY_STEPS, turn_in_delay_index,
   NAP_ROUNDABOUT_ASSIST, ROUNDABOUT_ASSIST_DESCRIPTION,
   NAP_ROUNDABOUT_TEMPLATE, ROUNDABOUT_TEMPLATE_DESCRIPTION,
   NAP_ROUNDABOUT_CAP20, ROUNDABOUT_CAP20_DESCRIPTION,
@@ -45,7 +42,7 @@ from opendbc.car.tesla.preap.nap_params import NAPParamKeys
 
 
 class DrivingMannerismsLayout(Widget):
-  """Nested NAP page for Hypermile, accel feel, follow distance, soft-lat, turn geometry, roundabout assist."""
+  """Nested NAP page for Hypermile, accel feel, follow distance, soft-lat, roundabout assist."""
 
   def __init__(self, on_back):
     super().__init__()
@@ -153,34 +150,6 @@ class DrivingMannerismsLayout(Widget):
       callback=self._on_model_speed,
     )
     self._all_items.append(self._model_speed)
-
-    self._turn_geom = toggle_item(
-      "Turn Geometry Correction",
-      description=LAT_TURN_GEOM_DESCRIPTION,
-      initial_state=self._params.get_bool(NAP_LAT_TURN_GEOM),
-      callback=self._on_turn_geom,
-    )
-    self._all_items.append(self._turn_geom)
-
-    self._ref_offset_buttons = multiple_button_item(
-      "Rear Reference Offset (m)",
-      LAT_REF_OFFSET_DESCRIPTION,
-      buttons=LAT_REF_OFFSET_LABELS,
-      button_width=110,
-      selected_index=lat_ref_offset_index(self._params),
-      callback=self._on_ref_offset,
-    )
-    self._all_items.append(self._ref_offset_buttons)
-
-    self._turn_in_buttons = multiple_button_item(
-      "Turn-In Timing (low speed)",
-      TURN_IN_DELAY_DESCRIPTION,
-      buttons=TURN_IN_DELAY_LABELS,
-      button_width=72,
-      selected_index=turn_in_delay_index(self._params),
-      callback=self._on_turn_in_delay,
-    )
-    self._all_items.append(self._turn_in_buttons)
 
     self._rb_assist = toggle_item(
       "Roundabout Steering Assist",
@@ -291,9 +260,6 @@ class DrivingMannerismsLayout(Widget):
   def _on_model_speed(self, state):
     self._params.put_bool(NAP_MODEL_SPEED, state)
 
-  def _on_turn_geom(self, state):
-    self._params.put_bool(NAP_LAT_TURN_GEOM, state)
-
   def _on_rb_assist(self, state):
     self._params.put_bool(NAP_ROUNDABOUT_ASSIST, state)
 
@@ -302,12 +268,6 @@ class DrivingMannerismsLayout(Widget):
 
   def _on_rb_cap20(self, state):
     self._params.put_bool(NAP_ROUNDABOUT_CAP20, state)
-
-  def _on_ref_offset(self, index: int):
-    self._params.put(NAP_LAT_REF_OFFSET, float(LAT_REF_OFFSET_PRESETS[index]))
-
-  def _on_turn_in_delay(self, index: int):
-    self._params.put(NAP_TURN_IN_DELAY, int(TURN_IN_DELAY_STEPS[index]))
 
   def _gap_lock_on(self) -> bool:
     try:
@@ -344,9 +304,6 @@ class DrivingMannerismsLayout(Widget):
     self._obstacle_chime.action_item.set_state(self._params.get_bool(NAP_OBSTACLE_CHIME))
     self._stoplight_chime.action_item.set_state(self._params.get_bool(NAP_STOPLIGHT_CHIME))
     self._model_speed.action_item.set_state(self._params.get_bool(NAP_MODEL_SPEED))
-    self._turn_geom.action_item.set_state(self._params.get_bool(NAP_LAT_TURN_GEOM))
-    self._ref_offset_buttons.action_item.set_selected_button(lat_ref_offset_index(self._params))
-    self._turn_in_buttons.action_item.set_selected_button(turn_in_delay_index(self._params))
     self._rb_assist.action_item.set_state(self._params.get_bool(NAP_ROUNDABOUT_ASSIST))
     self._rb_template.action_item.set_state(self._params.get_bool(NAP_ROUNDABOUT_TEMPLATE))
     self._rb_cap20.action_item.set_state(self._params.get_bool(NAP_ROUNDABOUT_CAP20))

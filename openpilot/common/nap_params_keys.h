@@ -35,13 +35,6 @@
     // CurveMaxHold MAX cap). Default 1.
     {"NAPCurveFollow", {PERSISTENT, INT, "2"}},  // nap-alpha test: active
     {"NAPSightCap", {PERSISTENT, INT, "1"}},
-    // Settings → NAP → Lateral Control. Default On (Pre-AP only). Turn
-    // geometry correction: low-speed lag + rear reference offset (m) in
-    // modeld's plan sampling time. On also drops the legacy roundabout
-    // outer bias. Off = previous lateral behavior.
-    {"NAPLatTurnGeom", {PERSISTENT, BOOL, "1"}},
-    {"NAPLatRefOffset", {PERSISTENT, FLOAT, "0.35"}},
-    {"NAPTurnInDelay", {PERSISTENT, INT, "0"}},
     // Settings → NAP → Driving Mannerisms → Roundabout Steering Assist.
     // Pre-AP, default Off. Near / on a mapped OSM ring, blends the model's
     // curvature toward the lane's circle curvature (map-match confidence

@@ -16,7 +16,6 @@ from tesla_preap_mutation_defs_a import MUTATIONS_A
 from tesla_preap_mutation_defs_b import MUTATIONS_B
 from tesla_preap_mutation_defs_c import MUTATIONS_C
 from tesla_preap_mutation_defs_d import MUTATIONS_D
-from tesla_preap_mutation_defs_e import MUTATIONS_E
 from tesla_preap_mutation_defs_f import MUTATIONS_F
 from tesla_preap_mutation_defs_g import MUTATIONS_G
 from tesla_preap_mutation_defs_h import MUTATIONS_H
@@ -25,7 +24,7 @@ from tesla_preap_mutation_defs_j import MUTATIONS_J
 from tesla_preap_mutation_defs_k import MUTATIONS_K
 
 MUTATIONS = (
-  MUTATIONS_A + MUTATIONS_B + MUTATIONS_C + MUTATIONS_D + MUTATIONS_E
+  MUTATIONS_A + MUTATIONS_B + MUTATIONS_C + MUTATIONS_D
   + MUTATIONS_F + MUTATIONS_G + MUTATIONS_H + MUTATIONS_I + MUTATIONS_J + MUTATIONS_K
 )
 
