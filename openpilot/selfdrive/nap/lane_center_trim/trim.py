@@ -9,7 +9,13 @@ auto-adjust, not a fast lane-keeping loop. It never samples inside a curve, exit
 or fork, and most controlsd cycles only add the already-learned trim.
 
 controlsd calls LaneCenterTrim.apply(...) once per loop. Disabled or gated: output
-unchanged. Positive curvature is left. Device y and offset are +right.
+unchanged.
+
+SIGNS (checked against the Dec 5 08:33-08:37 qlog, route 49): device y and offset are +right,
+and openpilot's desiredCurvature is POSITIVE = RIGHT turn (the model's own curvature went
+negative, about -1.2e-4, when the car sat 0.5 m right of centre). So a car right of centre
+(offset > 0) needs a NEGATIVE trim. The first version added +offset and pushed the car further
+right (offset 0.14 -> 0.53 m in two minutes).
 
 When the learned trim reaches 75% of its cap (or two straight windows in a row
 show a median offset of 0.28 m or more), trim stops increasing and a once-per-drive
@@ -184,7 +190,7 @@ class LaneCenterTrim:
       self._consec_large += 1
     else:
       self._consec_large = 0
-    step = median * GAIN_PER_M
+    step = -median * GAIN_PER_M   # +offset = right of centre; positive curvature = right, so steer negative
     at_stop = abs(self.trim) >= WARN_TRIM - 1e-12
     # Stop increasing toward the cap; still allow a step back if the residual flips.
     if at_stop and step * self.trim > 0.0:
