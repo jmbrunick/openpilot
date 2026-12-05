@@ -22,6 +22,7 @@ from opendbc.car.tesla.preap.lat_yield import UNDERTRACK_CURVATURE, roundabout_y
 from openpilot.selfdrive.controls.lib.cone_line import lane_room_m
 from openpilot.selfdrive.controls.lib.path_object_response import AvoidShift, confirmed_from_msg
 from openpilot.selfdrive.nap.cone_avoid.hook import ConeAvoid  # NAP cone_avoid (removable)
+from openpilot.selfdrive.nap.lane_center_trim.trim import LaneCenterTrim  # NAP lane-center trim (removable)
 from openpilot.selfdrive.controls.lib.cone_line_hold import PARAM_CONE_LINE_HOLD, ConeLineHold, lane_offset_from_model, lookahead_m
 from openpilot.selfdrive.controls.lib.lat_low_visibility import (
   PARAM_LOW_VIS_BACKOFF, LowVisibility, fade_curvature, sun_ahead_from_fix)
@@ -62,6 +63,7 @@ class Controls:
   def __init__(self) -> None:
     self.params = Params()
     self.cone_avoid = ConeAvoid(self.params)  # NAP cone_avoid
+    self.lane_trim = LaneCenterTrim(self.params)  # NAP lane-center trim
     cloudlog.info("controlsd is waiting for CarParams")
     self.CP = messaging.log_from_bytes(self.params.get("CarParams", block=True), car.CarParams)
     cloudlog.info("controlsd got CarParams")
@@ -564,6 +566,11 @@ class Controls:
     model_or_plan_curvature = self._obstacle_avoid_curvature(float(model_or_plan_curvature), CS, bool(CC.latActive))
     model_or_plan_curvature = self.cone_avoid.apply(model_or_plan_curvature, CS, self.sm, dt=DT_CTRL,  # NAP cone_avoid
       lat_active=bool(CC.latActive) and not bool(self._lat_handoff.yielded), lane_change=bool(alc_active))
+    model_or_plan_curvature = self.lane_trim.apply(  # NAP lane-center trim (steady offset only)
+      model_or_plan_curvature, model_v2, float(CS.vEgo), bool(CC.latActive) and not bool(self._lat_handoff.yielded),
+      bool(alc_active) or self._cone_zone or abs(self.cone_avoid.dk) > 1e-6 or bool(self.rb_assist.active) or
+      bool(self.rb_template.active) or bool(self.sm.valid['lateralManeuverPlan']) or bool(CS.steeringPressed) or
+      bool(CS.leftBlinker) or bool(CS.rightBlinker), bool(self.sm.updated['modelV2']))
     # Low visibility eases the lateral target toward the wheel. Longitudinal
     # accel above is unchanged, and latActive / enabled are unchanged.
     # Not inside a cone corridor (Oct 14 seg 25: the alert was on while the cones closed in).

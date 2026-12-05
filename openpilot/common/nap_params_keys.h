@@ -142,6 +142,9 @@
     // re-take holds that lateral offset instead of blending onto the
     // model path. Default On. Longitudinal is unchanged.
     {"NAPConeLineHold", {PERSISTENT, BOOL, "1"}},
+    // NAP lane-center trim (selfdrive/nap/lane_center_trim): slow, capped curvature that removes a
+    // steady left/right offset from lane centre. Default On.
+    {"NAPLaneCenterTrim", {PERSISTENT, BOOL, "1"}},
     // NAP cone_avoid (selfdrive/nap/cone_avoid): 0 Off, 1 Log-only, 2 Active. Default Log-only.
     {"NAPConeAvoid", {PERSISTENT, INT, "1"}},
     // Max lateral shift away from cones, m (clamped 0..2). Raise later as confidence grows.
