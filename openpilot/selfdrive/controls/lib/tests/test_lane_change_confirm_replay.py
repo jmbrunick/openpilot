@@ -414,7 +414,8 @@ class Replay:
     # controlsd lane-change emergency (same inputs as controlsd.py)
     fast = self.yank.update(cs.steeringTorque, DT_CTRL)
     if is_emergency_yank(torque_nm=cs.steeringTorque, hands_on_level=int(row[5]), fast_rise=fast,
-                         over_torque=self.yank.over_torque, alc_direction=self._dir()):
+                         over_torque=self.yank.over_torque, alc_direction=self._dir(),
+                         opp_fast_rise=self.yank.fast_rise_opp):
       self.emergency_t.append(self.t)
     d = self._dir()
     self.lct.update(torque_nm=cs.steeringTorque, hands_on_level=int(row[5]), direction=d,
@@ -520,7 +521,7 @@ def test_hard_same_direction_yank_releases_promptly():
   r = _armed_left()
   onset = r.t
   for k in range(60):
-    tq = min(3.5, 3.5 * (k + 1) * DT_CTRL / 0.05)
+    tq = min(4.5, 4.5 * (k + 1) * DT_CTRL / 0.05)
     r.step((tq, 1, 0, 1, 0, 3 if tq > 2.0 else 1, 20.0))
   assert r.disengage_t, "hard yank must steerDisengage"
   assert r.disengage_t[0] - onset <= 0.15

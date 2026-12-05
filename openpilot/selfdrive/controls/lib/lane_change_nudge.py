@@ -64,7 +64,11 @@ controls; the lamp-lit phase blocks it).
 
 from opendbc.car.tesla.values import STEER_THRESHOLD
 
-from openpilot.selfdrive.nap.alc_nudge_yank import same_direction_nudge_is_confirm
+from openpilot.selfdrive.nap.alc_nudge_yank import (
+  OPP_DIR_YANK_NM,
+  opposite_direction_is_yank,
+  same_direction_nudge_is_confirm,
+)
 
 # Same factor as driver_lateral_handoff.SOFT_YIELD_TRIGGER_NM. Kept here so
 # this module does not import the handoff (the handoff imports us).
@@ -107,13 +111,16 @@ def torque_is_same_direction(torque_nm: float, direction: int) -> bool:
 
 
 def is_emergency_yank(*, torque_nm: float, hands_on_level: int, fast_rise: bool,
-                      over_torque: bool | None = None, alc_direction: int = 0) -> bool:
+                      over_torque: bool | None = None, alc_direction: int = 0,
+                      opp_fast_rise: bool = False) -> bool:
   """True when the driver is past a lane-change nudge.
 
   ``over_torque`` is ``EmergencyYankTracker.over_torque`` (sustained). None
   falls back to the instantaneous line. ``alc_direction`` (1 left, 2 right)
   is set only while a tipped lane change is armed or in progress; then a
   same-direction push at hands-on level 3 needs a torque line too.
+  ``opp_fast_rise`` is ``EmergencyYankTracker.fast_rise_opp`` (the 1.5 Nm
+  opposite-direction line during a tipped lane change).
   """
   same_direction = torque_is_same_direction(torque_nm, alc_direction)
   if int(hands_on_level or 0) >= EMERGENCY_HANDS_ON_LEVEL:
@@ -125,8 +132,14 @@ def is_emergency_yank(*, torque_nm: float, hands_on_level: int, fast_rise: bool,
   if over_torque and not same_direction:
     return True
   # NAP alc_nudge_yank: a same-direction fast rise at or below SAME_DIR_YANK_NM is a lane-change confirm.
-  return bool(fast_rise) and not same_direction_nudge_is_confirm(
-    torque_nm=torque_nm, same_direction=same_direction, alc_direction=alc_direction)
+  if same_direction_nudge_is_confirm(
+      torque_nm=torque_nm, same_direction=same_direction, alc_direction=alc_direction):
+    return False
+  # NAP alc_nudge_yank: an opposite-direction fast rise to OPP_DIR_YANK_NM cancels during a lane change.
+  if opposite_direction_is_yank(
+      same_direction=same_direction, alc_direction=alc_direction, opp_fast_rise=opp_fast_rise):
+    return True
+  return bool(fast_rise)
 
 
 def is_driver_takeover(*, torque_nm: float, over_torque_s: float,
@@ -195,8 +208,11 @@ class EmergencyYankTracker:
     self._last_low_t: float | None = None
     self._rise_cross_t: float | None = None
     self._rise_ok = False
+    self._rise_cross_t_opp: float | None = None
+    self._rise_ok_opp = False
     self._over_t: float | None = None
     self.fast_rise = False
+    self.fast_rise_opp = False
     self.over_torque = False
     self.over_torque_s = 0.0
 
@@ -214,6 +230,14 @@ class EmergencyYankTracker:
     else:
       self._rise_cross_t = None
       self._rise_ok = False
+    if mag >= OPP_DIR_YANK_NM:
+      if self._rise_cross_t_opp is None:
+        self._rise_cross_t_opp = t
+        self._rise_ok_opp = (self._last_low_t is not None and
+                             (t - self._last_low_t) <= EMERGENCY_RISE_WINDOW_S + 1e-9)
+    else:
+      self._rise_cross_t_opp = None
+      self._rise_ok_opp = False
     if mag > EMERGENCY_TORQUE_NM:
       if self._over_t is None:
         self._over_t = t
@@ -221,6 +245,8 @@ class EmergencyYankTracker:
       self._over_t = None
     self.fast_rise = (self._rise_cross_t is not None and self._rise_ok and
                       (t - self._rise_cross_t) >= EMERGENCY_SUSTAIN_S - 1e-9)
+    self.fast_rise_opp = (self._rise_cross_t_opp is not None and self._rise_ok_opp and
+                          (t - self._rise_cross_t_opp) >= EMERGENCY_SUSTAIN_S - 1e-9)
     self.over_torque_s = 0.0 if self._over_t is None else t - self._over_t
     self.over_torque = (self._over_t is not None and
                         self.over_torque_s >= EMERGENCY_SUSTAIN_S - 1e-9)
@@ -275,7 +301,8 @@ class TippedLaneChangeTorque:
     alc_direction = direction if tipped else 0
     self.emergency = is_emergency_yank(
       torque_nm=torque_nm, hands_on_level=hands_on_level, fast_rise=fast_rise,
-      over_torque=self.yank.over_torque, alc_direction=alc_direction)
+      over_torque=self.yank.over_torque, alc_direction=alc_direction,
+      opp_fast_rise=self.yank.fast_rise_opp)
     takeover_now = is_driver_takeover(
       torque_nm=torque_nm, over_torque_s=self.yank.over_torque_s, alc_direction=alc_direction)
     hands_off = (abs(float(torque_nm)) < SOFT_YIELD_TRIGGER_NM and

@@ -21,7 +21,12 @@ from openpilot.selfdrive.controls.lib.tests.test_lane_change_confirm_replay impo
   _hold,
   _upsample,
 )
-from openpilot.selfdrive.nap.alc_nudge_yank import SAME_DIR_YANK_NM, same_direction_nudge_is_confirm
+from openpilot.selfdrive.nap.alc_nudge_yank import (
+  OPP_DIR_YANK_NM,
+  SAME_DIR_YANK_NM,
+  opposite_direction_is_yank,
+  same_direction_nudge_is_confirm,
+)
 
 EventName = log.OnroadEvent.EventName
 MPH = 0.44704
@@ -51,10 +56,11 @@ def _run_after_arm(series, v, sign=1.0, tail=None):
 
 
 def test_threshold_pins():
-  assert SAME_DIR_YANK_NM == 3.3
-  assert EMERGENCY_RISE_NM == 2.2   # the fast-rise line itself is unchanged
-  assert SAME_DIR_YANK_NM > 2.24    # the 1:10:28 sample is below the new line
-  assert SAME_DIR_YANK_NM < 3.5     # the repo's reference hard yank (3.5 Nm) is above it
+  assert SAME_DIR_YANK_NM == 4.0
+  assert OPP_DIR_YANK_NM == 1.5
+  assert EMERGENCY_RISE_NM == 2.2   # the general fast-rise line itself is unchanged
+  assert SAME_DIR_YANK_NM > 2.24    # the 1:10:28 sample is below the same-direction line
+  assert SAME_DIR_YANK_NM > 3.5     # the old 0->3.5 Nm reference yank is now a same-direction confirm
 
 
 def test_1310_replay_same_direction_stays_engaged():
@@ -84,10 +90,10 @@ def test_same_direction_spike_above_the_line_still_cancels():
   r = _run_after_arm(spike, V_1310, tail=(0.4, SAME_DIR_YANK_NM + 0.3))
   assert r.disengage_t, "same-direction spike above the line must still steerDisengage"
   assert r.emergency_t
-  # The repo's reference hard yank: 0 -> 3.5 Nm in 50 ms.
+  # Same-direction cancel is now above 4.0 Nm (the old 0->3.5 Nm reference is under the line).
   r = _armed_left()
   for k in range(60):
-    tq = min(3.5, 3.5 * (k + 1) * 0.01 / 0.05)
+    tq = min(4.5, 4.5 * (k + 1) * 0.01 / 0.05)
     r.step((tq, 1, 0, 1, 0, 3 if tq > 2.0 else 1, 20.0))
   assert r.disengage_t and r.emergency_t
 
@@ -100,12 +106,24 @@ def test_predicate_edges():
   assert not is_emergency_yank(torque_nm=-SAME_DIR_YANK_NM, alc_direction=2, **kw)
   assert is_emergency_yank(torque_nm=SAME_DIR_YANK_NM + 0.05, alc_direction=1, **kw)
   assert is_emergency_yank(torque_nm=-(SAME_DIR_YANK_NM + 0.05), alc_direction=2, **kw)
-  # opposite direction: unchanged
+  # a 3.5 Nm same-direction rise is now a confirm (was the old cancel reference)
+  assert not is_emergency_yank(torque_nm=3.5, alc_direction=1, **kw)
+  # opposite direction, original 2.2 Nm fast-rise still cancels
   assert is_emergency_yank(torque_nm=-2.24, alc_direction=1, **kw)
   assert is_emergency_yank(torque_nm=2.24, alc_direction=2, **kw)
-  # outside a lane change: unchanged
+  # opposite direction, lower 1.5 Nm fast-rise cancels only during a lane change
+  assert is_emergency_yank(torque_nm=-OPP_DIR_YANK_NM, alc_direction=1, hands_on_level=1,
+                           fast_rise=False, over_torque=False, opp_fast_rise=True)
+  assert not is_emergency_yank(torque_nm=-1.0, alc_direction=1, hands_on_level=1,
+                               fast_rise=False, over_torque=False, opp_fast_rise=False)
+  # outside a lane change: the 1.5 Nm opposite line does not apply
+  assert not is_emergency_yank(torque_nm=-OPP_DIR_YANK_NM, alc_direction=0, hands_on_level=1,
+                               fast_rise=False, over_torque=False, opp_fast_rise=True)
   assert is_emergency_yank(torque_nm=2.24, alc_direction=0, **kw)
   assert is_emergency_yank(torque_nm=-2.24, alc_direction=0, **kw)
+  assert opposite_direction_is_yank(same_direction=False, alc_direction=1, opp_fast_rise=True)
+  assert not opposite_direction_is_yank(same_direction=False, alc_direction=0, opp_fast_rise=True)
+  assert not opposite_direction_is_yank(same_direction=True, alc_direction=1, opp_fast_rise=True)
   # no fast rise: the predicate is as before
   assert not is_emergency_yank(torque_nm=2.24, alc_direction=1, hands_on_level=1, fast_rise=False, over_torque=False)
   # the other emergency lines are untouched by the hook
@@ -124,3 +142,36 @@ def test_outside_a_lane_change_the_same_series_is_still_a_fast_rise():
     fast = tracker.update(2.24, 0.01)
   assert fast
   assert is_emergency_yank(torque_nm=2.24, hands_on_level=1, fast_rise=fast, over_torque=False, alc_direction=0)
+
+
+def test_opposite_bounce_does_not_cancel():
+  """Documented wheel bounce (washboard +/-0.8 Nm, 100 ms 1.0 Nm bumps) against a left change."""
+  r = _armed_left(v=V_1310)
+  # Washboard at 0.8 Nm, including opposite (negative) samples, 2 seconds.
+  for k in range(40):
+    tq = 0.8 if k % 2 == 0 else -0.8
+    _hold(r, 0.05, tq, v=V_1310)
+  # Isolated 1.0 Nm opposite bumps, one 10 Hz sample each (100 ms interpolated).
+  v = V_1310
+  for _ in range(5):
+    for row in _upsample([(0.1, 0, 0, 1, 0, 0, v), (-1.0, 0, 0, 1, 0, 0, v), (0.1, 0, 0, 1, 0, 0, v)]):
+      r.step(row)
+  assert r.disengage_t == []
+  assert r.emergency_t == []
+  assert r.dh.lane_change_state != LaneChangeState.off
+
+
+def test_opposite_yank_cancels_immediately():
+  """A deliberate opposite yank to ~1.6 Nm, held briefly, must cancel without a fight."""
+  r = _armed_left(v=V_1310)
+  onset = r.t
+  # Fast rise 0.2 -> 1.6 Nm in 0.12 s, then hold 0.15 s (above 1.5 Nm for > 0.10 s).
+  for k in range(12):
+    tq = -(0.2 + 1.4 * (k + 1) / 12)
+    r.step((tq, 1, 0, 1, 0, 1, V_1310))
+  _hold(r, 0.15, -1.6, pressed=1, hands=1, v=V_1310)
+  assert r.disengage_t, "an opposite-direction yank at 1.6 Nm must steerDisengage"
+  assert r.emergency_t
+  assert r.disengage_t[0] - onset <= 0.30
+  assert r.dh.lane_change_state == LaneChangeState.off
+
