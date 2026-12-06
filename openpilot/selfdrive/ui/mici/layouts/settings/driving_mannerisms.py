@@ -14,6 +14,7 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   NAP_OBSTACLE_CHIME,
   NAP_STOPLIGHT_CHIME,
   NAP_QUIET_CHIMES,
+  NAP_LANE_CENTER_CORRECT,
   NAP_MODEL_SPEED,
   NAP_DRIVER_LAT_HANDOFF,
   NAP_LOW_VIS_BACKOFF,
@@ -94,6 +95,9 @@ class DrivingMannerismsLayoutMici(NavScroller):
     quiet_chimes = BigParamControl("quiet chimes", NAP_QUIET_CHIMES)
     quiet_chimes.set_value("On — everyday chimes at 30%; Take Control and collision stay loud")
 
+    lane_center_correct = BigParamControl("lane center correction", NAP_LANE_CENTER_CORRECT)
+    lane_center_correct.set_value("On — slowly steers back toward lane middle if it sits off-center")
+
     model_speed = BigParamControl("model speed", NAP_MODEL_SPEED)
     model_speed.set_value("On — Pre-AP: model eases for lights, signs, bends")
 
@@ -116,7 +120,7 @@ class DrivingMannerismsLayoutMici(NavScroller):
 
     self._toggles = (
       adaptive_accel, roundabout, lat_handoff, low_vis, cone_hold,
-      obstacle_chime, stoplight_chime, quiet_chimes, model_speed, one_pedal, gap_lock, hypermile, step_down, hill_climb,
+      obstacle_chime, stoplight_chime, quiet_chimes, lane_center_correct, model_speed, one_pedal, gap_lock, hypermile, step_down, hill_climb,
     )
     self._scroller.add_widgets([
       self._accel,
@@ -132,6 +136,7 @@ class DrivingMannerismsLayoutMici(NavScroller):
       obstacle_chime,
       stoplight_chime,
       quiet_chimes,
+      lane_center_correct,
       model_speed,
       one_pedal,
       gap_lock,

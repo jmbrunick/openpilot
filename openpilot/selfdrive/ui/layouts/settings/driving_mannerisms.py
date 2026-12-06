@@ -10,6 +10,7 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   OBSTACLE_CHIME_DESCRIPTION,
   STOPLIGHT_CHIME_DESCRIPTION,
   QUIET_CHIMES_DESCRIPTION,
+  LANE_CENTER_CORRECT_DESCRIPTION,
   DRIVER_LAT_HANDOFF_DESCRIPTION,
   LOW_VIS_BACKOFF_DESCRIPTION,
   FOLLOW_DISTANCE_CITY_DESCRIPTION,
@@ -23,6 +24,7 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   NAP_OBSTACLE_CHIME,
   NAP_STOPLIGHT_CHIME,
   NAP_QUIET_CHIMES,
+  NAP_LANE_CENTER_CORRECT,
   NAP_MODEL_SPEED,
   MODEL_SPEED_DESCRIPTION,
   NAP_DRIVER_LAT_HANDOFF,
@@ -153,6 +155,14 @@ class DrivingMannerismsLayout(Widget):
     )
     self._all_items.append(self._quiet_chimes)
 
+    self._lane_center_correct = toggle_item(
+      "Lane Center Correction",
+      description=LANE_CENTER_CORRECT_DESCRIPTION,
+      initial_state=self._params.get_bool(NAP_LANE_CENTER_CORRECT),
+      callback=self._on_lane_center_correct,
+    )
+    self._all_items.append(self._lane_center_correct)
+
     self._model_speed = toggle_item(
       "Model speed (Pre-AP)",
       description=MODEL_SPEED_DESCRIPTION,
@@ -269,6 +279,9 @@ class DrivingMannerismsLayout(Widget):
 
   def _on_quiet_chimes(self, state):
     self._params.put_bool(NAP_QUIET_CHIMES, state)
+
+  def _on_lane_center_correct(self, state):
+    self._params.put_bool(NAP_LANE_CENTER_CORRECT, state)
 
   def _on_model_speed(self, state):
     self._params.put_bool(NAP_MODEL_SPEED, state)
