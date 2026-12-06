@@ -1,0 +1,9 @@
+states: ['armed', 'fade', 'hold', 'idle', 'reset', 'waiting']
+middle lane, centered              18:12:56-18:14:20  samples= 170 active=   0 (  0%) max|c|=0.000 m  max|k|=0.00e+00  end c=+0.000 m
+middle lane, centered              18:15:00-18:18:00  samples= 362 active=   0 (  0%) max|c|=0.000 m  max|k|=0.00e+00  end c=+0.000 m
+middle lane (offset 0.1-0.3)       18:18:30-18:30:35  samples=1452 active= 197 ( 14%) max|c|=0.076 m  max|k|=1.83e-05  end c=+0.000 m
+LEFT lane window a                 18:30:55-18:31:40  samples=  92 active=  71 ( 77%) max|c|=0.300 m  max|k|=7.20e-05  end c=+0.300 m
+LEFT lane window b                 18:32:05-18:32:44  samples=  80 active=  60 ( 75%) max|c|=0.155 m  max|k|=3.72e-05  end c=+0.000 m
+after right LC (middle)            18:33:00-18:35:30  samples= 302 active=   0 (  0%) max|c|=0.000 m  max|k|=0.00e+00  end c=+0.000 m
+lane-change samples (alc/blinker) with k != 0: 0 of 98
+first sample with k!=0: [('18:11:12', 0.005)]

@@ -145,6 +145,10 @@
     // NAP lane-center trim (selfdrive/nap/lane_center_trim): slow, capped curvature that removes a
     // steady left/right offset from lane centre. Default On.
     {"NAPLaneCenterTrim", {PERSISTENT, BOOL, "1"}},
+    // NAP lane-center correction (selfdrive/nap/lane_center_correct): a second, bounded layer on top of
+    // the trim for a lane-dependent offset (e.g. hugging the right in the left lane). Waits ~9 s of >0.3 m
+    // offset on straight road, then slowly pushes toward lane centre (cap ~0.3 m equivalent). Default On.
+    {"NAPLaneCenterCorrect", {PERSISTENT, BOOL, "1"}},
     // Off-road notice after a drive where lane-center trim neared its cap.
     {"Offroad_LaneCenterTrim", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
     // NAP sharp-turn off-tracking guard (selfdrive/nap/sharp_turn_offtrack): delays turn-in by ~1.2 m of road in

@@ -23,6 +23,7 @@ from openpilot.selfdrive.controls.lib.cone_line import lane_room_m
 from openpilot.selfdrive.controls.lib.path_object_response import AvoidShift, confirmed_from_msg
 from openpilot.selfdrive.nap.cone_avoid.hook import ConeAvoid  # NAP cone_avoid (removable)
 from openpilot.selfdrive.nap.lane_center_trim.trim import LaneCenterTrim  # NAP lane-center trim (removable)
+from openpilot.selfdrive.nap.lane_center_correct.correct import LaneCenterCorrect  # NAP lane-center correction (removable)
 from openpilot.selfdrive.nap.sharp_turn_offtrack.offtrack import SharpTurnOfftrack  # NAP sharp-turn off-tracking (removable)
 from openpilot.selfdrive.controls.lib.cone_line_hold import PARAM_CONE_LINE_HOLD, ConeLineHold, lane_offset_from_model, lookahead_m
 from openpilot.selfdrive.controls.lib.lat_low_visibility import (
@@ -65,6 +66,7 @@ class Controls:
     self.params = Params()
     self.cone_avoid = ConeAvoid(self.params)  # NAP cone_avoid
     self.lane_trim = LaneCenterTrim(self.params)  # NAP lane-center trim
+    self.lane_correct = LaneCenterCorrect(self.params)  # NAP lane-center correction
     self.sharp_turn = SharpTurnOfftrack(self.params)  # NAP sharp-turn off-tracking
     cloudlog.info("controlsd is waiting for CarParams")
     self.CP = messaging.log_from_bytes(self.params.get("CarParams", block=True), car.CarParams)
@@ -576,6 +578,13 @@ class Controls:
       bool(self.rb_template.active) or bool(self.sm.valid['lateralManeuverPlan']) or bool(CS.steeringPressed) or
       bool(CS.leftBlinker) or bool(CS.rightBlinker), bool(self.sm.updated['modelV2']),
       calibrated=cal_ok)
+    # Per-lane centering correction on top of the trim (bounded, slow, straight road only).
+    _lc_change = bool(alc_active) or bool(CS.leftBlinker) or bool(CS.rightBlinker)
+    model_or_plan_curvature = self.lane_correct.apply(  # NAP lane-center correction
+      model_or_plan_curvature, model_v2, float(CS.vEgo), bool(CC.latActive) and not bool(self._lat_handoff.yielded),
+      _lc_change or self._cone_zone or abs(self.cone_avoid.dk) > 1e-6 or bool(self.rb_assist.active) or
+      bool(self.rb_template.active) or bool(self.sm.valid['lateralManeuverPlan']) or bool(CS.steeringPressed),
+      _lc_change, bool(self.sm.updated['modelV2']), calibrated=cal_ok)
     # Sharp-turn delay comes after the trim so the delayed turn-in is the
     # curvature actually commanded, including any standing center correction.
     model_or_plan_curvature = self.sharp_turn.apply(  # NAP sharp-turn off-tracking (<25 mph, |k|>0.005 only)

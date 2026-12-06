@@ -119,6 +119,7 @@ NAP_OBSTACLE_CHIME = "NAPObstacleChime"
 NAP_OBSTACLE_LOG = "NAPObstacleLog"
 NAP_STOPLIGHT_CHIME = "NAPStoplightChime"
 NAP_QUIET_CHIMES = "NAPQuietChimes"
+NAP_LANE_CENTER_CORRECT = "NAPLaneCenterCorrect"
 NAP_MODEL_SPEED = "NAPModelSpeed"
 NAP_VISION_CHECK = "NAPVisionCheck"
 NAP_FORCE_OFFROAD = "NAPForceOffroad"
@@ -161,6 +162,15 @@ QUIET_CHIMES_DESCRIPTION = (
   + "noise, and never so quiet you cannot hear them. Take Control "
   + "Immediately and collision warnings (Brake / Risk of Collision) stay "
   + "at full volume. Other alerts use the quiet volume. Off = normal volume."
+)
+LANE_CENTER_CORRECT_DESCRIPTION = (
+  "Default On. If the car keeps sitting off the middle of a lane (for "
+  + "example hugging the right line in the left lane next to a barrier) "
+  + "for about 9 seconds on a straight road, it slowly steers a little "
+  + "back toward the middle. Small and capped (about 1 foot of offset), "
+  + "never during a lane change, blinker, curve or when you hold the wheel, "
+  + "and it fades out if those happen. Works on top of the automatic "
+  + "lane-center trim. Steering only. Off = no extra correction."
 )
 CONE_LINE_HOLD_DESCRIPTION = (
   "Default On. After you push the wheel away from a line of cones or "

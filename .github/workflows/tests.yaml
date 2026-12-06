@@ -106,6 +106,7 @@ jobs:
           openpilot/selfdrive/controls/lib/tests/test_nap_model_speed.py \
           openpilot/selfdrive/controls/tests/test_nap_model_speed_planner.py \
           openpilot/selfdrive/nap/lane_center_trim/tests/test_trim.py \
+          openpilot/selfdrive/nap/lane_center_correct/tests/test_correct.py \
           openpilot/selfdrive/nap/sharp_turn_offtrack/tests/test_offtrack.py \
           openpilot/selfdrive/nap/alc_nudge_yank/tests/test_alc_nudge_yank.py \
           openpilot/selfdrive/nap/quiet_chimes/tests/test_quiet_chimes.py \
