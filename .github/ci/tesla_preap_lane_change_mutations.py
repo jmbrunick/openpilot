@@ -22,7 +22,10 @@ T = "openpilot/selfdrive/controls/lib/tests/test_lane_change_lock.py"
 TARGET = "openpilot/selfdrive/controls/lib/lane_change_target.py"
 DH = "openpilot/selfdrive/controls/lib/desire_helper.py"
 EVENTS = "openpilot/selfdrive/selfdrived/lane_change_alerts.py"
-EXPECTED_COUNT = 11
+EXPECTED_COUNT = 15
+C = "openpilot/selfdrive/nap/lc_commit_target/tests/test_commit.py"
+COMMIT = "openpilot/selfdrive/nap/lc_commit_target/commit.py"
+HOLD = "openpilot/selfdrive/controls/lib/blinker_lateral_pause.py"
 
 MUTATIONS = (
   HistoricalMutation(
@@ -127,6 +130,45 @@ MUTATIONS = (
     replacement=b"\n",
     test_nodes=(
       f"{T}::test_selfdrived_installs_the_unclear_alert",
+    ),
+  ),
+  # NAP lc_commit_target (Dec 5 2026 6:30:40 PM CT fade cancel).
+  HistoricalMutation(
+    name="lc-commit-fade-cancels-again",
+    source_path=TARGET,
+    original=b"    if self.commit.carrying:\n      return False\n",
+    replacement=b"    if False:\n      return False\n",
+    test_nodes=(
+      f"{C}::test_replay_183040_commit_on_keeps_going_into_the_left_lane[False]",
+      f"{C}::test_committed_full_fade_finishes_into_target_lane",
+    ),
+  ),
+  HistoricalMutation(
+    name="lc-commit-reanchor-dropped",
+    source_path=TARGET,
+    original=b"        anchor = reanchor(self.line_y, offsets, LANE_LINE_MIN_PROB)\n",
+    replacement=b"        anchor = None\n",
+    test_nodes=(
+      f"{C}::test_replay_183040_commit_on_keeps_going_into_the_left_lane[True]",
+    ),
+  ),
+  HistoricalMutation(
+    name="lc-commit-without-movement",
+    source_path=COMMIT,
+    original=b"    if (self.active_s + 1e-9 >= COMMIT_ACTIVE_S and moving) or gain >= COMMIT_PROGRESS_LANES:\n",
+    replacement=b"    if self.active_s + 1e-9 >= COMMIT_ACTIVE_S or gain >= COMMIT_PROGRESS_LANES:\n",
+    test_nodes=(
+      f"{C}::test_change_that_never_moves_does_not_commit",
+    ),
+  ),
+  HistoricalMutation(
+    name="lc-post-alc-leftover-lamp-pauses",
+    source_path=HOLD,
+    original=b"POST_ALC_LAMP_GRACE_S = 3.0\n",
+    replacement=b"POST_ALC_LAMP_GRACE_S = 0.0\n",
+    test_nodes=(
+      f"{C}::test_leftover_lamp_after_lane_change_never_pauses_steering[1.2]",
+      f"{C}::test_leftover_lamp_after_lane_change_never_pauses_steering[2.0]",
     ),
   ),
 )

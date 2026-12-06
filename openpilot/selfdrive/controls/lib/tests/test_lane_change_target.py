@@ -3,7 +3,7 @@
 A tipped lane change locks its direction and the lane line to cross when
 it starts. It runs until the car is centered in the target lane. Only an
 opposite pull, an emergency yank, an opposite tip, the lock timeout, or
-low-confidence lane lines end it early. An ordinary lateral release
+low-confidence lane lines (before the change is committed) end it early. An ordinary lateral release
 pauses it and it resumes toward the locked target.
 """
 
@@ -352,7 +352,13 @@ def test_timeout_cancels_including_released_time():
 
 
 def test_low_lane_line_confidence_cancels():
+  """NAPLaneChangeCommit Off (or a change not yet committed): a fade cancels.
+
+  With the commit module On a committed change rides through the fade
+  instead (selfdrive/nap/lc_commit_target/tests).
+  """
   dh = DesireHelper()
+  dh._commit_param.get = lambda now=None: False
   _start(dh)
   y, _ = _drive_to(dh, 0.0, -1.0)
   low = LANE_LINE_MIN_PROB * 0.5

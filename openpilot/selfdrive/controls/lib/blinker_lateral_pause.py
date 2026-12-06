@@ -57,6 +57,20 @@ DT_CTRL = 0.01
 # Longer than one Tesla indicator off-period (~0.3s at 90 flashes/min).
 LAMP_OFF_DEBOUNCE_S = 1.0
 
+# NAP lc_commit_target: for this long after ALC ends, a lamp with the
+# physical stalk at IDLE is a leftover keep-alive flash, never a driver
+# turn (so it cannot pause lat or latch a turn for the handoff). A real
+# turn moves the stalk (held LEFT/RIGHT) and is classified first.
+POST_ALC_LAMP_GRACE_S = 3.0
+
+
+def _log_hold_state(old, new):
+  try:
+    from openpilot.common.swaglog import cloudlog
+    cloudlog.event("nap_blinker_hold", old=old, new=new)
+  except Exception:
+    pass
+
 
 def blinker_pauses_lateral(left_blinker, right_blinker) -> bool:
   return bool(left_blinker) != bool(right_blinker)
@@ -132,6 +146,20 @@ class BlinkerLateralHold:
     self._alc_dark_s = 0.0
     self._alc_direction = 0
     self._tip_turn = StalkTipTurn()
+    self._prev_alc_active = False
+    self._post_alc_s = 0.0
+    self._state_name = "idle"
+
+  @property
+  def state_name(self) -> str:
+    """Debug: idle | alc_keep | turn | post_turn_hold."""
+    if self.turn_active:
+      return "turn"
+    if self.holding:
+      return "post_turn_hold"
+    if self._alc_keep:
+      return "alc_keep"
+    return "idle"
 
   def _reset(self):
     self.holding = False
@@ -141,6 +169,8 @@ class BlinkerLateralHold:
     self._alc_dark_s = 0.0
     self._alc_direction = 0
     self._tip_turn.reset()
+    self._prev_alc_active = False
+    self._post_alc_s = 0.0
 
   @property
   def blocks_steer_disengage(self) -> bool:
@@ -165,6 +195,24 @@ class BlinkerLateralHold:
     Treated like a latched stalk: a driver turn, not ALC keep-alive."""
     if dt is None:
       dt = DT_CTRL
+    paused = self._update(left_blinker, right_blinker, steering_pressed, engaged=engaged, dt=dt,
+                          alc_active=alc_active, v_ego=v_ego, stalk_state=stalk_state,
+                          steering_disengage=steering_disengage, driver_turn=driver_turn)
+    name = self.state_name
+    if name != self._state_name:
+      _log_hold_state(self._state_name, name)
+      self._state_name = name
+    return paused
+
+  def _update(self, left_blinker, right_blinker, steering_pressed, *,
+              engaged, dt, alc_active, v_ego, stalk_state, steering_disengage, driver_turn) -> bool:
+    if self._prev_alc_active and not alc_active:
+      self._post_alc_s = POST_ALC_LAMP_GRACE_S
+    elif alc_active:
+      self._post_alc_s = 0.0
+    else:
+      self._post_alc_s = max(self._post_alc_s - dt, 0.0)
+    self._prev_alc_active = bool(alc_active)
 
     if not engaged:
       self._reset()
@@ -228,6 +276,13 @@ class BlinkerLateralHold:
         self.turn_active = False
         self.holding = False
         return False
+
+    if (one_lamp and not (self.turn_active or self.holding) and self._post_alc_s > 0.0 and
+        not stalk_is_left_or_right(stalk_state)):
+      # Leftover lamp just after a lane change ended (stalk at IDLE): still
+      # ALC keep-alive. Steering stays on.
+      self._enter_alc_keep(lamp_dir)
+      return False
 
     if one_lamp:
       self.turn_active = True
