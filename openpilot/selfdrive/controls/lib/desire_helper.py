@@ -21,6 +21,7 @@ from openpilot.selfdrive.controls.lib.lane_change_target import (
   lane_line_offsets,
 )
 from openpilot.selfdrive.controls.lib.lane_change_turn import is_lane_change_turn
+from openpilot.selfdrive.nap.lc_commit_target.commit import EnabledParam, log_lc_end  # NAP lc_commit_target (removable)
 from openpilot.selfdrive.controls.lib.stalk_tip_turn import StalkTipTurn
 
 LaneChangeState = log.LaneChangeState
@@ -141,6 +142,12 @@ class DesireHelper:
     self._unclear_s = 0.0
     self._last_lane_width: float | None = None
 
+    # NAP lc_commit_target: param (default On), last end reason + debug.
+    self._commit_param = EnabledParam()
+    self.commit_enabled = True
+    self.end_reason = ""
+    self.lc_debug: dict = {}
+
   @property
   def lane_lines_unclear(self) -> bool:
     """Armed, confirmed, and the lock retry ran out (crossing line weak)."""
@@ -187,7 +194,8 @@ class DesireHelper:
       self._opposite_s = 0.0
     return self._opposite_s >= OPPOSITE_PULL_SUSTAIN_S - 1e-9
 
-  def _complete_one(self):
+  def _complete_one(self, reason="reached"):
+    self._end(reason)
     self._clear_target()
     self.queued_changes = max(self.queued_changes - 1, 0)
     if self.queued_changes > 0:
@@ -225,7 +233,27 @@ class DesireHelper:
       return True
     return False
 
-  def _reset(self):
+  def _end(self, reason):
+    """Record why a started / armed lane change ended (debug + one cloudlog line)."""
+    if self.lane_change_state == LaneChangeState.off or not reason:
+      return
+    self.end_reason = reason
+    t = self.target
+    self.lc_debug = {
+      "reason": reason,
+      "state": int(self.lane_change_state),
+      "direction": int(self.lane_change_direction),
+      "locked": t is not None,
+      "progress": round(t.progress, 3) if t is not None else None,
+      "crossed": bool(t.crossed) if t is not None else None,
+      "age_s": round(t.age_s, 2) if t is not None else None,
+      "low_conf_s": round(t.low_conf_s, 2) if t is not None else None,
+      **(t.commit.debug() if t is not None else {}),
+    }
+    log_lc_end(**self.lc_debug)
+
+  def _reset(self, reason=""):
+    self._end(reason)
     self.lane_change_state = LaneChangeState.off
     self.lane_change_direction = LaneChangeDirection.none
     self.arm_timer = 0.0
@@ -248,6 +276,7 @@ class DesireHelper:
     direction = 1 if self.lane_change_direction == LaneChangeDirection.left else 2
     self.target = LaneChangeTarget.lock(direction, offsets, self._last_lane_width)
     if self.target is not None:
+      self.target.commit.enabled = self.commit_enabled
       self._lock_pending = False
       self._lock_gave_up = False
       self._unclear_s = 0.0
@@ -265,6 +294,7 @@ class DesireHelper:
     """
     v_ego = carstate.vEgo
     engaged = bool(lateral_active) if engaged is None else bool(engaged)
+    self.commit_enabled = self._commit_param.get()
     offsets = lane_line_offsets(model)
     good_width = LaneChangeTarget.good_width(offsets)
     if good_width is not None:
@@ -331,7 +361,9 @@ class DesireHelper:
 
     locked = self.target is not None
     if locked:
-      self.target.update(offsets, DT_MDL)
+      self.target.update(offsets, DT_MDL, v_ego=float(v_ego),
+                         steer_angle_deg=float(getattr(carstate, "steeringAngleDeg", 0.0) or 0.0),
+                         lat_active=bool(lateral_active))
     # An ordinary lateral release (not an emergency yank, not a cancel)
     # keeps a target-locked change: desire drops while lat is down and is
     # re-asserted (fresh rising edge for the model's desire pulse) when
@@ -340,11 +372,22 @@ class DesireHelper:
     suspended = locked and not lateral_active
     if not engaged or (not lateral_active and not locked) or \
        (not locked and self.lane_change_timer > LANE_CHANGE_TIME_MAX):
-      self._reset()
+      self._reset("disengaged" if not engaged else (
+        "lat_off_unlocked" if not lateral_active and not locked else "legacy_timeout"))
     elif locked and (self.target.timed_out or self.target.low_confidence):
-      # Stale lane change, or cannot tell which lane the car is in.
-      self._reset()
+      # Stale lane change, or (not yet committed) cannot tell which lane the car is in.
+      self._reset("lock_timeout" if self.target.timed_out else "low_conf_precommit")
       self._suppress_next_tip = True
+    elif locked and self.target.dead_reckon_expired:
+      # Committed change, lines unseen DEAD_RECKON_MAX_S. Across the line:
+      # it is done (the model centers in the new lane). Not across: desire
+      # off, the model eases to the nearest lane center. latActive is not
+      # touched here either way.
+      if self.target.crossed:
+        self._complete_one("dr_expired_crossed")
+      else:
+        self._reset("dr_expired_abort")
+        self._suppress_next_tip = True
     else:
       if locked and self.target_suspended and not suspended:
         # Lateral just came back: re-assert toward the locked target.
@@ -362,35 +405,35 @@ class DesireHelper:
         if tipped_lane_change_driver_release(
             same_direction=torque_is_same_direction(torque_nm, nudge_dir),
             emergency=emergency_yank):
-          self._reset()
+          self._reset("emergency_yank")
           just_cancelled = True
           self._suppress_next_tip = True
         elif driver_turn:
           # Turning at the intersection before the change finished.
-          self._reset()
+          self._reset("driver_turn")
           just_cancelled = True
           self._suppress_next_tip = True
         elif below_lane_change_speed and self.lane_change_state in (
             LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing):
           # Slowed under 20 mph mid-change (e.g. into an intersection): end it.
-          self._reset()
+          self._reset("below_speed")
           just_cancelled = True
           self._suppress_next_tip = True
         elif locked and opposite_pull:
           # Target-locked change: an opposite-direction pull cancels.
           # Same-direction bumps never pause, slow, or cancel it.
-          self._reset()
+          self._reset("opposite_pull")
           just_cancelled = True
           self._suppress_next_tip = True
         elif opposite_press:
-          self._reset()
+          self._reset("opposite_stalk")
           just_cancelled = True
           self._suppress_next_tip = True
         elif self._tip_turn.is_driver_turn(alc_latched=True,
                                            alc_direction=alc_stalk_dir):
           # Same-direction stalk held >1s during ALC: driver turn, not
           # another lane change. Opposite already cancelled above.
-          self._reset()
+          self._reset("stalk_turn")
           just_cancelled = True
         elif same_direction_tip:
           self.queued_changes = min(self.queued_changes + 1, MAX_QUEUED_LANE_CHANGES)
@@ -459,10 +502,10 @@ class DesireHelper:
             else:
               self._unclear_s = LANE_LINES_UNCLEAR_SHOW_S
             if self.arm_timer > LANE_CHANGE_ARM_TIME:
-              self._reset()
+              self._reset("arm_expired")
         elif self.arm_timer > LANE_CHANGE_ARM_TIME:
           # Window expired with no wheel nudge — cancel everything.
-          self._reset()
+          self._reset("arm_expired")
 
       # Target-locked: geometry decides, not lane_change_prob or a timer.
       elif self.target is not None and self.lane_change_state in (
@@ -494,7 +537,7 @@ class DesireHelper:
             self.arm_timer = 0.0
           else:
             # Nothing left — full reset so the toast clears and no ALC re-arms.
-            self._reset()
+            self._reset("legacy_done")
 
     # Retain the existing metadata even though the stock alert text no longer
     # displays the countdown or queue depth.

@@ -27,9 +27,12 @@ The change is complete when the line has been crossed and the car is
 within CENTERED_TOL_M of the target lane center for CENTERED_HOLD_S.
 Completion is geometry, not a timer.
 
-If the tracked line is not confidently seen for LOW_CONFIDENCE_CANCEL_S,
-the lock reports low confidence and the caller cancels rather than
-guessing which lane the car is in.
+If the tracked line is not confidently seen for LOW_CONFIDENCE_CANCEL_S
+*before the change is committed*, the lock reports low confidence and the
+caller cancels rather than guessing which lane the car is in. Once the
+change is committed (NAP lc_commit_target, param NAPLaneChangeCommit,
+default On) a fade is carried by dead reckoning for up to
+DEAD_RECKON_MAX_S and the change finishes into the target lane.
 
 Lock needs confidence only on the line being crossed (left line for a
 left change, right line for a right change). A weak far line does not
@@ -37,6 +40,9 @@ matter: the lane width falls back to the last good width, else 3.7 m.
 When the crossing line is weak, lock returns None and DesireHelper keeps
 the change armed and retries (LOCK_RETRY_S), instead of cancelling.
 """
+
+from openpilot.selfdrive.nap.lc_commit_target.commit import CommitTracker, reanchor  # NAP lc_commit_target (removable)
+
 
 # Min laneLineProbs for a line to count as seen.
 LANE_LINE_MIN_PROB = 0.4
@@ -104,6 +110,8 @@ class LaneChangeTarget:
     self.low_conf_s = 0.0
     self.centered_s = 0.0
     self.age_s = 0.0
+    # NAP lc_commit_target: commitment + dead reckoning through a fade.
+    self.commit = CommitTracker(self.progress, direction=self.direction)
 
   @classmethod
   def lock(cls, direction: int, offsets, last_width: float | None = None):
@@ -168,7 +176,19 @@ class LaneChangeTarget:
 
   @property
   def low_confidence(self) -> bool:
+    """Fade cancel. Only before the change is committed (see lc_commit_target)."""
+    if self.commit.carrying:
+      return False
     return self.low_conf_s + 1e-9 >= LOW_CONFIDENCE_CANCEL_S
+
+  @property
+  def committed(self) -> bool:
+    return self.commit.carrying
+
+  @property
+  def dead_reckon_expired(self) -> bool:
+    """Committed change faded longer than DEAD_RECKON_MAX_S: finish or abort."""
+    return self.commit.expired
 
   @property
   def timed_out(self) -> bool:
@@ -178,30 +198,45 @@ class LaneChangeTarget:
   def reached(self) -> bool:
     return self.crossed and self.centered_s + 1e-9 >= CENTERED_HOLD_S
 
-  def update(self, offsets, dt: float) -> None:
+  def update(self, offsets, dt: float, v_ego: float = 0.0, steer_angle_deg: float = 0.0,
+             lat_active: bool = True) -> None:
     self.age_s += dt
-    if offsets is None:
-      self.low_conf_s += dt
-      self.centered_s = 0.0
-      return
-    ys, probs = offsets
     best = None
-    for y, p in zip(ys, probs, strict=True):
-      if p < LANE_LINE_MIN_PROB:
-        continue
-      err = abs(y - self.line_y)
-      if err <= LINE_MATCH_GATE_M and (best is None or err < best[0]):
-        best = (err, y)
+    if offsets is not None:
+      ys, probs = offsets
+      for y, p in zip(ys, probs, strict=True):
+        if p < LANE_LINE_MIN_PROB:
+          continue
+        err = abs(y - self.line_y)
+        if err <= LINE_MATCH_GATE_M and (best is None or err < best[0]):
+          best = (err, y)
+      if best is None and self.commit.carrying and self.commit.mode != "seen":
+        # Lines are back after a dead-reckoned fade but none is near the estimate.
+        anchor = reanchor(self.line_y, offsets, LANE_LINE_MIN_PROB)
+        if anchor is not None:
+          best = (abs(anchor - self.line_y), anchor)
     if best is None:
       self.low_conf_s += dt
-      self.centered_s = 0.0
+      if self.commit.carrying:
+        # Committed: keep the target by dead reckoning instead of cancelling.
+        self.line_y = self.commit.dead_reckon(self.line_y, offsets, v_ego, steer_angle_deg, dt)
+        self._update_centered(dt)
+      else:
+        self.centered_s = 0.0
       return
     self.low_conf_s = 0.0
     self.line_y = best[1]
+    self.commit.on_seen(self.line_y, dt)
+    # Commitment only accrues on frames where the line is really seen.
+    self.commit.note(self.progress, lat_active, dt)
+    ys, probs = offsets
     if probs[1] >= LANE_LINE_MIN_PROB and probs[2] >= LANE_LINE_MIN_PROB:
       width = ys[2] - ys[1]
       if _sane_width(width):
         self.lane_width = width
+    self._update_centered(dt)
+
+  def _update_centered(self, dt: float) -> None:
     if self.crossed and self.center_error_m <= CENTERED_TOL_M:
       self.centered_s += dt
     else:

@@ -150,6 +150,10 @@
     // NAP sharp-turn off-tracking guard (selfdrive/nap/sharp_turn_offtrack): delays turn-in by ~1.2 m of road in
     // sharp turns under 25 mph so the inside rear wheel clears the curb. Zero effect on highways. Default On.
     {"NAPSharpTurnOfftrack", {PERSISTENT, BOOL, "1"}},
+    // NAP lane-change commit (selfdrive/nap/lc_commit_target): once a lane change is committed (moving into
+    // the target lane), a lane-line fade no longer cancels it; the tracked line is dead-reckoned up to 4 s
+    // and the change finishes into the target lane. Steering only. Default On. Off = old 1.0 s fade cancel.
+    {"NAPLaneChangeCommit", {PERSISTENT, BOOL, "1"}},
     // NAP cone_avoid (selfdrive/nap/cone_avoid): 0 Off, 1 Log-only, 2 Active. Default Log-only.
     {"NAPConeAvoid", {PERSISTENT, INT, "1"}},
     // Max lateral shift away from cones, m (clamped 0..2). Raise later as confidence grows.
