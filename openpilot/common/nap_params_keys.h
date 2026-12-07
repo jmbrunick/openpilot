@@ -180,6 +180,11 @@
     // Other warningSoft alerts (soft-disable) are quieted when alertType
     // distinguishes them from FCW.
     {"NAPQuietChimes", {PERSISTENT, BOOL, "1"}},
+    // Settings → NAP → Driving Mannerisms → Screen Muting. Default On.
+    // Onroad, the screen goes black except for the MAX (set) speed and the
+    // speed limit in a dim silver, and the backlight drops a little. Alerts
+    // draw as normal. A tap shows the full UI for 40 s. Off = UI as before.
+    {"NAPScreenMuting", {PERSISTENT, BOOL, "1"}},
     // Pre-AP model-speed blend (nap_model_speed.py) plus its inputs: stop
     // verification (stopverifyd), the stop-sign detector and the stop-sign
     // map (stopmapd), and the red-light / stop-sign alerts. Replaces the old

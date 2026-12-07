@@ -18,6 +18,7 @@ from openpilot.common.hardware import HARDWARE, PC
 from openpilot.common.hardware.usb import cable_connected, get_usb_state, is_chestnut_usb_id, usb_host_connected
 from openpilot.selfdrive.modeld.helpers import chestnut_compiled
 from openpilot.selfdrive.selfdrived.alertmanager import OFFROAD_ALERTS
+from openpilot.selfdrive.nap.screen_muting.screen_muting import screen_muting
 
 BACKLIGHT_OFFROAD = 65 if HARDWARE.get_device_type() == "mici" else 50
 BACKLIGHT_MIN = 30  # the lowest backlight the display shows properly
@@ -407,6 +408,7 @@ class Device:
       clipped_brightness = float(np.interp(clipped_brightness, [0, 1], [BRIGHTNESS_MIN, 100]))
 
     brightness = self._brightness_filter.update(clipped_brightness)
+    brightness = screen_muting.dim_brightness(brightness, BRIGHTNESS_MIN, ui_state.started)  # NAP Screen Muting
     gui_app.set_dim(1 - brightness / BACKLIGHT_MIN)
     brightness = round(max(brightness, BACKLIGHT_MIN))
     if not self._awake:
