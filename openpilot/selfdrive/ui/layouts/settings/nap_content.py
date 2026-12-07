@@ -119,6 +119,7 @@ NAP_OBSTACLE_CHIME = "NAPObstacleChime"
 NAP_OBSTACLE_LOG = "NAPObstacleLog"
 NAP_STOPLIGHT_CHIME = "NAPStoplightChime"
 NAP_QUIET_CHIMES = "NAPQuietChimes"
+NAP_SCREEN_MUTING = "NAPScreenMuting"
 NAP_MODEL_SPEED = "NAPModelSpeed"
 NAP_VISION_CHECK = "NAPVisionCheck"
 NAP_FORCE_OFFROAD = "NAPForceOffroad"
@@ -161,6 +162,14 @@ QUIET_CHIMES_DESCRIPTION = (
   + "noise, and never so quiet you cannot hear them. Take Control "
   + "Immediately and collision warnings (Brake / Risk of Collision) stay "
   + "at full volume. Other alerts use the quiet volume. Off = normal volume."
+)
+SCREEN_MUTING_DESCRIPTION = (
+  "Default On. While you drive, the screen goes dark to cut cabin light "
+  + "and distraction. Only the MAX speed and the speed limit stay up, small "
+  + "and dim silver. Alerts (Take Control Immediately, collision, "
+  + "soft-disable, driver monitoring) show exactly as normal. Tap the "
+  + "screen to bring everything back for 40 seconds; each tap restarts the "
+  + "40 seconds. Off = the screen works as before."
 )
 CONE_LINE_HOLD_DESCRIPTION = (
   "Default On. After you push the wheel away from a line of cones or "
