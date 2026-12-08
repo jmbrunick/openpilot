@@ -39,6 +39,7 @@ from openpilot.selfdrive.mapd.roundabout import (
 )
 from openpilot.selfdrive.controls.lib.curve_follow import MODE_ACTIVE, MODE_SHADOW, read_curve_follow_mode
 from openpilot.selfdrive.controls.lib.curve_max_hold import CurveMaxHold
+from openpilot.selfdrive.nap.curve_speed.scale import refresh as refresh_curve_speed_scale
 from openpilot.selfdrive.controls.lib.radar_status_log import RadarStatusLogger
 from openpilot.selfdrive.controls.lib.follow_distance import published_cruise_ms
 from openpilot.selfdrive.controls.lib.gap_lock_bump import GapLockBumpCard, card_gap_lock_stalk
@@ -986,6 +987,7 @@ class Car:
 
   def _refresh_map_speed_params(self):
     self._curve_follow_mode = read_curve_follow_mode(self.params)
+    refresh_curve_speed_scale(self.params)  # NAPCurveSpeedScale (nap/curve_speed/scale.py)
     mode, offset, lookahead, accel = read_map_speed_params(self.params)
     hm_on = read_hypermile_params(self.params)
     self._map_speed_mode = mode

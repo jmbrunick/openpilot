@@ -22,6 +22,7 @@ from dataclasses import dataclass
 
 from openpilot.common.constants import CV
 from openpilot.selfdrive.mapd.map_speed_policy import V_CRUISE_UNSET, posted_limits_same
+from openpilot.selfdrive.nap.curve_speed.scale import scale_lat_target
 
 # Same a_y formula as longitudinal_planner.limit_accel_in_turns.
 CURVE_ENTER_LAT_MS2 = 1.30
@@ -82,7 +83,7 @@ def _smooth01(x: float) -> float:
 
 
 def curve_lat_target_ms2(v_ms: float) -> float:
-  """Comfort cornering lateral accel at speed v (m/s²)."""
+  """Comfort cornering lateral accel at speed v (m/s²). The stock table; see curve_speed_for_curvature."""
   return _interp(float(v_ms), CURVE_LAT_TARGET_BP_MS, CURVE_LAT_TARGET_MS2)
 
 
@@ -98,14 +99,15 @@ def curve_speed_for_curvature(kappa: float) -> float | None:
   """Speed whose lateral accel on |kappa| equals the speed-dependent target.
 
   v²·|κ| = A(v) has one root because A falls with speed; a few fixed-point
-  steps converge. None for a straight road.
+  steps converge. None for a straight road. A(v) is the stock table scaled by
+  NAPCurveSpeedScale (nap/curve_speed/scale.py), capped at its steering ceiling.
   """
   k = abs(float(kappa))
   if not math.isfinite(k) or k <= 1e-6:
     return None
-  v = math.sqrt(CURVE_COMFORT_LAT_MS2 / k)
+  v = math.sqrt(scale_lat_target(CURVE_COMFORT_LAT_MS2) / k)
   for _ in range(8):
-    v = math.sqrt(curve_lat_target_ms2(v) / k)
+    v = math.sqrt(scale_lat_target(curve_lat_target_ms2(v)) / k)
   return max(CURVE_SPEED_FLOOR_MS, v)
 
 
