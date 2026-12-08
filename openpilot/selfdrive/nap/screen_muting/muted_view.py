@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import raylib_nb as rl
 
+from openpilot.selfdrive.nap.muted_icon_brightness.brightness import muted_icon_brightness
 from openpilot.selfdrive.nap.screen_muting import muted_hud
 from openpilot.selfdrive.nap.screen_muting.screen_muting import ScreenMuting, screen_muting
 from openpilot.system.ui.lib.application import FontWeight, gui_app
@@ -65,6 +66,9 @@ class MutedRoadView:
     if self._font_bold is None:
       self._font_bold = gui_app.font(FontWeight.BOLD)
       self._font_medium = gui_app.font(FontWeight.MEDIUM)
+    # NAP Muted Icon Auto Brightness: brighten the silver letters with the ambient light
+    alert_visible = bool(self._has_alert())
+    muted_icon_brightness.update(getattr(ui_state, "light_sensor", -1.0), alert_visible)
     self._speed_right = None
     for item in items:
       if isinstance(item, muted_hud.TileItem):
@@ -73,7 +77,7 @@ class MutedRoadView:
         self._draw_text(item)
 
     # Alerts: same renderer, same rect, same sizes and colors as the normal screen.
-    self._muting.set_alert_visible(bool(self._has_alert()))
+    self._muting.set_alert_visible(alert_visible)
     rl.begin_scissor_mode(int(hud_rect.x), int(hud_rect.y), int(hud_rect.width), int(hud_rect.height))
     alert_renderer.render(hud_rect)
     rl.end_scissor_mode()
@@ -103,7 +107,7 @@ class MutedRoadView:
         # small unit shares the baseline of the big speed number
         x = self._speed_right + SPEED_UNIT_GAP_PX * self._scale
         y = item.y + self._speed_size * (DIGIT_BASELINE - DIGIT_INK_TOP) / 2 - item.size * DIGIT_BASELINE
-    rl.draw_text_ex(font, item.text, rl.Vector2(x, y), item.size, 0, rl.Color(*item.color))
+    rl.draw_text_ex(font, item.text, rl.Vector2(x, y), item.size, 0, rl.Color(*muted_icon_brightness.brighten_color(item.color)))
 
   def _draw_tile(self, tile) -> None:
     """Outline-only rounded tile, text centered: the normal gap lock chip, dimmed to silver."""
@@ -112,10 +116,11 @@ class MutedRoadView:
     w = max(tile.min_width, tw + tile.pad_x)
     h = tile.height
     box = rl.Rectangle(tile.x, tile.y, w, h)
-    rl.draw_rectangle_rounded_lines_ex(box, TILE_ROUNDNESS, 8, max(1.0, TILE_LINE * self._scale), rl.Color(*tile.color))
+    color = muted_icon_brightness.brighten_color(tile.color)
+    rl.draw_rectangle_rounded_lines_ex(box, TILE_ROUNDNESS, 8, max(1.0, TILE_LINE * self._scale), rl.Color(*color))
     tx = tile.x + (w - tw) / 2
     ty = tile.y + (h - th) / 2 + th * DIGIT_TOP_FRACTION
-    rl.draw_text_ex(font, tile.text, rl.Vector2(tx, ty), tile.size, 0, rl.Color(*tile.color))
+    rl.draw_text_ex(font, tile.text, rl.Vector2(tx, ty), tile.size, 0, rl.Color(*color))
 
 
 SPEED_UNIT_GAP_PX = muted_hud.SPEED_UNIT_GAP

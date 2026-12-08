@@ -203,6 +203,11 @@
     // speed limit in a dim silver, and the backlight drops a little. Alerts
     // draw as normal. A tap shows the full UI for 40 s. Off = UI as before.
     {"NAPScreenMuting", {PERSISTENT, BOOL, "1"}},
+    // Muted screen letters (MAX, LIMIT, gap lock tile, current speed) follow the ambient
+    // light using the main screen's auto-brightness curve. Low light = today's dim silver,
+    // daylight = smoothly brighter (up to 1.67x). Backlight and alerts unchanged.
+    // Off = today's fixed silver.
+    {"NAPMutedIconAutoBrightness", {PERSISTENT, BOOL, "1"}},
     // Pre-AP model-speed blend (nap_model_speed.py) plus its inputs: stop
     // verification (stopverifyd), the stop-sign detector and the stop-sign
     // map (stopmapd), and the red-light / stop-sign alerts. Replaces the old
