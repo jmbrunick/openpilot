@@ -312,13 +312,14 @@ def test_fcw_takes_the_deeper_lead_free_command(lost, monkeypatch):
 def test_locked_law_ignores_the_model_path_and_model_quality(case):
   """A locked lead the model path calls off-path or leaving: same command as dead on-path."""
   g, ve, vl, al, lock = case
-  kw = dict(v_ceiling=None, gap_set_override_m=lock, lock_owns=True, radar=True)
-  base = unified_follow_desired(g, ve, vl, al, 1.45, path_lat=0.0, model_prob=1.0, **kw)
+  base = unified_follow_desired(g, ve, vl, al, 1.45, path_lat=0.0, model_prob=1.0,
+                                v_ceiling=None, gap_set_override_m=lock, lock_owns=True, radar=True)
   for path_lat, leave_w, prob in ((2.6, 0.0, 1.0), (0.0, 0.9, 1.0), (3.5, 0.8, 0.2), (1.8, 0.0, 1.0)):
-    owned = unified_follow_desired(g, ve, vl, al, 1.45, path_lat=path_lat, leave_w=leave_w, model_prob=prob, **kw)
+    owned = unified_follow_desired(g, ve, vl, al, 1.45, path_lat=path_lat, leave_w=leave_w, model_prob=prob,
+                                   v_ceiling=None, gap_set_override_m=lock, lock_owns=True, radar=True)
     assert owned == pytest.approx(base, abs=1e-12), (path_lat, leave_w, prob)
   plain = unified_follow_desired(g, ve, vl, al, 1.45, path_lat=2.6, model_prob=1.0,
-                                 **dict(kw, lock_owns=False))
+                                 v_ceiling=None, gap_set_override_m=lock, lock_owns=False, radar=True)
   assert plain > base + 0.05  # the model terms soften an unowned lock
 
 
