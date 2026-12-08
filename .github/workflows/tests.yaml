@@ -108,9 +108,11 @@ jobs:
           openpilot/selfdrive/nap/lane_center_trim/tests/test_trim.py \
           openpilot/selfdrive/nap/sharp_turn_offtrack/tests/test_offtrack.py \
           openpilot/selfdrive/nap/alc_nudge_yank/tests/test_alc_nudge_yank.py \
+          openpilot/selfdrive/nap/lc_fade_hold/tests/test_fade_hold.py \
           openpilot/selfdrive/nap/quiet_chimes/tests/test_quiet_chimes.py \
           openpilot/selfdrive/nap/curve_speed/tests/test_scale.py \
           openpilot/selfdrive/controls/tests/test_curve_speed_scale_planner.py \
+          openpilot/selfdrive/nap/screen_muting/tests/test_screen_muting.py \
           openpilot/selfdrive/nap_stopverify/tests/test_stopverify.py \
           openpilot/selfdrive/nap_stopsign/tests/test_stopsign.py \
           openpilot/selfdrive/nap_stopmap/tests/test_stopmap.py \
@@ -138,6 +140,8 @@ jobs:
       run: python .github/ci/tesla_preap_roundabout_mutations.py
     - name: Run lane-change mutation checks
       run: python .github/ci/tesla_preap_lane_change_mutations.py
+    - name: Run lane-change fade-hold mutation checks
+      run: python .github/ci/nap_lc_fade_hold_mutations.py
     - name: Run lateral-yield mutation checks
       run: python .github/ci/tesla_preap_lat_yield_mutations.py
 

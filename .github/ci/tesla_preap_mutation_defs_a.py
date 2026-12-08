@@ -372,7 +372,7 @@ MUTATIONS_A = (
   HistoricalMutation(
     name="low-confidence lane lines keep guessing",
     source_path="openpilot/selfdrive/controls/lib/desire_helper.py",
-    original=b"    elif locked and (self.target.timed_out or self.target.low_confidence):\n",
+    original=b"    elif locked and (self.target.timed_out or (self.target.low_confidence and not fade_hold)):\n",
     replacement=b"    elif locked and self.target.timed_out:\n",
     test_nodes=(
       f"{LANE_CHANGE_TARGET_TEST_PATH}::test_low_lane_line_confidence_cancels",
