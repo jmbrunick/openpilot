@@ -120,7 +120,7 @@ def gap_lock_text(sm, chip=None) -> str | None:
     return None
 
 
-def current_speed_text(car_state, is_metric: bool) -> tuple[str, str]:
+def current_speed_text(car_state, is_metric: bool) -> tuple[str | None, str | None]:
   """Current speed and unit, same source as the normal HUD: wheel speed vEgo."""
   conversion = MS_TO_KPH if is_metric else MS_TO_MPH
   try:
