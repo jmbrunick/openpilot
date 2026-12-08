@@ -1212,12 +1212,13 @@ class LongitudinalPlanner:
       except Exception:
         path_lat = model_prob = radar = None
     existing = float(self.output_a_target)
+    lead_free_a = existing
     # While the lock is in authority the command in force is its own last
-    # output, not the lead-free (MAX / curve) command.
-    seed_base = existing
+    # output, not the lead-free (MAX / curve) command. `existing` is put back
+    # to the lead-free command before the FCW / stop / force-decel min.
     if auth.active and self._gap_auth_last is not None:
-      seed_base = float(self._gap_auth_last)
-    seed = seed_base
+      existing = float(self._gap_auth_last)
+    seed = existing
     command = None
     # Path-ahead (curve) ceiling. It is an input to the controller's own
     # jerk-limited state, so the published follow command never winds up
@@ -1242,12 +1243,12 @@ class LongitudinalPlanner:
           )
           wanted = min(wanted, a_max_u)
           if wanted >= 0.0:
-            seed = min(seed_base, max(wanted, 0.0))
+            seed = min(existing, max(wanted, 0.0))
           else:
             # The law wants a brake the lead-free command does not: start up to
             # SEED_BRAKE_STEP_MS2 firmer than it (a hard close must not wait on
             # the jerk-limited build-up), never past what the law itself asks.
-            seed = min(seed_base, max(wanted, min(seed_base, 0.0) - SEED_BRAKE_STEP_MS2))
+            seed = min(existing, max(wanted, min(existing, 0.0) - SEED_BRAKE_STEP_MS2))
         command = float(self._unified.step(
           dt=self.dt,
           present=gap is not None,
@@ -1309,6 +1310,7 @@ class LongitudinalPlanner:
       return
     # Stop gap: while it owns a stop, the MPC's lead stop (6 m back) does not end
     # the approach early. FCW and force-decel still take the deeper command.
+    existing = lead_free_a
     force_decel = bool(sm["controlsState"].forceDecel)
     sg_stop = self._unified.stop_gap_should_stop() if (self._stop_gap_on and gap is not None) else None
     if sg_stop is not None and not self.fcw and not force_decel:

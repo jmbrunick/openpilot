@@ -851,7 +851,9 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
 
   # Off-path / leaving lead: its command (brake included) fades toward 0.
   # Curve still applies below. MAX applies only when the gap is not locked.
-  fade = 0.0 if lock_owns else _leave_fade(y_rel, curvature, gap_f, path_lat, leave_w)
+  fade = _leave_fade(y_rel, curvature, gap_f, path_lat, leave_w)
+  if lock_owns:
+    fade = 0.0
   if fade > 0.0:
     a_cmd *= (1.0 - fade)
 
