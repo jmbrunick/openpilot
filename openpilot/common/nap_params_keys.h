@@ -34,6 +34,11 @@
     // stay in force), 2 = active (replaces the preview, retires the
     // CurveMaxHold MAX cap). Default 1.
     {"NAPCurveFollow", {PERSISTENT, INT, "2"}},  // nap-alpha test: active
+    // Curve speed scale (nap/curve_speed/scale.py). Default 1.12 = bends are taken 12% faster
+    // (about +25% cornering force; speed goes with the square root). 1.0 = the stock tables.
+    // Applies to curve follow, the reactive curve cap, and the cornering +a limit. The steering
+    // ceiling (2.8 m/s^2) is not scaled. Range 0.8-1.25. Longitudinal only.
+    {"NAPCurveSpeedScale", {PERSISTENT, FLOAT, "1.12"}},
     {"NAPSightCap", {PERSISTENT, INT, "1"}},
     // Settings → NAP → Driving Mannerisms → Roundabout Steering Assist.
     // Pre-AP, default Off. Near / on a mapped OSM ring, blends the model's

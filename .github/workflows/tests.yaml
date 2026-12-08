@@ -111,6 +111,8 @@ jobs:
           openpilot/selfdrive/nap/alc_nudge_yank/tests/test_alc_nudge_yank.py \
           openpilot/selfdrive/nap/lc_fade_hold/tests/test_fade_hold.py \
           openpilot/selfdrive/nap/quiet_chimes/tests/test_quiet_chimes.py \
+          openpilot/selfdrive/nap/curve_speed/tests/test_scale.py \
+          openpilot/selfdrive/controls/tests/test_curve_speed_scale_planner.py \
           openpilot/selfdrive/nap/screen_muting/tests/test_screen_muting.py \
           openpilot/selfdrive/nap_stopverify/tests/test_stopverify.py \
           openpilot/selfdrive/nap_stopsign/tests/test_stopsign.py \
