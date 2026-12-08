@@ -161,6 +161,10 @@
     // >= 1.0 m toward the new lane, with lat on throughout and no opposing torque, is not cancelled when
     // the lane lines fade; it is held up to 6 s from the start. Default On. Off = 1 s fade cancel.
     {"NAPLaneChangeFadeHold", {PERSISTENT, BOOL, "1"}},
+    // NAP radar/vision split (selfdrive/nap/radar_vision_split): radar prefer no longer keeps a stationary
+    // radar track as leadOne once a confident camera lead is >= 12 m beyond it and moving >= 3 m/s faster
+    // for 0.5 s (overhead signal arm / sign gantry read as a stopped lead, Dec 8 11:58 AM FCW). Default On.
+    {"NAPRadarVisionSplit", {PERSISTENT, BOOL, "1"}},
     // NAP sharp-turn off-tracking guard (selfdrive/nap/sharp_turn_offtrack): delays turn-in by ~1.2 m of road in
     // sharp turns under 25 mph so the inside rear wheel clears the curb. Zero effect on highways. Default On.
     {"NAPSharpTurnOfftrack", {PERSISTENT, BOOL, "1"}},
