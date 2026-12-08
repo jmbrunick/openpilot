@@ -52,6 +52,7 @@ class _MutablePlannerParams:
     self.hwy = nap_follow_dist
     self.migrated = True
     self.model_speed = False
+    self.turn_slow = True  # NAPTurnModelEarlySlow (default On)
     self.curve_follow = 1
     self.sight_cap = 1
 
@@ -91,6 +92,8 @@ class _MutablePlannerParams:
       return self.migrated
     if key == "NAPModelSpeed":
       return self.model_speed
+    if key == "NAPTurnModelEarlySlow":
+      return self.turn_slow
     raise AssertionError(key)
 
   def put_bool(self, key, value):

@@ -113,6 +113,8 @@ jobs:
           openpilot/selfdrive/nap/quiet_chimes/tests/test_quiet_chimes.py \
           openpilot/selfdrive/nap/curve_speed/tests/test_scale.py \
           openpilot/selfdrive/controls/tests/test_curve_speed_scale_planner.py \
+          openpilot/selfdrive/nap/turn_model/tests/test_early_slow.py \
+          openpilot/selfdrive/controls/tests/test_turn_model_early_slow_planner.py \
           openpilot/selfdrive/nap/screen_muting/tests/test_screen_muting.py \
           openpilot/selfdrive/nap_stopverify/tests/test_stopverify.py \
           openpilot/selfdrive/nap_stopsign/tests/test_stopsign.py \
