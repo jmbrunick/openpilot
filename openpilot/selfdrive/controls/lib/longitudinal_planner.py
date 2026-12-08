@@ -62,6 +62,10 @@ from openpilot.selfdrive.controls.lib.lead_approach import (
 from openpilot.selfdrive.controls.lib.follow_distance import FollowDistanceBlend, NAP_FOLLOW_DISTANCE_RANGE
 from openpilot.selfdrive.controls.lib.stop_gap import stop_gap_param_enabled
 from openpilot.selfdrive.nap.curve_speed.scale import refresh as refresh_curve_speed_scale
+from openpilot.selfdrive.nap.turn_model.early_slow import (
+  TurnEarlySlow, TurnInputs, turn_param_enabled, format_log_line as turn_slow_log_line,
+  LOG_PERIOD_S as TURN_SLOW_LOG_PERIOD_S, STATE_IDLE as TURN_SLOW_IDLE,
+)
 from openpilot.selfdrive.controls.lib.nap_model_speed import (
   model_speed_param_enabled, plan_stop_intent,
   LOG_PERIOD_S as MODEL_BLEND_LOG_PERIOD_S, NODE_STOP, STOPLINE_M, WHY_CODE, BlendInputs, ModelSpeedBlend,
@@ -268,6 +272,9 @@ class LongitudinalPlanner:
     self._cycle_log = CycleTimeLog()
     # NAP model-speed blend (Pre-AP, NAPModelSpeed on only; nap_model_speed.py).
     self._model_blend = ModelSpeedBlend()
+    self._turn_slow = TurnEarlySlow()  # NAPTurnModelEarlySlow (nap/turn_model/early_slow.py)
+    self._turn_slow_on = turn_param_enabled(self._params) if self._is_preap else False
+    self._turn_slow_last_log = -1e9
     self._model_blend_faulted = False
     self._model_blend_last_log = -1e9
     self._model_blend_clock = 0.0
@@ -355,6 +362,7 @@ class LongitudinalPlanner:
       self._follow_blend.read_setpoints(self._params)
       self._cf_mode = read_curve_follow_mode(self._params)
       refresh_curve_speed_scale(self._params)  # NAPCurveSpeedScale (nap/curve_speed/scale.py)
+      self._turn_slow_on = turn_param_enabled(self._params)
       self._sc_mode = read_sight_cap_mode(self._params)
       self._gap_lock_enabled = gap_lock_param_enabled(self._params)
       self._gap_auth_enabled = authority_param_enabled(self._params)
@@ -654,7 +662,8 @@ class LongitudinalPlanner:
 
     if self._is_preap and self._model_speed_on:
       output_a_target = self._apply_model_blend(sm, float(v_ego), float(output_a_target), reset_state,
-                                                rb_hint is not None or rb_v is not None, a_y_now, a_y_ahead)
+                                                rb_hint is not None or rb_v is not None, a_y_now, a_y_ahead,
+                                                curve_path=curve_path)
     elif self.model_blend_state or self.model_blend_stop or self.model_blend_verify_req:
       # NAPModelSpeed turned off: forget the blend (state fields only; the command is untouched).
       self._model_blend.reset()
@@ -669,7 +678,7 @@ class LongitudinalPlanner:
     self._apply_lead_follow(sm, float(v_ego))
 
   def _apply_model_blend(self, sm, v_ego: float, a_cmd: float, reset_state: bool, rb_live: bool,
-                         a_y_now, a_y_ahead) -> float:
+                         a_y_now, a_y_ahead, curve_path=None) -> float:
     """NAP model-speed blend (NAPModelSpeed on). Returns the lead-free command.
 
     The model's request is a jerk-limited ceiling (<= 0) on NAP's own command,
@@ -723,7 +732,8 @@ class LongitudinalPlanner:
       )
       out = self._model_blend.step(x)
       a_out = a_cmd if out.a_ceiling is None else min(a_cmd, float(out.a_ceiling))
-      if out.a_ceiling is not None and a_out < a_cmd:
+      a_out = self._turn_early_slow(model, v_ego, a_cmd, a_out, blocked, curve_path, t_plan, v_plan)
+      if a_out < a_cmd:
         self.mpc.source = LongitudinalPlanSource.e2e
       if out.should_stop:
         self.output_should_stop = True
@@ -755,6 +765,29 @@ class LongitudinalPlanner:
       self.model_blend_verify_req = self.model_blend_verify_state = 0
       cloudlog.exception("model speed blend fault: NAP command stays in force")
       return a_cmd
+
+  def _turn_early_slow(self, model, v_ego: float, a_cmd: float, a_out: float, blocked: str, curve_path,
+                       t_plan, v_plan) -> float:
+    """The one hook of NAPTurnModelEarlySlow: a sharp low-speed turn may start its slowdown from the model's
+    filtered braking (nap/turn_model/early_slow.py). min() only; the curve ceiling is already in a_cmd."""
+    if not self._turn_slow_on:
+      if self._turn_slow.ceiling is not None or self._turn_slow.on:
+        self._turn_slow.reset()
+      return a_out
+    ts, ks = (curve_path[0], curve_path[2]) if curve_path is not None else ((), ())
+    x = TurnInputs(dt=self.dt, v_ego=v_ego, a_cmd=a_cmd, a_model=float(model.action.desiredAcceleration), blocked=blocked,
+                   ts=tuple(ts), ks=tuple(ks), t_plan=tuple(t_plan), v_plan=tuple(v_plan))
+    tout = self._turn_slow.step(x)
+    if tout.a_ceiling is not None:
+      a_out = min(float(a_out), float(tout.a_ceiling))
+    if tout.state != TURN_SLOW_IDLE and v_ego >= 1.0 and \
+       self._model_blend_clock - self._turn_slow_last_log >= TURN_SLOW_LOG_PERIOD_S:
+      self._turn_slow_last_log = self._model_blend_clock
+      try:
+        cloudlog.error(turn_slow_log_line(self._model_blend_clock, x, tout, a_out))
+      except Exception:
+        pass  # logging must never touch the command
+    return float(a_out)
 
   @classmethod
   def _stop_gap_hint(cls, sm, v_ego: float) -> bool:

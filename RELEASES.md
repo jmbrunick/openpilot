@@ -1,3 +1,9 @@
+NAP turn model early slow (2026-12-08)
+========================
+* Pre-AP, default On (`NAPTurnModelEarlySlow`). On a sharp, slow turn the model's own braking may start the slowdown a few seconds earlier and a little firmer than our bend ceiling alone. Only for a tight turn (radius 100 m or less on the model path within 8 s, at 33 mph or less), only after the model's filtered braking has stayed under -0.5 m/s² for 1 s and its near-term speed plan agrees. No firmer than -1.0 m/s², jerk limited, never below our own corner speed for that bend. Straights and highway bends never trigger it.
+* Our bend ceiling is unchanged and still min()'d separately, so it stays the backstop. With a lead, a gap lock (live or held), a roundabout, gas or long control off, it does nothing. It only ever lowers the command.
+* Off switch: set `NAPTurnModelEarlySlow` to 0 for the previous behavior. Logs `napturnslow {json}` (errorLogMessage). No log.capnp change, no panda flash.
+
 NAP gap lock authority (2026-12-08)
 ========================
 * Pre-AP, default On (`NAPGapLockAuthority`). While gap lock has a solid radar target (the latched track), the lock owns longitudinal: curve follow, the turn accel cap, the curve speed cap, MAX, and the model-confidence terms no longer pull it down. FCW, stop, hard-decel and closer cut-in safety still win.

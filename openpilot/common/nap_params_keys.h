@@ -39,6 +39,10 @@
     // Applies to curve follow, the reactive curve cap, and the cornering +a limit. The steering
     // ceiling (2.8 m/s^2) is not scaled. Range 0.8-1.25. Longitudinal only.
     {"NAPCurveSpeedScale", {PERSISTENT, FLOAT, "1.12"}},
+    // NAPTurnModelEarlySlow (default On): on a sharp low-speed turn the model's filtered braking
+    // may start the slowdown early (never below our corner speed; lead / gap lock / roundabout off;
+    // the curve ceiling stays the backstop). See nap/turn_model/early_slow.py.
+    {"NAPTurnModelEarlySlow", {PERSISTENT, BOOL, "1"}},
     {"NAPSightCap", {PERSISTENT, INT, "1"}},
     // Settings → NAP → Driving Mannerisms → Roundabout Steering Assist.
     // Pre-AP, default Off. Near / on a mapped OSM ring, blends the model's
