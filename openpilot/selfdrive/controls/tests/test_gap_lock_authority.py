@@ -209,6 +209,32 @@ def test_lock_accelerates_in_a_turn_like_on_a_straight(monkeypatch):
   assert max(r[0] for r in turn) > 0.5
 
 
+@pytest.mark.parametrize("speed_scale", [1.0, 1.12, 1.25])
+def test_lock_ignores_the_scaled_curve_ceilings(speed_scale, monkeypatch):
+  """NAPCurveSpeedScale (#440) scales curve follow, the curve cap and the turn +a limit. While the
+  lock owns, none of them apply, so the locked command in a bend is the same at every scale and the
+  same as on a straight. With authority off the scale does reach the command (the ceilings bind)."""
+  from openpilot.selfdrive.controls.lib import longitudinal_planner as lp
+  from openpilot.selfdrive.nap.curve_speed import scale as css
+  monkeypatch.setattr(lp, "refresh_curve_speed_scale", lambda _p: css.set_scale(speed_scale))
+  bend = (0.0, 500.0, 1.0 / 45.0)
+
+  def run(curv, path, off=False):
+    def hook(k, planner, inputs):
+      _long_on(inputs)
+      inputs["controlsState"].curvature = curv
+      inputs["carState"].steeringAngleDeg = 25.0 if curv else 0.0
+      _own_lead(inputs, LOCK_M + 10.0, V + 4.0, track=1)
+    return _run(80, hook, bend=path, off=off, monkeypatch=monkeypatch)[2]
+  turn = run(1.0 / 45.0, bend)
+  flat = run(0.0, STRAIGHT)
+  assert css.get_scale() == pytest.approx(speed_scale)
+  assert all(r[2] == gla.MODE_OWN for r in turn[2:])
+  assert max(abs(a[0] - b[0]) for a, b in zip(turn, flat, strict=True)) <= 1e-9
+  off = run(1.0 / 45.0, bend, off=True)
+  assert max(r[0] for r in off[10:]) < max(r[0] for r in turn[10:]) - 0.3
+
+
 # ---- driver input clears at once --------------------------------------------
 
 @pytest.mark.parametrize("how", ["gas", "brake", "disengage"])
