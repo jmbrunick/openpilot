@@ -60,6 +60,7 @@ from openpilot.selfdrive.controls.lib.lead_approach import (
 )
 from openpilot.selfdrive.controls.lib.follow_distance import FollowDistanceBlend, NAP_FOLLOW_DISTANCE_RANGE
 from openpilot.selfdrive.controls.lib.stop_gap import stop_gap_param_enabled
+from openpilot.selfdrive.nap.curve_speed.scale import refresh as refresh_curve_speed_scale
 from openpilot.selfdrive.controls.lib.nap_model_speed import (
   model_speed_param_enabled, plan_stop_intent,
   LOG_PERIOD_S as MODEL_BLEND_LOG_PERIOD_S, NODE_STOP, STOPLINE_M, WHY_CODE, BlendInputs, ModelSpeedBlend,
@@ -349,6 +350,7 @@ class LongitudinalPlanner:
       )
       self._follow_blend.read_setpoints(self._params)
       self._cf_mode = read_curve_follow_mode(self._params)
+      refresh_curve_speed_scale(self._params)  # NAPCurveSpeedScale (nap/curve_speed/scale.py)
       self._sc_mode = read_sight_cap_mode(self._params)
       self._gap_lock_enabled = gap_lock_param_enabled(self._params)
       self._model_speed_on = model_speed_param_enabled(self._params)

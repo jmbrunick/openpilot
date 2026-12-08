@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import math
 
+from openpilot.selfdrive.nap.curve_speed.scale import get_scale
+
 # (median radius m, median apex speed m/s, curves in bin)
 MEDIAN_ROWS = (
   (48.0, 9.50, 5),
@@ -94,4 +96,5 @@ def corner_speed(kappa: float) -> float | None:
   if not math.isfinite(k) or k <= 1e-6:
     return None
   r = 1.0 / k
-  return min(median_speed_for_radius(r), steering_cap_speed(r))
+  # NAPCurveSpeedScale (nap/curve_speed/scale.py) lifts Justin's median; the steering ceiling is not scaled.
+  return min(median_speed_for_radius(r) * get_scale(), steering_cap_speed(r))

@@ -26,6 +26,7 @@ import math
 
 from openpilot.selfdrive.controls.lib.curve_max_hold import curve_speed_for_curvature
 from openpilot.selfdrive.modeld.constants import ModelConstants
+from openpilot.selfdrive.nap.curve_speed.scale import scale_total_accel
 
 # Oct 13: the bend was seen only 3–5 s ahead, so slowing began 0.6–6 s AFTER
 # turn-in and plateaued at -0.35…-0.43, shedding 5–8 mph mid-curve. Look out
@@ -150,7 +151,7 @@ def path_lat_accel_ahead(v_ego: float, ts, kappas, t_ahead: float = EXIT_LOOKAHE
 
 
 def turn_total_accel_ms2(v_ego: float) -> float:
-  return _interp(float(v_ego), TURN_TOTAL_BP_MS, TURN_TOTAL_MS2)
+  return scale_total_accel(_interp(float(v_ego), TURN_TOTAL_BP_MS, TURN_TOTAL_MS2))
 
 
 def turn_accel_limit(v_ego: float, a_y_now: float, a_y_ahead: float | None = None) -> float:
