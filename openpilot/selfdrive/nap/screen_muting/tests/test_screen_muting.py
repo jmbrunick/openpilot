@@ -1,3 +1,5 @@
+import re
+
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -166,13 +168,20 @@ def test_backlight_stays_up_while_an_alert_is_showing():
 
 
 # ---------------------------------------------------------------- muted HUD content
-def fake_sm(cruise_kph=100.0, limit_ms=None):
+def fake_sm(cruise_kph=100.0, limit_ms=None, v_ego=None, gap_lock_m=None):
   valid = {}
   md = SimpleNamespace(speedLimitValid=False, speedLimit=0.0)
   if limit_ms is not None:
     valid["liveMapDataNAP"] = True
     md = SimpleNamespace(speedLimitValid=True, speedLimit=limit_ms)
-  return _SM({"carState": SimpleNamespace(vCruiseCluster=cruise_kph), "liveMapDataNAP": md}, valid)
+  cs = SimpleNamespace(vCruiseCluster=cruise_kph)
+  if v_ego is not None:
+    cs.vEgo = v_ego
+  data = {"carState": cs, "liveMapDataNAP": md}
+  if gap_lock_m is not None:
+    valid["longitudinalPlan"] = True
+    data["longitudinalPlan"] = SimpleNamespace(gapLockM=gap_lock_m)
+  return _SM(data, valid)
 
 
 class _SM(dict):
@@ -221,7 +230,7 @@ def test_layout_scales_down_for_the_comma_four():
 
 
 def test_visible_and_hidden_lists_are_pinned():
-  assert MUTED_VISIBLE == ("max_speed", "speed_limit", "alerts")
+  assert MUTED_VISIBLE == ("max_speed", "speed_limit", "gap_lock_tile", "current_speed_left_center", "alerts")
   assert not set(MUTED_VISIBLE) & set(MUTED_HIDDEN)
   for hidden in ("camera", "path_and_lane_lines", "lead_markers", "colored_border"):
     assert hidden in MUTED_HIDDEN
@@ -238,8 +247,8 @@ class FakeAlertRenderer:
     self.rec.calls.append(("alert", (rect,)))
 
 
-def fake_ui(started=True, cruise=100.0, limit=None, metric=False):
-  sm = fake_sm(cruise_kph=cruise, limit_ms=limit)
+def fake_ui(started=True, cruise=100.0, limit=None, metric=False, v_ego=None, gap_lock_m=None):
+  sm = fake_sm(cruise_kph=cruise, limit_ms=limit, v_ego=v_ego, gap_lock_m=gap_lock_m)
   return SimpleNamespace(started=started, sm=sm, is_metric=metric, received_since_started=lambda _s: True)
 
 
@@ -367,3 +376,132 @@ def test_brightness_hook_is_one_call_after_the_filter():
 def test_ci_runs_this_test_file():
   workflow = (ROOT.parent / ".github/workflows/tests.yaml").read_text()
   assert "openpilot/selfdrive/nap/screen_muting/tests/test_screen_muting.py" in workflow
+
+
+# ---------------------------------------------------------------- gap lock tile + bottom-left current speed
+MPH_25 = 25 / muted_hud.MS_TO_MPH
+
+
+def chip(meters):
+  """Stand-in for gap_lock.gap_lock_hud_chip with the same text."""
+  return f"LOCK {int(round(meters))}m" if meters and meters > 0 else None
+
+
+def test_normal_gap_lock_helper_text_is_reused_verbatim():
+  # The real helper lives in gap_lock.py, which imports opendbc (not on every box), so pin its format.
+  src = (ROOT / "selfdrive/controls/lib/gap_lock.py").read_text()
+  body = src.split("def gap_lock_hud_chip", 1)[1].split("\ndef ", 1)[0]
+  assert 'return f"LOCK {int(round(value))}m"' in body
+  assert muted_hud._fallback_gap_lock_chip(30.4) == "LOCK 30m"
+  assert muted_hud._fallback_gap_lock_chip(0.0) is None
+  assert muted_hud._fallback_gap_lock_chip(None) is None
+
+
+def test_gap_lock_text_uses_the_normal_helper_and_only_when_plan_is_valid():
+  sm = fake_sm(gap_lock_m=30.0)
+  assert muted_hud.gap_lock_text(sm, chip) == "LOCK 30m"
+  assert muted_hud.gap_lock_text(fake_sm(gap_lock_m=0.0), chip) is None
+  assert muted_hud.gap_lock_text(fake_sm(), chip) is None  # no longitudinalPlan
+
+
+def test_hud_text_includes_speed_and_gap_lock():
+  t = muted_hud.hud_text(fake_sm(v_ego=MPH_25, gap_lock_m=30.0), is_metric=False, gap_lock_chip=chip)
+  assert (t.speed_text, t.unit_text, t.gap_lock_text) == ("25", "mph", "LOCK 30m")
+  t = muted_hud.hud_text(fake_sm(v_ego=MPH_25), is_metric=True, gap_lock_chip=chip)
+  assert (t.speed_text, t.unit_text, t.gap_lock_text) == ("40", "km/h", None)
+
+
+def test_current_speed_shows_with_cruise_off_but_gap_lock_follows_cruise_availability():
+  t = muted_hud.hud_text(fake_sm(cruise_kph=-1.0, v_ego=MPH_25, gap_lock_m=30.0), False, gap_lock_chip=chip)
+  assert t.max_text is None and t.speed_text == "25" and t.gap_lock_text is None
+  t = muted_hud.hud_text(fake_sm(v_ego=0.0), False, gap_lock_chip=chip)
+  assert t.speed_text == "0"
+
+
+def test_speed_font_size_matches_the_normal_main_screen():
+  # the normal 3X main screen draws the current speed at FONT_SIZES.current_speed
+  src = (ROOT / "selfdrive/ui/onroad/hud_renderer.py").read_text()
+  m = re.search(r"current_speed: int = (\d+)", src)
+  assert m and int(m.group(1)) == muted_hud.SPEED_NUMBER_SIZE
+
+
+def test_layout_places_gap_lock_under_max_and_speed_left_center_3x():
+  text = muted_hud.HudText("65", "55", "25", "mph", "LOCK 30m")
+  items = muted_hud.layout(text, 0, 0, 1.0, 2160, 1080)
+  tiles = [i for i in items if isinstance(i, muted_hud.TileItem)]
+  assert len(tiles) == 1 and tiles[0].text == "LOCK 30m"
+  max_number = next(i for i in items if i.text == "65")
+  assert tiles[0].x == max_number.x
+  assert tiles[0].y > max_number.y + max_number.size  # below the MAX number
+  speed = next(i for i in items if getattr(i, "anchor", "") == "centerleft")
+  unit = next(i for i in items if getattr(i, "anchor", "") == "unit")
+  assert speed.text == "25" and unit.text == "mph"
+  assert speed.x == max_number.x  # same left margin as MAX
+  assert speed.x < 2160 / 4  # left side
+  assert speed.y == pytest.approx(1080 / 2)  # vertically centered
+  assert speed.size == 176  # same as the normal main screen
+  assert unit.size < speed.size / 4  # unit label stays small
+
+
+def test_layout_comma_four_speed_is_right_of_the_limit_column_and_centered():
+  text = muted_hud.HudText("65", "55", "25", "mph", "LOCK 30m")
+  items = muted_hud.layout(text, 72, 0, 0.55, 464, 240)
+  speed = next(i for i in items if getattr(i, "anchor", "") == "centerleft")
+  limit_label = next(i for i in items if i.text == "LIMIT")
+  tile = next(i for i in items if isinstance(i, muted_hud.TileItem))
+  assert speed.x > limit_label.x + 60  # clear of the LIMIT column
+  assert speed.x > tile.x + tile.min_width  # clear of the gap lock tile
+  assert speed.y == pytest.approx(120)  # vertically centered
+  assert speed.size == round(176 * 0.55)  # same pixel size relative to the small screen (97)
+
+
+def test_layout_new_items_are_dim_silver_only():
+  items = muted_hud.layout(muted_hud.HudText("65", "55", "25", "mph", "LOCK 30m"), 0, 0, 1.0, 2160, 1080)
+  for i in items:
+    assert i.color in (MUTED_SILVER, MUTED_SILVER_LABEL)
+    assert max(i.color[:3]) <= 130  # nothing bright, no green
+
+
+def test_layout_scales_tile_and_unit_for_the_comma_four():
+  text = muted_hud.HudText("65", "55", "25", "mph", "LOCK 30m")
+  big = muted_hud.layout(text, 0, 0, 1.0, 2160, 1080)
+  small = muted_hud.layout(text, 0, 0, 0.55, 536, 240)
+  for b_, s_ in zip(big, small, strict=True):
+    if getattr(b_, "anchor", "") == "centerleft":
+      continue  # the speed itself is handled by its own comma-four rule
+    assert s_.size < b_.size
+
+
+def test_muted_frame_draws_gap_lock_tile_outline_and_left_center_speed(view):
+  view.mv.render(FULL, HUD, view.alerts, fake_ui(limit=24.5872, v_ego=MPH_25, gap_lock_m=30.0))
+  texts = view.rec.texts()
+  assert texts[:4] == ["MAX", "62", "LIMIT", "55"]
+  assert "LOCK 30m" in texts and "25" in texts and "mph" in texts
+  outlines = [a for n, a in view.rec.calls if n == "rounded_outline"]
+  assert len(outlines) == 1  # the gap lock tile: outline only, no fill
+  assert view.rec.names().count("rect") == 1  # only the black background fill
+  for name, args in view.rec.calls:
+    if name in ("text", "rounded_outline"):
+      c = args[-1]
+      assert c.r <= 130 and c.g <= 130 and c.b <= 130
+  speed = next(a for n, a in view.rec.calls if n == "text" and a[1] == "25")
+  assert speed[2].x < FULL.width / 4
+  assert speed[3] == 176  # same size as the normal main screen
+  # drawn box top is above the middle and the digits straddle the vertical middle
+  assert speed[2].y < FULL.height / 2 < speed[2].y + speed[3]
+  assert view.rec.names()[-3:] == ["scissor_begin", "alert", "scissor_end"]  # alerts still on top
+
+
+def test_muted_frame_without_gap_lock_has_no_tile(view):
+  view.mv.render(FULL, HUD, view.alerts, fake_ui(limit=24.5872, v_ego=MPH_25))
+  assert "LOCK 30m" not in view.rec.texts()
+  assert not [a for n, a in view.rec.calls if n == "rounded_outline"]
+
+
+def test_comma_four_muted_frame_has_tile_and_speed(view):
+  view.mv._scale = 0.55
+  full = fake_rl.Rectangle(0, 0, 536, 240)
+  hud = fake_rl.Rectangle(72, 0, 464, 240)
+  view.mv.render(full, hud, view.alerts, fake_ui(limit=24.5872, v_ego=MPH_25, gap_lock_m=30.0))
+  texts = view.rec.texts()
+  assert "LOCK 30m" in texts and "25" in texts and "mph" in texts

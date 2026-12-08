@@ -52,6 +52,12 @@ class Recorder:
   def draw_text_ex(self, font, text, pos, size, spacing, color):
     self.calls.append(("text", (font, text, pos, size, color)))
 
+  def draw_rectangle_rounded_lines_ex(self, rect, roundness, segments, thickness, color):
+    self.calls.append(("rounded_outline", (rect, thickness, color)))
+
+  def measure_text_ex(self, font, text, size, spacing):
+    return Vector2(len(text) * size * 0.55, float(size))
+
   def begin_scissor_mode(self, x, y, w, h):
     self.calls.append(("scissor_begin", (x, y, w, h)))
 
