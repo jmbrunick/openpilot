@@ -13,7 +13,8 @@ already on. An up/down tip while locked steps the meters 1 m instead
 
 A radar track-id swap at the same gap is the same lead: the new id is
 adopted and the locked meters stay, with no toast. If nothing plausible
-is there, the meters stay for about two seconds and then clear.
+is there, the meters stay for about two seconds and then clear (four
+seconds while gap_lock_authority.py is on, NAPGapLockAuthority).
 
 Stock DI still sees the physical pull (0x45 is relayed). After 0.5 s of
 a qualified hold, the openpilot overlay repeats CANCEL on the existing
@@ -275,6 +276,9 @@ class GapLockLatch:
     # against the last tracked distance too.
     self._nudged = False
     self._last_d: float | None = None
+    # Lead-loss window. Gap Lock authority (gap_lock_authority.py) sets
+    # 4 s while it is on; the off switch keeps this 2 s.
+    self.absent_s = GAP_LOCK_ABSENT_S
 
   def nudge(self, closer: bool) -> float | None:
     """Step locked meters 1 m (closer = up tip). Clamped. None when not locked."""
@@ -410,7 +414,7 @@ class GapLockLatch:
       return
     # Vision-only, a different car, or no lead. Hold, then toast.
     self._absent += dt
-    if self._absent >= GAP_LOCK_ABSENT_S:
+    if self._absent >= float(self.absent_s):
       self._clear(toast=True)
 
   def _note_d(self, d_rel) -> None:

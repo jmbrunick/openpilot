@@ -427,7 +427,7 @@ MUTATIONS_D = (
     test_nodes=(
       f"{CURVE_FOLLOW_PLANNER_TEST_PATH}::test_follow_state_does_not_wind_up_above_the_bend",
       f"{CURVE_FOLLOW_PLANNER_TEST_PATH}::test_lead_brake_mid_curve_builds_from_the_curve_command",
-      f"{CURVE_FOLLOW_PLANNER_TEST_PATH}::test_gap_lock_lead_braking_mid_curve_builds_from_the_curve_command",
+      f"{CURVE_FOLLOW_PLANNER_TEST_PATH}::test_gap_lock_authority_off_keeps_the_curve_ceiling",
     ),
   ),
   HistoricalMutation(

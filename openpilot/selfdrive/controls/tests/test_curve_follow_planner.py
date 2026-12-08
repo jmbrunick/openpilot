@@ -253,8 +253,24 @@ def test_lead_pulling_away_on_exit_does_not_exceed_follow():
   assert max(r[0] for r in both[pull:]) <= max(r[0] for r in lead_only[pull:]) + 1e-6
 
 
-def test_gap_lock_through_a_curve_is_a_ceiling_only():
-  """Gap Lock holding a gap on a lead wins; the curve term may only cap as a ceiling."""
+def _same(rows, ref, tol=1e-9):
+  assert len(rows) == len(ref)
+  worst = max(abs(a[0] - b[0]) for a, b in zip(rows, ref, strict=True))
+  assert worst <= tol, worst
+
+
+def _authority_off(planner):
+  orig = planner._params.get_bool
+
+  def get_bool(key):
+    if key == "NAPGapLockAuthority":
+      return False
+    return orig(key)
+  planner._params.get_bool = get_bool
+
+
+def test_gap_lock_through_a_curve_owns_the_command():
+  """Gap Lock authority: a solid locked target holds its gap through the bend; the curve does not cap it."""
 
   def hook(k, planner, inputs):
     _arm_gap_lock(planner, inputs, 30.0)
@@ -263,14 +279,31 @@ def test_gap_lock_through_a_curve_is_a_ceiling_only():
   planner, both = _drive(2, 20.0, BEND, 160, hook=hook)
   _, lock_only = _drive(2, 20.0, STRAIGHT, 160, hook=hook)
   assert planner._gap_lock.gap_m == 30.0
+  assert planner._gap_auth.frame.owns
+  # The bend did ask to slow (curve ceiling well below zero) ...
+  assert min(r[1] for r in both) < -0.5
+  # ... and the locked command is exactly the straight-road one.
+  _same(both, lock_only)
+
+
+def test_gap_lock_authority_off_keeps_the_curve_ceiling():
+  """NAPGapLockAuthority = 0: the old behavior, the curve still caps the locked command."""
+
+  def hook(k, planner, inputs):
+    if k == 0:
+      _authority_off(planner)
+    _arm_gap_lock(planner, inputs, 30.0)
+    _own_lead(inputs, 30.0, 20.0, track=1)
+
+  planner, both = _drive(2, 20.0, BEND, 160, hook=hook)
+  _, lock_only = _drive(2, 20.0, STRAIGHT, 160, hook=hook)
+  assert not planner._gap_auth.frame.active
   _not_softer(both, lock_only)
-  # The curve may still cap (stricter than a locked same-speed hold), but
-  # the follow command is never lifted.
-  assert any(b[0] < l[0] - 0.05 for b, l in zip(both, lock_only, strict=True)) or min(r[1] for r in both) < -0.05
+  assert any(b[0] < l[0] - 0.05 for b, l in zip(both, lock_only, strict=True))
 
 
 def test_gap_lock_braking_in_a_curve_is_not_delayed_or_softened():
-  """A locked lead that slows in the bend is followed immediately; the curve event must not fight the hold."""
+  """A locked lead that slows in the bend is followed exactly as on a straight road."""
 
   def hook(k, planner, inputs):
     _arm_gap_lock(planner, inputs, 30.0)
@@ -282,13 +315,12 @@ def test_gap_lock_braking_in_a_curve_is_not_delayed_or_softened():
   planner, both = _drive(2, 20.0, BEND, 160, hook=hook)
   _, lock_only = _drive(2, 20.0, STRAIGHT, 160, hook=hook)
   assert planner._gap_lock.gap_m == 30.0
-  _not_softer(both[60:], lock_only[60:])
-  later = slice(68, 84)
-  assert min(r[0] for r in both[later]) <= min(r[0] for r in lock_only[later]) + 0.15
-  assert min(r[0] for r in both[later]) < -0.5
+  _same(both, lock_only)
+  assert min(r[0] for r in both[68:84]) < -0.5
 
 
-def test_gap_lock_exit_reaccel_stays_within_the_hold():
+def test_gap_lock_exit_reaccel_follows_the_lock_not_the_curve():
+  """The locked lead pulls away mid-bend: the lock closes the gap as on a straight road (no curve cap)."""
   pull = 200
 
   def hook(k, planner, inputs):
@@ -301,8 +333,9 @@ def test_gap_lock_exit_reaccel_stays_within_the_hold():
   planner, both = _drive(2, 20.0, BEND, 260, hook=hook)
   _, lock_only = _drive(2, 20.0, STRAIGHT, 260, hook=hook)
   assert planner._gap_lock.gap_m == 30.0
-  _not_softer(both[pull:], lock_only[pull:])
-  assert max(r[0] for r in both[pull:]) <= max(r[0] for r in lock_only[pull:]) + 1e-6
+  _same(both[pull:], lock_only[pull:])
+  assert max(r[0] for r in both[pull:]) > 0.2
+  assert min(r[1] for r in both[pull:]) < -0.5
 
 
 def test_lead_and_gap_lock_do_not_receive_the_curve_as_a_map(monkeypatch):
@@ -474,8 +507,8 @@ def test_curve_release_with_a_faster_lead_is_smooth_and_no_windup():
   assert all(r[0] <= r[1] + 1e-9 for r in rows)
 
 
-def test_gap_lock_lead_braking_mid_curve_builds_from_the_curve_command():
-  """Gap Lock still supersedes the bend: a locked lead's brake starts from the curve's command."""
+def test_gap_lock_lead_braking_mid_curve_builds_from_the_lock_command():
+  """Gap Lock owns the bend: a locked lead's brake builds from the lock's own command, not the curve's."""
   brake = 50
 
   def hook(k, planner, inputs):
@@ -489,9 +522,12 @@ def test_gap_lock_lead_braking_mid_curve_builds_from_the_curve_command():
   _, lock_only = _drive(2, 20.0, STRAIGHT, 100, hook=hook)
   assert planner._gap_lock.gap_m == 30.0
   cf_at = rows[brake - 1][1]
-  assert cf_at < -1.0
-  assert min(r[0] for r in rows[brake:brake + 4]) < cf_at - 0.2
-  _not_softer(rows[brake:], lock_only[brake:])
+  assert cf_at < -1.0  # the bend wanted a firm slow-down
+  assert rows[brake - 1][0] > cf_at + 0.5  # the lock did not take it
+  _same(rows, lock_only)
+  # The brake builds at the controller's jerk limit from the lock's command,
+  # the same as on a straight road.
+  assert min(r[0] for r in rows[brake:brake + 30]) <= -2.0
 
 
 GENTLE = (200.0, 250.0, 0.0043)
