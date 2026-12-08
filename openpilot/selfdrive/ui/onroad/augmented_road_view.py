@@ -4,12 +4,13 @@ from openpilot.cereal import log
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
-from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer
+from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer, get_alert
 from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.radar.radar_view import RadarHudOverlay, radar_hud_rect
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
+from openpilot.selfdrive.nap.screen_muting.muted_view import MutedRoadView
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
 from openpilot.common.transformations.orientation import rot_from_euler
@@ -49,6 +50,7 @@ class AugmentedRoadView(CameraView):
     self._radar_hud = RadarHudOverlay()
     self.alert_renderer = AlertRenderer()
     self.driver_state_renderer = DriverStateRenderer()
+    self._muted_view = MutedRoadView(lambda: get_alert(ui_state.sm) is not None)  # NAP Screen Muting
 
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
@@ -67,6 +69,10 @@ class AugmentedRoadView(CameraView):
       rect.width - 2 * UI_BORDER_SIZE,
       rect.height - 2 * UI_BORDER_SIZE,
     )
+
+    # NAP Screen Muting: black screen with dim MAX / limit and normal alerts (toggle off or awake: draws nothing)
+    if self._muted_view.render(rect, self._content_rect, self.alert_renderer, ui_state):
+      return
 
     # Enable scissor mode to clip all rendering within content rectangle boundaries
     # This creates a rendering viewport that prevents graphics from drawing outside the border
@@ -97,6 +103,8 @@ class AugmentedRoadView(CameraView):
     self._draw_border(rect)
 
   def _handle_mouse_press(self, pos):
+    if self._muted_view.on_tap(ui_state):  # wakes the muted screen; that tap does nothing else
+      return
     if self._hud_renderer.user_interacting() or self._click_callback is None:
       return
     try:

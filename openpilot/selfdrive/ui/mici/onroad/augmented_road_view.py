@@ -15,6 +15,7 @@ from openpilot.selfdrive.ui.mici.onroad.navigation import NavigationPanel, PANEL
 from openpilot.selfdrive.ui.radar.radar_view import RadarHudOverlay, radar_hud_rect
 from openpilot.selfdrive.ui.mici.onroad.confidence_ball import ConfidenceBall
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
+from openpilot.selfdrive.nap.screen_muting.muted_view import MutedRoadView
 from openpilot.system.ui.lib.application import FontWeight, gui_app, MousePos, MouseEvent, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.system.ui.widgets import Widget
@@ -182,6 +183,8 @@ class AugmentedRoadView(CameraView):
     self._long_indicator = LongIndicator()
     self._radar_hud = RadarHudOverlay()
     self._alert_renderer = AlertRenderer()
+    # NAP Screen Muting (comma four: smaller text)
+    self._muted_view = MutedRoadView(lambda: self._alert_renderer.will_render()[0] is not None, scale=0.55)
     self._driver_state_renderer = DriverStateRenderer(background=False)
     self._status = StatusFade(0.1)
     self._confidence_ball = ConfidenceBall()
@@ -216,7 +219,12 @@ class AugmentedRoadView(CameraView):
       self._offroad_label.set_font_size(46)
       self._offroad_sublabel.set_text("to use openpilot")
 
+  def _handle_mouse_press(self, mouse_pos: MousePos):
+    self._muted_view.on_tap(ui_state)  # wakes a muted screen (NAP Screen Muting)
+
   def _handle_mouse_release(self, mouse_pos: MousePos):
+    if self._muted_view.consume_release():  # the tap that woke the screen does nothing else
+      return
     # Don't trigger click callback if bookmark was triggered or Yes/No was hit
     if self._hud_renderer.user_interacting():
       return
@@ -237,6 +245,11 @@ class AugmentedRoadView(CameraView):
 
     # Update calibration before rendering
     self._update_calibration()
+
+    # NAP Screen Muting: black screen with dim MAX / limit and normal alerts (toggle off or awake: draws nothing)
+    muted_rect = rl.Rectangle(self.rect.x + SIDE_PANEL_WIDTH, self.rect.y, self.rect.width - SIDE_PANEL_WIDTH, self.rect.height)
+    if self._muted_view.render(self.rect, muted_rect, self._alert_renderer, ui_state):
+      return
 
     alert_to_render, not_animating_out = self._alert_renderer.will_render()
     show_navigation = ui_state.navigation_enabled and ui_state.nav_destination_set and alert_to_render is None

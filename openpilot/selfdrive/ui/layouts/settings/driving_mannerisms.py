@@ -10,6 +10,7 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   OBSTACLE_CHIME_DESCRIPTION,
   STOPLIGHT_CHIME_DESCRIPTION,
   QUIET_CHIMES_DESCRIPTION,
+  SCREEN_MUTING_DESCRIPTION,
   DRIVER_LAT_HANDOFF_DESCRIPTION,
   LOW_VIS_BACKOFF_DESCRIPTION,
   FOLLOW_DISTANCE_CITY_DESCRIPTION,
@@ -23,6 +24,7 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   NAP_OBSTACLE_CHIME,
   NAP_STOPLIGHT_CHIME,
   NAP_QUIET_CHIMES,
+  NAP_SCREEN_MUTING,
   NAP_MODEL_SPEED,
   MODEL_SPEED_DESCRIPTION,
   NAP_DRIVER_LAT_HANDOFF,
@@ -153,6 +155,14 @@ class DrivingMannerismsLayout(Widget):
     )
     self._all_items.append(self._quiet_chimes)
 
+    self._screen_muting = toggle_item(
+      "Screen Muting",
+      description=SCREEN_MUTING_DESCRIPTION,
+      initial_state=self._params.get_bool(NAP_SCREEN_MUTING),
+      callback=self._on_screen_muting,
+    )
+    self._all_items.append(self._screen_muting)
+
     self._model_speed = toggle_item(
       "Model speed (Pre-AP)",
       description=MODEL_SPEED_DESCRIPTION,
@@ -269,6 +279,9 @@ class DrivingMannerismsLayout(Widget):
 
   def _on_quiet_chimes(self, state):
     self._params.put_bool(NAP_QUIET_CHIMES, state)
+
+  def _on_screen_muting(self, state):
+    self._params.put_bool(NAP_SCREEN_MUTING, state)
 
   def _on_model_speed(self, state):
     self._params.put_bool(NAP_MODEL_SPEED, state)
