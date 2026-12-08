@@ -31,6 +31,7 @@ from openpilot.selfdrive.controls.lib.cone_line import (
 from openpilot.selfdrive.controls.lib.crossing_vehicle import GroundLateral
 from openpilot.selfdrive.controls.lib.cone_line_hold import PARAM_CONE_LINE_LOG
 from openpilot.selfdrive.controls.lib.early_radar_lead import EarlyRadarLead, vision_disagree_match
+from openpilot.selfdrive.nap.radar_vision_split.split import RadarVisionSplit
 from openpilot.selfdrive.controls.lib.radar_path_gate import (
   PATH_INCUMBENT_HALF_WIDTH_M,
   RADAR_TO_CAMERA_M,
@@ -256,8 +257,10 @@ def get_RadarState_from_vision(lead_msg: capnp._DynamicStructReader, v_ego: floa
 
 
 class LeadTrackAssociation:
-  def __init__(self, low_speed_override: bool, early: bool = False):
+  def __init__(self, low_speed_override: bool, early: bool = False, split: bool | None = None):
     self.low_speed_override = low_speed_override
+    # NAP radar_vision_split: release a stationary radar track the camera sees through (lead one only).
+    self.split = RadarVisionSplit(enabled=split) if split is not False and early else None
     # Oct 23 17:28 US 212: lead one may take a fast-closing in-path radar
     # track before the camera matches it (early_radar_lead.py).
     self.early = EarlyRadarLead() if early else None
@@ -270,6 +273,10 @@ class LeadTrackAssociation:
              path_x=None, path_y=None, collapsed=False, t: float | None = None) -> dict[str, Any]:
     if radar_prefer is None:
       radar_prefer = rain_hold
+    all_tracks = tracks
+    if self.split is not None:
+      tracks = self.split.filter(t if t is not None else 0.0, tracks, self.incumbent_track_id,
+                                 lead_msg, v_ego, ready=ready and t is not None)
     if tracks and ready and lead_msg.prob > .5:
       track = match_vision_to_track(v_ego, lead_msg, tracks, self.incumbent_track_id,
                                     path_x=path_x, path_y=path_y, collapsed=collapsed)
@@ -338,7 +345,7 @@ class LeadTrackAssociation:
       self.early.hold(taken if any(tr.identifier == taken for tr in early) else None)
 
     if self.low_speed_override:
-      low_speed_tracks = [candidate for candidate in tracks.values() if candidate.potential_low_speed_lead(v_ego)]
+      low_speed_tracks = [candidate for candidate in all_tracks.values() if candidate.potential_low_speed_lead(v_ego)]
       if low_speed_tracks:
         closest_track = min(low_speed_tracks, key=lambda candidate: candidate.dRel)
         if (not lead_dict['present']) or (closest_track.dRel < lead_dict['dRel']):
