@@ -262,7 +262,8 @@ def _read(rel):
 
 def test_single_hook_in_desire_helper():
   src = _read("openpilot/selfdrive/controls/lib/desire_helper.py")
-  assert src.count("self._fade_hold") == 2
+  assert src.count("self._fade_hold") == 3
+  assert "pulse_gap = self._update_locked(suspended) and not self._fade_hold.blocks_repulse\n" in src
   assert "fade_hold = self._fade_hold.update(self.target, offsets, lateral_active, torque_nm)\n" in src
   assert "(self.target.low_confidence and not fade_hold)" in src
 
@@ -284,3 +285,26 @@ def test_a_faint_line_jump_past_the_gate_is_not_followed():
   dh.update(_c(), True, 0.0, model=_m(1.32 + 1.5, 0.05), engaged=True)
   assert dh._fade_hold.holding
   assert dh.target.dist_to_line_m == pytest.approx(d0, abs=1e-6)
+
+
+def _held_desires_after(out, t_from):
+  return [d for t, st, d, h in out if h and t >= t_from]
+
+
+def test_no_repulse_inside_a_hold_once_the_car_has_crossed():
+  # Lines fade at 1.6 s; the car crosses (1.8 m) at ~2.6 s and then sits in the new lane short of
+  # centre with faint lines until the ceiling: no fresh desire pulse into a second change.
+  out = _run(_start(), 5.9, _ramp(0.7, 3.0), lambda t: 0.95 if t < 1.6 else 0.05)
+  held = _held_desires_after(out, 0.0)
+  assert held and all(d == LEFT_LC for d in held)
+  assert any(st == LaneChangeState.laneChangeFinishing for _, st, *_ in out)
+
+
+def test_no_repulse_inside_a_hold_when_the_faint_line_is_lost():
+  # Car stalls at 1.2 m with the lines faded; from 2.5 s the faint lines are garbage (1.5 m off the
+  # tracked line, past the gate), so the crossing is not freshly seen: no re-pulse.
+  def x(t):
+    return 1.2 + (1.5 if t >= 2.5 else 0.0) if t >= 2.0 else 0.6 * t
+  out = _run(_start(), 5.9, x, lambda t: 0.95 if t < 1.9 else 0.05)
+  held = _held_desires_after(out, 2.6)
+  assert held and all(d == LEFT_LC for d in held)

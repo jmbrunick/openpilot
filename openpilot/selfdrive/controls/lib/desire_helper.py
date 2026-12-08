@@ -471,7 +471,7 @@ class DesireHelper:
       # Target-locked: geometry decides, not lane_change_prob or a timer.
       elif self.target is not None and self.lane_change_state in (
           LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing):
-        pulse_gap = self._update_locked(suspended)
+        pulse_gap = self._update_locked(suspended) and not self._fade_hold.blocks_repulse
 
       # LaneChangeState.laneChangeStarting
       elif self.lane_change_state == LaneChangeState.laneChangeStarting:

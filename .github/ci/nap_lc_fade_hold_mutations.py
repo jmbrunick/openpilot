@@ -21,7 +21,7 @@ HistoricalMutation = parent.HistoricalMutation
 T = "openpilot/selfdrive/nap/lc_fade_hold/tests/test_fade_hold.py"
 FH = "openpilot/selfdrive/nap/lc_fade_hold/fade_hold.py"
 DH = "openpilot/selfdrive/controls/lib/desire_helper.py"
-EXPECTED_COUNT = 8
+EXPECTED_COUNT = 10
 
 
 def _m(name, path, original, replacement, *tests):
@@ -56,6 +56,15 @@ MUTATIONS = (
      b"self.holding = bool(self.enabled and ", b"self.holding = bool(True and ",
      "test_disabled_is_identical_to_the_original_cancel",
      "test_successes_and_early_reversals_are_frame_identical"),
+  _m("fade-hold-repulse-guard-removed", DH,
+     b"pulse_gap = self._update_locked(suspended) and not self._fade_hold.blocks_repulse\n",
+     b"pulse_gap = self._update_locked(suspended)\n",
+     "test_no_repulse_inside_a_hold_once_the_car_has_crossed",
+     "test_no_repulse_inside_a_hold_when_the_faint_line_is_lost"),
+  _m("fade-hold-repulse-guard-ignores-stale-line", FH,
+     b"    return self._target.crossed or self._soft_stale_s > SOFT_FRESH_S + 1e-9\n",
+     b"    return self._target.crossed\n",
+     "test_no_repulse_inside_a_hold_when_the_faint_line_is_lost"),
 )
 
 

@@ -15,6 +15,10 @@ HOLD_CEILING_S = 6.0
 OPPOSE_NM = SOFT_YIELD_TRIGGER_NM
 # Faint-line continuity gate (m); adjacent lines are ~3.3 m apart.
 SOFT_GATE_M = LINE_MATCH_GATE_M
+# Inside a hold the stall re-pulse may fire only while the faint line was matched this recently (s)
+# and the car has not crossed it, so a held change can never re-pulse a car that is already in
+# (or may already be in) the target lane into a second change.
+SOFT_FRESH_S = 0.5
 
 
 def read_enabled() -> bool:
@@ -43,6 +47,14 @@ class FadeHold:
     self._soft_y = 0.0
     self._lat_ok = True
     self._opposed = False
+    self._soft_stale_s = 0.0
+
+  @property
+  def blocks_repulse(self) -> bool:
+    """True while held and the crossing is behind the car or not freshly seen."""
+    if not self.holding or self._target is None:
+      return False
+    return self._target.crossed or self._soft_stale_s > SOFT_FRESH_S + 1e-9
 
   @property
   def moved_m(self) -> float:
@@ -57,6 +69,7 @@ class FadeHold:
     self._soft_y = target.line_y
     self._lat_ok = True
     self._opposed = False
+    self._soft_stale_s = 0.0
     self.holding = False
     self.held_ever = False
 
@@ -70,13 +83,16 @@ class FadeHold:
       self._new_lock(target)
 
     # Follow the crossing line through a fade by continuity (any probability).
+    self._soft_stale_s += 0.05
     if target.low_conf_s == 0.0:
       self._soft_y = target.line_y
+      self._soft_stale_s = 0.0
     elif offsets is not None:
       ys = offsets[0]
       near = min(ys, key=lambda y: abs(y - self._soft_y))
       if abs(near - self._soft_y) <= SOFT_GATE_M:
         self._soft_y = near
+        self._soft_stale_s = 0.0
 
     if not lateral_active:
       self._lat_ok = False
