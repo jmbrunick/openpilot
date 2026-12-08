@@ -3,6 +3,7 @@ import math
 from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.selfdrive.controls.lib.driver_lateral_handoff import cs_hands_on_level
+from openpilot.selfdrive.nap.lc_fade_hold.fade_hold import FadeHold
 from openpilot.selfdrive.controls.lib.lane_change_nudge import (
   SOFT_YIELD_TRIGGER_NM,
   EmergencyYankTracker,
@@ -131,6 +132,8 @@ class DesireHelper:
     self.target_suspended = False
     self._best_progress = 0.0
     self._stall_s = 0.0
+    # NAP lc_fade_hold: hold a well-under-way change through a lane-line fade.
+    self._fade_hold = FadeHold()
 
     # Confirmed but not yet locked (crossing line not seen): the lock is
     # retried for LOCK_RETRY_S instead of cancelling the change.
@@ -332,6 +335,7 @@ class DesireHelper:
     locked = self.target is not None
     if locked:
       self.target.update(offsets, DT_MDL)
+    fade_hold = self._fade_hold.update(self.target, offsets, lateral_active, torque_nm)
     # An ordinary lateral release (not an emergency yank, not a cancel)
     # keeps a target-locked change: desire drops while lat is down and is
     # re-asserted (fresh rising edge for the model's desire pulse) when
@@ -341,7 +345,7 @@ class DesireHelper:
     if not engaged or (not lateral_active and not locked) or \
        (not locked and self.lane_change_timer > LANE_CHANGE_TIME_MAX):
       self._reset()
-    elif locked and (self.target.timed_out or self.target.low_confidence):
+    elif locked and (self.target.timed_out or (self.target.low_confidence and not fade_hold)):
       # Stale lane change, or cannot tell which lane the car is in.
       self._reset()
       self._suppress_next_tip = True

@@ -147,6 +147,10 @@
     {"NAPLaneCenterTrim", {PERSISTENT, BOOL, "1"}},
     // Off-road notice after a drive where lane-center trim neared its cap.
     {"Offroad_LaneCenterTrim", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
+    // NAP lane-change fade hold (selfdrive/nap/lc_fade_hold): a tipped lane change that has already moved
+    // >= 1.0 m toward the new lane, with lat on throughout and no opposing torque, is not cancelled when
+    // the lane lines fade; it is held up to 6 s from the start. Default On. Off = 1 s fade cancel.
+    {"NAPLaneChangeFadeHold", {PERSISTENT, BOOL, "1"}},
     // NAP sharp-turn off-tracking guard (selfdrive/nap/sharp_turn_offtrack): delays turn-in by ~1.2 m of road in
     // sharp turns under 25 mph so the inside rear wheel clears the curb. Zero effect on highways. Default On.
     {"NAPSharpTurnOfftrack", {PERSISTENT, BOOL, "1"}},
