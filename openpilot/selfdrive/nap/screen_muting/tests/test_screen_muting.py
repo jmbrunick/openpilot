@@ -1,3 +1,5 @@
+import re
+
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -228,7 +230,7 @@ def test_layout_scales_down_for_the_comma_four():
 
 
 def test_visible_and_hidden_lists_are_pinned():
-  assert MUTED_VISIBLE == ("max_speed", "speed_limit", "gap_lock_tile", "current_speed_bottom_left", "alerts")
+  assert MUTED_VISIBLE == ("max_speed", "speed_limit", "gap_lock_tile", "current_speed_left_center", "alerts")
   assert not set(MUTED_VISIBLE) & set(MUTED_HIDDEN)
   for hidden in ("camera", "path_and_lane_lines", "lead_markers", "colored_border"):
     assert hidden in MUTED_HIDDEN
@@ -416,7 +418,14 @@ def test_current_speed_shows_with_cruise_off_but_gap_lock_follows_cruise_availab
   assert t.speed_text == "0"
 
 
-def test_layout_places_gap_lock_under_max_and_speed_bottom_left():
+def test_speed_font_size_matches_the_normal_main_screen():
+  # the normal 3X main screen draws the current speed at FONT_SIZES.current_speed
+  src = (ROOT / "selfdrive/ui/onroad/hud_renderer.py").read_text()
+  m = re.search(r"current_speed: int = (\d+)", src)
+  assert m and int(m.group(1)) == muted_hud.SPEED_NUMBER_SIZE
+
+
+def test_layout_places_gap_lock_under_max_and_speed_left_center_3x():
   text = muted_hud.HudText("65", "55", "25", "mph", "LOCK 30m")
   items = muted_hud.layout(text, 0, 0, 1.0, 2160, 1080)
   tiles = [i for i in items if isinstance(i, muted_hud.TileItem)]
@@ -424,12 +433,26 @@ def test_layout_places_gap_lock_under_max_and_speed_bottom_left():
   max_number = next(i for i in items if i.text == "65")
   assert tiles[0].x == max_number.x
   assert tiles[0].y > max_number.y + max_number.size  # below the MAX number
-  speed = next(i for i in items if getattr(i, "anchor", "") == "bottomleft")
+  speed = next(i for i in items if getattr(i, "anchor", "") == "centerleft")
   unit = next(i for i in items if getattr(i, "anchor", "") == "unit")
   assert speed.text == "25" and unit.text == "mph"
+  assert speed.x == max_number.x  # same left margin as MAX
   assert speed.x < 2160 / 4  # left side
-  assert 1080 - 80 <= speed.y <= 1080  # near the bottom edge
-  assert speed.size <= 80  # small-to-normal
+  assert speed.y == pytest.approx(1080 / 2)  # vertically centered
+  assert speed.size == 176  # same as the normal main screen
+  assert unit.size < speed.size / 4  # unit label stays small
+
+
+def test_layout_comma_four_speed_is_right_of_the_limit_column_and_centered():
+  text = muted_hud.HudText("65", "55", "25", "mph", "LOCK 30m")
+  items = muted_hud.layout(text, 72, 0, 0.55, 464, 240)
+  speed = next(i for i in items if getattr(i, "anchor", "") == "centerleft")
+  limit_label = next(i for i in items if i.text == "LIMIT")
+  tile = next(i for i in items if isinstance(i, muted_hud.TileItem))
+  assert speed.x > limit_label.x + 60  # clear of the LIMIT column
+  assert speed.x > tile.x + tile.min_width  # clear of the gap lock tile
+  assert speed.y == pytest.approx(120)  # vertically centered
+  assert speed.size == round(176 * 0.55)  # same pixel size relative to the small screen (97)
 
 
 def test_layout_new_items_are_dim_silver_only():
@@ -439,14 +462,17 @@ def test_layout_new_items_are_dim_silver_only():
     assert max(i.color[:3]) <= 130  # nothing bright, no green
 
 
-def test_layout_scales_new_items_for_the_comma_four():
+def test_layout_scales_tile_and_unit_for_the_comma_four():
   text = muted_hud.HudText("65", "55", "25", "mph", "LOCK 30m")
   big = muted_hud.layout(text, 0, 0, 1.0, 2160, 1080)
   small = muted_hud.layout(text, 0, 0, 0.55, 536, 240)
-  assert all(s.size < b.size for s, b in zip(small, big, strict=True))
+  for b_, s_ in zip(big, small, strict=True):
+    if getattr(b_, "anchor", "") == "centerleft":
+      continue  # the speed itself is handled by its own comma-four rule
+    assert s_.size < b_.size
 
 
-def test_muted_frame_draws_gap_lock_tile_outline_and_bottom_left_speed(view):
+def test_muted_frame_draws_gap_lock_tile_outline_and_left_center_speed(view):
   view.mv.render(FULL, HUD, view.alerts, fake_ui(limit=24.5872, v_ego=MPH_25, gap_lock_m=30.0))
   texts = view.rec.texts()
   assert texts[:4] == ["MAX", "62", "LIMIT", "55"]
@@ -460,7 +486,9 @@ def test_muted_frame_draws_gap_lock_tile_outline_and_bottom_left_speed(view):
       assert c.r <= 130 and c.g <= 130 and c.b <= 130
   speed = next(a for n, a in view.rec.calls if n == "text" and a[1] == "25")
   assert speed[2].x < FULL.width / 4
-  assert speed[2].y > FULL.height * 0.75
+  assert speed[3] == 176  # same size as the normal main screen
+  # drawn box top is above the middle and the digits straddle the vertical middle
+  assert speed[2].y < FULL.height / 2 < speed[2].y + speed[3]
   assert view.rec.names()[-3:] == ["scissor_begin", "alert", "scissor_end"]  # alerts still on top
 
 

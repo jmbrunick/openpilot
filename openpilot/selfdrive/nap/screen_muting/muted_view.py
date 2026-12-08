@@ -1,7 +1,7 @@
 """Draws the muted onroad screen (see screen_muting.py for the rules).
 
 Shows, all in dim silver: MAX and LIMIT (top-left), the gap lock tile under MAX,
-the current speed (bottom-left), plus alerts drawn by the normal alert renderer.
+the current speed (left side, vertically centered), plus alerts drawn by the normal alert renderer.
 
 One object per onroad view. The view calls render() first; when it returns True
 the muted frame is done and the normal drawing is skipped. When it returns False
@@ -19,6 +19,9 @@ TILE_ROUNDNESS = 0.35
 TILE_LINE = 4  # outline thickness, px (scaled)
 # draw_text_ex y is the top of the font box; digits sit a little lower than the box top
 DIGIT_TOP_FRACTION = 0.12
+# Inter: the digit ink runs from ~0.24 to ~0.98 of the font size below the box top (baseline ~0.97)
+DIGIT_INK_TOP = 0.24
+DIGIT_BASELINE = 0.97
 # average glyph width as a fraction of the font size, only if measuring fails
 FALLBACK_CHAR_WIDTH = 0.6
 
@@ -31,7 +34,8 @@ class MutedRoadView:
     self._muting = muting or screen_muting
     self._font_bold = None
     self._font_medium = None
-    self._speed_right: float | None = None  # right edge of the bottom-left speed number
+    self._speed_right: float | None = None  # right edge of the left-center speed number
+    self._speed_size = 0
 
   @property
   def muting(self) -> ScreenMuting:
@@ -86,17 +90,19 @@ class MutedRoadView:
   def _draw_text(self, item) -> None:
     font = self._font_bold if item.bold else self._font_medium
     x, y = item.x, item.y
-    if item.anchor == "bottomleft":
-      w, h = self._measure(font, item.text, item.size)
-      y = item.y - h
-      self._speed_right = x + w
-    elif item.anchor == "unit":
-      if not item.text:
+    if item.anchor in ("centerleft", "unit"):
+      if item.anchor == "unit" and not item.text:
         return
-      _w, h = self._measure(font, item.text, item.size)
-      if self._speed_right is not None:
+      w, _h = self._measure(font, item.text, item.size)
+      if item.anchor == "centerleft":
+        # item.y is the vertical middle of the visible digits
+        y = item.y - item.size * (DIGIT_INK_TOP + DIGIT_BASELINE) / 2
+        self._speed_right = x + w
+        self._speed_size = item.size
+      elif self._speed_right is not None:
+        # small unit shares the baseline of the big speed number
         x = self._speed_right + SPEED_UNIT_GAP_PX * self._scale
-      y = item.y - h
+        y = item.y + self._speed_size * (DIGIT_BASELINE - DIGIT_INK_TOP) / 2 - item.size * DIGIT_BASELINE
     rl.draw_text_ex(font, item.text, rl.Vector2(x, y), item.size, 0, rl.Color(*item.color))
 
   def _draw_tile(self, tile) -> None:

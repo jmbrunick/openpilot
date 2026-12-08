@@ -35,7 +35,7 @@ MUTED_SILVER = (120, 124, 130, 255)
 MUTED_SILVER_LABEL = (88, 92, 98, 255)
 
 # What the muted screen is allowed to show. The tests pin this list.
-MUTED_VISIBLE = ("max_speed", "speed_limit", "gap_lock_tile", "current_speed_bottom_left", "alerts")
+MUTED_VISIBLE = ("max_speed", "speed_limit", "gap_lock_tile", "current_speed_left_center", "alerts")
 MUTED_HIDDEN = (
   "camera", "path_and_lane_lines", "lead_markers", "current_speed_readout",
   "set_speed_box", "limit_sign", "stoplight_chip",
