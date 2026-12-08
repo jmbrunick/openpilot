@@ -1,3 +1,20 @@
+NAP turn model early slow (2026-12-08)
+========================
+* Pre-AP, default On (`NAPTurnModelEarlySlow`). On a sharp, slow turn the model's own braking may start the slowdown a few seconds earlier and a little firmer than our bend ceiling alone. Only for a tight turn (radius 100 m or less on the model path within 8 s, at 33 mph or less), only after the model's filtered braking has stayed under -0.5 m/s² for 1 s and its near-term speed plan agrees. No firmer than -1.0 m/s², jerk limited, never below our own corner speed for that bend. Straights and highway bends never trigger it.
+* Our bend ceiling is unchanged and still min()'d separately, so it stays the backstop. With a lead, a gap lock (live or held), a roundabout, gas or long control off, it does nothing. It only ever lowers the command.
+* Off switch: set `NAPTurnModelEarlySlow` to 0 for the previous behavior. Logs `napturnslow {json}` (errorLogMessage). No log.capnp change, no panda flash.
+
+NAP gap lock authority (2026-12-08)
+========================
+* Pre-AP, default On (`NAPGapLockAuthority`). While gap lock has a solid radar target (the latched track), the lock owns longitudinal: curve follow, the turn accel cap, the curve speed cap, MAX, and the model-confidence terms no longer pull it down. FCW, stop, hard-decel and closer cut-in safety still win.
+* Locked target lost (e.g. it changes lanes): hold current speed for up to 4 s (was a 2 s clear). Back inside 4 s resumes the lock; otherwise it clears. Brake, gas, or disengage still clear it at once.
+* Works with the curve speed scale (`NAPCurveSpeedScale`, #440): while the lock owns, the scaled curve ceilings are skipped too; when it is not locked, the scale applies as usual.
+* Off switch: set `NAPGapLockAuthority` to 0 for the old behavior. No log.capnp change, no panda flash.
+
+NAP Vision Check (2026-12-04)
+
+* The old looking-path feature is back on comma's driver monitoring as **Vision Check** (`NAPVisionCheck`, default On, triple-tap NAP popup). While engaged it treats you as looking so distracted / look-away alerts do not escalate. Sleep detection stays as comma ships it, and sleep warnings still fire. A saved older-build preference is copied once at boot. False Alert Ignore stays removed.
+
 * Pre-AP shadow (`NAPSightCap`, default 1 = shadow; 0 off). Nothing reads it: speed, MAX, curve follow, CurveMaxHold, the #222 cases and the -0.22 EV settle are unchanged.
 * Sight distance = where the model path's lateral std reaches 2 m (`model_sight`, shared with low-visibility steering, whose path std read now lives there unchanged).
 * Would fire when sight drops below half its 2-12 s median for 0.5 s at 25-55 mph, with rising path curvature or a map roundabout ahead, unless the model was already red with a short path. Vehicles never count as sight loss: any lead (moving or stopped), adjacent car or parked car within 150 m suppresses it and the reason is logged. Steps aside while the roundabout funnel is live. Glare-only low-vis never feeds it.
@@ -115,7 +132,7 @@ NAP no lat re-engage below 10 mph (2026-09-15)
 
 NAP DM look-away pause below 2 mph (2026-09-15)
 ========================
-* Looking-away / distraction / eyes-off-road DM alerts do **not** fire below **2 mph** (`DM_LOOKAWAY_GATE_MPH`), even if **Simulate Look** and/or **False Alert Ignore** are On. Same stock standstill pause (hold before the green prompt; recover if already orange), plus creeping at a light — Tesla `CS.standstill` is only true when fully stopped, so 1 mph still nagged. Toggles stay as set; this is a speed gate, not Sim Look / FAI Off. Above 2 mph, Sim Look / FAI / stock 3 / 5 / 11 s are unchanged. FCW / AEB / hard cancels (hands-on ≥ 2 / stalk / door / reverse) unchanged. **nap-dev only — no nap-release twin until Justin signs off after a road test.**
+* Looking-away / distraction / eyes-off-road DM alerts do **not** fire below **2 mph** (`DM_LOOKAWAY_GATE_MPH`), even if **Vision Check** is On. Same stock standstill pause (hold before the green prompt; recover if already orange), plus creeping at a light — Tesla `CS.standstill` is only true when fully stopped, so 1 mph still nagged. Toggles stay as set; this is a speed gate, not Vision Check Off. Above 2 mph, Vision Check / stock 3 / 5 / 11 s are unchanged. FCW / AEB / hard cancels (hands-on ≥ 2 / stalk / door / reverse) unchanged. **nap-dev only — no nap-release twin until Justin signs off after a road test.**
 
 NAP tip-brake soft-glide (2026-09-14)
 ========================
@@ -150,17 +167,17 @@ NAP Follow Distance HUD hold (2026-09-13)
 ========================
 * Stalk Follow Distance toast is held **1.5 s** (WARNING + PERMANENT) and a tip already at **1 or 7** still shows **Follow Distance: N** (`NAPFollowHudPending`). Fixes intermittent missing HUD when the one-frame param poll lost to another alert or a no-op write.
 
-NAP Simulate Look full wipe restore (2026-09-13)
+NAP Vision Check full wipe restore (2026-09-13)
 ========================
-* **Simulate Look On** is again the pre–False Alert Ignore full looking-path wipe on the existing **1–3 s** cadence (no-face / uncertain / phone / pose / eye). The FAI split had narrowed it to a no-face glance that still let phone/pose/eye nag. **False Alert Ignore On** (Sim Look Off) stays phone-only soft-clear; pose/eye still drain. Mutex unchanged. Hard cancels (hands-on ≥ 2 / stalk / door / reverse) unchanged. nap-dev defaults stay Simulate Look **On** / FAI **Off**. Same behavior as nap-release (defaults differ).
+* **Vision Check On** is again the full looking-path wipe on the existing **1–3 s** cadence (no-face / uncertain / phone / pose / eye). The FAI split had narrowed it to a no-face glance that still let phone/pose/eye nag. Hard cancels (hands-on ≥ 2 / stalk / door / reverse) unchanged. nap-dev default stays Vision Check **On**.
 
-NAP Simulate Look / False Alert Ignore exclusive (2026-09-13)
+NAP Vision Check on the triple-tap popup (2026-09-13)
 ========================
-* Triple-tap **Simulate Look** and **False Alert Ignore** are **mutually exclusive** — only one may be On (both Off is allowed). Enabling one in the 3X / mici popup clears the other live. Turning FAI On aborts an in-flight glance hold; turning Simulate Look On stops the phone soft-clear path. DM/policy also resolve a stale both-On (old installs) on first read: **Simulate Look On / FAI Off**. nap-dev defaults: Simulate Look **On**, FAI **Off**. nap-release: both **Off**. Pose/eye timers and yaw thresholds unchanged.
+* Triple-tap **Vision Check** lives in the 3X / mici popup with Force Offroad. nap-dev default: Vision Check **On**. Pose/eye timers and yaw thresholds unchanged.
 
-NAP False Alert Ignore (2026-09-13)
+NAP triple-tap popup (2026-09-13)
 ========================
-* Triple-tap NAP popup is now **Force Offroad**, **Simulate Look**, **False Alert Ignore** (third item). New `NAPDmFalseAlertIgnore` (default **Off** on nap-dev so it is not On with Simulate Look; persistent like Simulate Look). While engaged, false **phone/device** distraction (`phoneProb` / phone bit) soft-clears on the same random **(1.0 s, 3.0 s]** cadence so a false “Driver Distracted” can recover without a real glance. **Pose** and **eye** still drain and alert — no hold / no awareness reset while those are alarming. Simulate Look no longer full-wipes `driver_distracted` (that was masking pose/eye); it only injects a no-face / uncertain glance. Simulate Look On + False Alert Ignore Off = stock phone detection. Hands-on ≥ 2 / stalk / door / reverse unchanged. Not a nap-release default-On change.
+* Triple-tap NAP popup holds **Force Offroad**, **Vision Check**, and **Cone line log**. Hands-on ≥ 2 / stalk / door / reverse unchanged.
 
 NAP Force Offroad stock-CC handoff (2026-09-13)
 ========================
@@ -198,13 +215,13 @@ NAP Hypermile Hill Climb gate (2026-09-13)
 ========================
 * Hill Climb no longer treats `TRACK_TAPER` (~4.5 mph under MAX) as “near MAX”. Crest / downhill ease only when ego is **at or above MAX** (cruise − deadband). Grade hold (`+g·sin`) only when clearly under MAX — deadband / at-MAX leave the map hold (0) so we do not punch past MAX and hunt with Accel-5. Fixes Hypermile hunting ~4 mph under MAX (47–51 under a 54 MAX) with regen pulses instead of settling. **Maps-elevation lookahead is NOT included.** Never raises MAX. Lead / MPC still win. Not a nap-release change.
 
-NAP Simulate Look label (2026-09-13)
+NAP Vision Check label (2026-09-13)
 ========================
-* Triple-tap NAP popup title is **Simulate Look** (was **Simulate Look-at-Road**). Same `NAPDmSimulateLooking` param and behavior. Force Offroad label unchanged. Not a nap-release change.
+* Triple-tap NAP popup title is **Vision Check**. Force Offroad label unchanged. Not a nap-release change.
 
 NAP hidden settings (2026-09-13)
 ========================
-* **Simulate Look** and **Force Offroad / Go Offline** are no longer on the normal NAP or Driving Mannerisms lists. Triple-tap **NAP** in Settings (3 taps in a 1.0 s sliding window) opens a side popup with those two toggles only. Tap outside the card to dismiss (X / tap NAP again also work). Same params and Reset-All defaults. Soft-lat, Hypermile, Hill Climb, Step Down unchanged. mici: triple-tap the **nap** button. Not a nap-release change.
+* **Vision Check** and **Force Offroad / Go Offline** are no longer on the normal NAP or Driving Mannerisms lists. Triple-tap **NAP** in Settings (3 taps in a 1.0 s sliding window) opens a side popup with Force Offroad, Vision Check, and Cone line log. Tap outside the card to dismiss (X / tap NAP again also work). Same params and Reset-All defaults. Soft-lat, Hypermile, Hill Climb, Step Down unchanged. mici: triple-tap the **nap** button. Not a nap-release change.
 
 NAP Hypermile Hill Climb (2026-09-12)
 ========================
@@ -232,7 +249,7 @@ NAP Hypermile (2026-09-12)
 
 NAP driver monitoring (2026-09-12)
 ========================
-* Pre-AP engaged: **Simulate Look** (default On) injects a simulated glance on the **stock vision looking-path** (`face_detected` + low pose std + `driver_distraction_filter.x < 0.37`) and **holds** that attentive state until stock gradual recovery returns awareness to **1.0** (not a one-frame pulse / mute). After drain starts, wait **past 1.0 s**, then fire at a **random time in the next 2.0 s** — fire is uniform in **(1.0 s, 3.0 s]** of that countdown. After a full reset the same rule applies to the next countdown. Orange / red stay stock **5 / 11 s** if the toggle is Off. Hands-on ≥ 2 / stalk / door / reverse hard cancels unchanged. Replaces the #103 hands-on-only first-band reset. Settings → triple-tap **NAP** (not Driving Mannerisms). Not a nap-release change.
+* Pre-AP engaged: **Vision Check** (default On) treats the driver as looking on the **stock vision looking-path** (`face_detected` + low pose std + `driver_distraction_filter.x < 0.37`) and **holds** that attentive state until stock gradual recovery returns awareness to **1.0** (not a one-frame pulse / mute). After drain starts, wait **past 1.0 s**, then fire at a **random time in the next 2.0 s** — fire is uniform in **(1.0 s, 3.0 s]** of that countdown. After a full reset the same rule applies to the next countdown. Orange / red stay stock **5 / 11 s** if the toggle is Off. Hands-on ≥ 2 / stalk / door / reverse hard cancels unchanged. Replaces the #103 hands-on-only first-band reset. Settings → triple-tap **NAP** (not Driving Mannerisms). Not a nap-release change.
 
 NAP settings (2026-09-12)
 ========================
@@ -332,6 +349,32 @@ NAP map speed (2026-09-07)
 NAP 2026-09-02
 ========================
 * Fix card crash on clean Comma install (Tesla radar DBC)
+
+Version 0.11.3 (2026-12-03)
+========================
+* Autospeed
+  * On supported cars, openpilot will intelligently decide what speed to drive based on the scene, including:
+    * stopping at red lights, and going at green lights
+    * slowing down for curves
+    * adjusting speed based on surrounding traffic
+  * This behavior was previously available with openpilot's "Experimental mode", but is now out of beta and always enabled
+  * With openpilot deciding the speed to drive, the set speed is treated as a maximum speed openpilot will not exceed
+* Driving personalities retuned to be more distinct
+* Always-on sleep detection
+* Improved comma four UI
+* Romanian translation thanks to adriantabirta!
+
+Version 0.11.2 (2026-10-14)
+=======================
+* New driving model
+  * Big model with 880M parameters
+* Support for big models running on an external GPU
+* Live stream cameras from comma connect
+* Generate dashcam clips from comma connect
+* Remote comma body control from comma connect
+* New alert sounds
+* CUPRA Born 2021-2023 support thanks to DaHansi!
+* Volkswagen ID.4 2021-2025 support thanks to DaHansi!
 
 Version 0.11.1 (2026-05-18)
 ========================

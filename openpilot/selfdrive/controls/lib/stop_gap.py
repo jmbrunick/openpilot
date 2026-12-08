@@ -1,0 +1,268 @@
+"""Stop gap: settle close behind a lead that is coming to a full stop (Pre-AP).
+
+Justin, Dec 4 2026: at a light or stop sign the car should not hold the
+larger city follow gap down to a stop. The unified lead law copies the
+lead's braking (k_a·a_lead, about 1.1x), so ego mirrors the lead's decel
+and keeps the gap it had while moving: about 80 ft behind a car that
+stopped from 25 mph on City Follow Distance 7, against a 20 ft setpoint.
+
+This module is the controller's stop regime, run inside the unified lead
+law (UnifiedLeadController.step). While the lead is committed to a stop,
+the follow command blends, by a continuous commitment weight w, toward a
+stop that lands STOP_GAP_SETTLE_M (3.0 m, about 10 ft) behind where the
+lead will stop:
+
+  stop point  d_stop = gap + v_lead² / (2·a_proj),  a_proj >= v_lead / TLS_START_S
+  stop cmd    a_stop = −v_ego² / (2·(d_stop − STOP_GAP_SETTLE_M))
+              (a car already stopped short creeps up at <= 0.15 m/s², < 1 m/s)
+  desired     = (1 − w)·law + w·a_stop
+  margin      w fades out while a_stop would need more than ~0.8-1.2 m/s²
+              (Pre-AP regen tops out near 1.5): the law's approach runs first
+  safety      desired <= decel needed to stop STOP_GAP_FLOOR_M (2.5 m) behind
+              where the lead stops (the lead's decel re-read every frame)
+
+w rises as the lead's time-to-stop (v_lead / −a_lead) falls from
+TLS_START_S (8 s) to TLS_FULL_S (4 s), or while the lead stands still. A
+mapped stop line ahead, or the model's own stop plan, only starts it
+sooner (TLS_START_HINT_S, 12 s). A lead that releases its brake, or moves
+off from a stop, drops w within a fraction of a second. Moving off from a
+close stop, the law runs with its standstill distance at the settle
+distance, fading back to the normal setpoint by 8 m/s, so the car leaves
+with the lead instead of waiting for the gap to open to 6 m.
+
+While w owns the stop (>= 0.5) it also owns should-stop: the MPC puts its
+lead obstacle STOP_DISTANCE_M (6 m) back and would otherwise end the
+approach there. FCW and force-decel keep their deeper command. The law's
+own hard-decel floor, trust bound, MAX, map and curve ceilings are applied
+unchanged, a leaving lead fades the regime with the law's leave fade, and
+Gap Lock keeps its meters (the regime is off while locked). NAPStopGap
+(default on) turns it off; with it off, or w at 0, the command is the
+existing law exactly. STOP_DISTANCE_M itself is not changed.
+"""
+from __future__ import annotations
+
+import math
+
+STOP_GAP_PARAM = "NAPStopGap"
+
+# Settle distance behind a stopped lead, used only for this target (~10 ft).
+STOP_GAP_SETTLE_M = 3.0
+
+# Commitment: lead time-to-stop (s). Full at TLS_FULL_S, none at TLS_START_S.
+TLS_FULL_S = 4.0
+TLS_START_S = 8.0
+TLS_START_HINT_S = 12.0  # a stop line / stop plan ahead starts the shrink sooner
+# A lead decel milder than this is not a stop.
+A_STOP_MIN_MS2 = 0.25
+A_STOP_BAND_MS2 = 0.25
+# A standing lead: full below V_STAND_MS, gone above V_STAND_MS + band.
+V_STAND_MS = 0.3
+V_STAND_BAND_MS = 0.4
+# ... unless it is moving off (positive accel).
+A_MOVE_OFF_MS2 = 0.15
+A_MOVE_OFF_BAND_MS2 = 0.30
+# w filter. Rise is a little slower than fall so radar accel noise does not
+# shrink the gap, and a lead that releases its brake gets the time gap back.
+W_RISE_TAU_S = 0.5
+W_FALL_TAU_S = 0.25
+W_EPS = 1e-3
+# The stop regime owns the should-stop decision once it is mostly committed:
+# the car stops (longcontrol stopping state) within this of the settle point.
+# Below that weight the planner's own decision stands.
+STOP_OWN_W = 0.5
+STOP_HOLD_M = 0.25
+# Stop command. Constant-decel stop at the settle point; a car that stopped
+# short creeps up (only ever under V_CREEP_MAX_MS) at no more than A_CREEP_MS2.
+A_STOP_MIN_MS2_CMD = -3.5
+A_CREEP_DECEL_MS2 = 0.3   # creep speed profile: sqrt(2·this·room), capped below
+V_CREEP_MAX_MS = 1.0
+A_CREEP_MS2 = 0.15
+K_CREEP_1_S = 0.5
+ROOM_MIN_M = 0.05
+# Launch: once settled close, a lead moving off is followed with the
+# standstill part of the setpoint at STOP_GAP_SETTLE_M, fading back to the
+# normal setpoint as the lead gets up to speed, so the car moves off with
+# the lead instead of waiting for the gap to open to the stock standstill.
+LAUNCH_ARM_V_EGO_MS = 1.0
+LAUNCH_V_LO_MS = 2.0
+LAUNCH_V_HI_MS = 8.0
+# Margin: the regime only takes the stop once landing at the settle point
+# needs a decel well inside Pre-AP regen (~1.5 m/s²). While the stop would
+# need more, the law's own approach (with its larger keep distance) runs;
+# the gap is traded for comfort only when there is braking margin left.
+A_MARGIN_LO_MS2 = 0.8
+A_MARGIN_HI_MS2 = 1.2
+# Physics guard: never brake less than stopping this far behind where the
+# lead stops needs (constant lead decel, re-read every frame). Below the
+# settle point so the guard is a floor, not the target.
+STOP_GAP_FLOOR_M = 2.5
+GUARD_ROOM_MIN_M = 0.1
+A_GUARD_MIN_MS2 = -3.5
+
+
+def _smooth01(x: float) -> float:
+  if x <= 0.0:
+    return 0.0
+  if x >= 1.0:
+    return 1.0
+  return x * x * (3.0 - 2.0 * x)
+
+
+def stop_gap_param_enabled(params) -> bool:
+  """Default on. Only an explicit False turns it off; a read failure keeps it on."""
+  try:
+    v = params.get_bool(STOP_GAP_PARAM)
+  except Exception:
+    return True
+  return v is not False
+
+
+def commitment(v_lead: float, a_lead: float, hint: bool = False, a_move: float | None = None) -> float:
+  """Raw 0..1 weight that the lead is coming to (or standing at) a full stop.
+
+  `a_lead` is the braking read (firmer of raw and filtered); `a_move` the
+  move-off read (the quicker of the two to go positive), default a_lead.
+  """
+  v = max(0.0, float(v_lead))
+  a = float(a_lead)
+  am = a if a_move is None else float(a_move)
+  if not (math.isfinite(v) and math.isfinite(a) and math.isfinite(am)):
+    return 0.0
+  move_off = _smooth01((am - A_MOVE_OFF_MS2) / A_MOVE_OFF_BAND_MS2)
+  stand = (1.0 - _smooth01((v - V_STAND_MS) / V_STAND_BAND_MS)) * (1.0 - move_off)
+  brake_w = _smooth01((-a - A_STOP_MIN_MS2) / A_STOP_BAND_MS2)
+  if brake_w > 0.0:
+    t_ls = v / max(-a, 1e-3)
+    start = TLS_START_HINT_S if hint else TLS_START_S
+    braking = brake_w * (1.0 - _smooth01((t_ls - TLS_FULL_S) / (start - TLS_FULL_S)))
+  else:
+    braking = 0.0
+  return max(stand, braking)
+
+
+def stop_need_accel(gap: float, v_ego: float, v_lead: float, a_lead: float, hint: bool = False) -> float:
+  """Decel (<= 0) that stops ego STOP_GAP_FLOOR_M short of the lead's stopping point."""
+  v = max(0.0, float(v_ego))
+  room = projected_stop_m(gap, v_lead, a_lead, hint) - STOP_GAP_FLOOR_M
+  if room <= GUARD_ROOM_MIN_M:
+    return A_GUARD_MIN_MS2 if v > 0.0 else 0.0
+  return max(A_GUARD_MIN_MS2, -(v * v) / (2.0 * room))
+
+
+def stop_accel(gap: float, v_ego: float, v_lead: float, a_lead: float, hint: bool = False) -> float:
+  """Command that stops ego STOP_GAP_SETTLE_M short of where the lead stops.
+
+  Above creep speed it is the constant decel that lands exactly there
+  (gentle from far, firmer only as physics needs). A car already stopped or
+  rolling slowly short of the point creeps up to it; it never accelerates
+  toward a stopping lead above V_CREEP_MAX_MS.
+  """
+  v = max(0.0, float(v_ego))
+  room = projected_stop_m(gap, v_lead, a_lead, hint) - STOP_GAP_SETTLE_M
+  if room <= ROOM_MIN_M:
+    return A_STOP_MIN_MS2_CMD if v > 0.05 else 0.0
+  a_phys = max(A_STOP_MIN_MS2_CMD, -(v * v) / (2.0 * room))
+  v_creep = min(V_CREEP_MAX_MS, math.sqrt(2.0 * A_CREEP_DECEL_MS2 * room))
+  if v < v_creep:
+    return max(a_phys, min(A_CREEP_MS2, K_CREEP_1_S * (v_creep - v)))
+  return a_phys
+
+
+def projected_stop_m(gap: float, v_lead: float, a_lead: float, hint: bool = False) -> float:
+  """Distance to where the lead stops. Bounded: the lead is assumed to stop
+  within the commitment window, so a mild a_lead cannot push the point out."""
+  v = max(0.0, float(v_lead))
+  start = TLS_START_HINT_S if hint else TLS_START_S
+  a_proj = max(-float(a_lead), v / start, 1e-3)
+  return max(0.0, float(gap)) + (v * v) / (2.0 * a_proj)
+
+
+class StopGap:
+  """Stateful commitment weight and the blended stop-regime command."""
+
+  def __init__(self) -> None:
+    self.reset()
+
+  def reset(self) -> None:
+    self.w = 0.0
+    self.last_stop_m = math.nan
+    self.last_stop_a = 0.0
+    self.active = False
+    self.launch_armed = False
+    self.launch_w = 0.0
+    self.margin = 1.0
+
+  def should_stop(self) -> bool | None:
+    """Stop decision while the regime owns it, else None (planner's own stands).
+
+    The MPC places its lead obstacle STOP_DISTANCE_M back, so its should-stop
+    (and the min() with its command that follows) would end the approach there.
+    """
+    if self.launch_armed and self.launch_w >= STOP_OWN_W:
+      return False
+    if (not self.active or self.w * self.margin < STOP_OWN_W
+        or not math.isfinite(self.last_stop_m)):
+      return None
+    return self.last_stop_m - STOP_GAP_SETTLE_M <= STOP_HOLD_M
+
+  def apply(self, desired: float, *, dt: float, enabled: bool, gap: float, v_ego: float,
+            v_lead: float, a_lead: float, law, gap_set_m: float, stop_distance_m: float,
+            a_move: float | None = None, hint: bool = False, on_path: float = 1.0) -> float:
+    """Return the follow command with the stop regime (and launch) blended in.
+
+    `law(gap, v_lead, a_lead)` is the unified law with this frame's other
+    inputs bound; `gap_set_m` its normal setpoint and `stop_distance_m` its
+    standstill part. The launch shifts the gap by
+    (stop_distance_m - STOP_GAP_SETTLE_M) so the law's standstill lands
+    at the settle distance.
+    """
+    if not enabled:
+      self.reset()
+      return float(desired)
+    frame = 0.05 if dt is None or float(dt) <= 1e-6 else float(dt)
+    target = commitment(v_lead, a_lead, hint, a_move)
+    tau = W_RISE_TAU_S if target > self.w else W_FALL_TAU_S
+    self.w += min(1.0, frame / tau) * (target - self.w)
+    if target <= 0.0 and self.w < W_EPS:
+      self.w = 0.0
+    self.active = self.w >= W_EPS
+    path = min(1.0, max(0.0, float(on_path)))
+    out = float(desired)
+    if self.active:
+      d_stop = projected_stop_m(gap, v_lead, a_lead, hint)
+      self.last_stop_m = d_stop
+      a_stop = stop_accel(gap, v_ego, v_lead, a_lead, hint)
+      self.last_stop_a = a_stop
+      # A lead leaving the path (turning off) is released by the law's own
+      # leave fade; the stop regime fades with it.
+      margin = 1.0 - _smooth01((-a_stop - A_MARGIN_LO_MS2) / (A_MARGIN_HI_MS2 - A_MARGIN_LO_MS2))
+      self.margin = margin
+      w = self.w * path * margin
+      if w >= W_EPS:
+        out = (1.0 - w) * out + w * a_stop
+        # Physics floor: never brake less than stopping STOP_GAP_FLOOR_M behind
+        # where the lead stops needs (the lead's decel as it reads this frame).
+        out = min(out, stop_need_accel(gap, v_ego, v_lead, a_lead, hint))
+    else:
+      self.last_stop_m = math.nan
+      self.last_stop_a = 0.0
+
+    # Launch from a close stop.
+    g = max(0.0, float(gap))
+    if (not self.launch_armed and self.w >= STOP_OWN_W and float(v_ego) < LAUNCH_ARM_V_EGO_MS
+        and g < float(stop_distance_m) + 1.0):
+      self.launch_armed = True
+    if self.launch_armed:
+      lw = 1.0 - _smooth01((float(v_lead) - LAUNCH_V_LO_MS) / (LAUNCH_V_HI_MS - LAUNCH_V_LO_MS))
+      if lw <= 0.0 or g >= float(gap_set_m):
+        self.launch_armed = False
+        self.launch_w = 0.0
+      else:
+        self.launch_w = lw * (1.0 - self.w) * path
+        if self.launch_w >= W_EPS:
+          shift = float(stop_distance_m) - STOP_GAP_SETTLE_M
+          a_launch = float(law(g + shift, float(v_lead), float(a_lead if a_move is None else a_move)))
+          out = (1.0 - self.launch_w) * out + self.launch_w * a_launch
+    else:
+      self.launch_w = 0.0
+    return out

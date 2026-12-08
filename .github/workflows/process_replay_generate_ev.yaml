@@ -1,0 +1,159 @@
+# Generate process-replay refs from ev-alpha and upload the assembled release
+# tree. Publication to jmbrunick/ci-artifacts is done from a trusted local
+# checkout (no write token is stored in this repo).
+name: process replay generate ev
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: process-replay-generate-ev
+  cancel-in-progress: false
+
+env:
+  CI: 1
+  PYTHONPATH: ${{ github.workspace }}
+  ARTIFACTS_REPO: jmbrunick/ci-artifacts
+  ARTIFACTS_BRANCH: process-replay
+  EXPECTED_TASKS: "66"
+
+jobs:
+  generate:
+    name: Generate ev-alpha process-replay refs
+    if: github.repository == 'jmbrunick/openpilot' && github.ref == 'refs/heads/ev-alpha'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout ev-alpha
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          submodules: true
+          persist-credentials: false
+
+      - name: Getting LFS files
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60
+        with:
+          timeout_minutes: 2
+          max_attempts: 3
+          command: ./lfs.py pull
+
+      - name: Set up dependencies
+        uses: nick-fields/retry@7152eba30c6575329ac0576536151aca5a72780e
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          command: ./tools/op.sh setup
+
+      - name: Install video encoding deps
+        run: sudo apt-get install -y libva-dev libva-drm2 libdrm-dev
+
+      - name: Build openpilot
+        run: scons -j$(nproc)
+
+      - name: Generate, assemble, and self-compare refs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          REPLAY=openpilot/selfdrive/test/process_replay/test_processes.py
+          ASSEMBLE=openpilot/tools/ci/assemble_replay_release.py
+          test -f "${REPLAY}" && test -f "${ASSEMBLE}"
+
+          HEAD_SHA="$(git rev-parse HEAD)"
+          if [[ "${HEAD_SHA}" != "${SOURCE_SHA}" ]]; then
+            echo "Checkout HEAD ${HEAD_SHA} != source_sha ${SOURCE_SHA}" >&2
+            exit 1
+          fi
+
+          OPENDBC_SHA="$(git rev-parse HEAD:opendbc_repo)"
+          if [[ ! "${OPENDBC_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Failed to resolve opendbc_repo gitlink" >&2
+            exit 1
+          fi
+
+          WORK="$(pwd)/.process-replay-generate"
+          rm -rf "${WORK}"
+          mkdir -p "${WORK}/generate" "${WORK}/compare" "${WORK}/release"
+          export WORK OPENDBC_SHA SOURCE_SHA
+
+          if gh api "repos/${ARTIFACTS_REPO}/contents/manifest.json?ref=${ARTIFACTS_BRANCH}" >/tmp/manifest.json 2>/dev/null; then
+            CURRENT_REF_COMMIT="$(gh api "repos/${ARTIFACTS_REPO}/contents/ref_commit?ref=${ARTIFACTS_BRANCH}" --jq '.content' | base64 -d | tr -d '\n')"
+            if [[ "${CURRENT_REF_COMMIT}" == "${SOURCE_SHA}" ]]; then
+              PREVIOUS_ACCEPTED_TAG="$(gh api "repos/${ARTIFACTS_REPO}/contents/manifest.json?ref=${ARTIFACTS_BRANCH}" --jq '.content' | base64 -d | jq -r '.previous_accepted_tag')"
+            else
+              PREVIOUS_HEAD="$(gh api "repos/${ARTIFACTS_REPO}/git/ref/heads/${ARTIFACTS_BRANCH}" --jq '.object.sha')"
+              PREVIOUS_ACCEPTED_TAG="process-replay/archive/${PREVIOUS_HEAD}"
+            fi
+          else
+            PREVIOUS_ACCEPTED_TAG="process-replay/bootstrap"
+          fi
+          if [[ -z "${PREVIOUS_ACCEPTED_TAG}" || "${PREVIOUS_ACCEPTED_TAG}" == "null" ]]; then
+            echo "Could not resolve previous_accepted_tag" >&2
+            exit 1
+          fi
+          export PREVIOUS_ACCEPTED_TAG
+          echo "previous_accepted_tag=${PREVIOUS_ACCEPTED_TAG}"
+
+          echo "Listing active cases"
+          python3 "${REPLAY}" --inventory active --list-cases > "${WORK}/cases.json"
+
+          echo "Generating refs with --update-refs"
+          python3 "${REPLAY}" \
+            -j"$(nproc)" \
+            --inventory active \
+            --update-refs \
+            --output-dir "${WORK}/generate"
+
+          echo "Assembling release tree"
+          python3 "${ASSEMBLE}" \
+            --operation generate-active \
+            --source-sha "${SOURCE_SHA}" \
+            --fakedata-dir openpilot/selfdrive/test/process_replay/fakedata \
+            --release-dir "${WORK}/release" \
+            --opendbc-sha "${OPENDBC_SHA}" \
+            --cases-json "${WORK}/cases.json" \
+            --previous-accepted-tag "${PREVIOUS_ACCEPTED_TAG}"
+
+          echo "Comparing all active tasks against assembled release"
+          python3 "${REPLAY}" \
+            -j"$(nproc)" \
+            --inventory active \
+            --output-dir "${WORK}/compare" \
+            --reference-dir "${WORK}/release"
+
+          python3 - <<'PY'
+          import json, os, pathlib
+          work = pathlib.Path(os.environ['WORK'])
+          source_sha = os.environ['SOURCE_SHA']
+          expected_tasks = int(os.environ['EXPECTED_TASKS'])
+          results = json.loads((work / 'compare' / 'results.json').read_text(encoding='utf-8'))
+          if results.get('tested_commit') != source_sha or results.get('ref_commit') != source_sha:
+              raise SystemExit('compare tested_commit/ref_commit must equal source_sha')
+          records = results.get('results')
+          if not isinstance(records, list) or len(records) != expected_tasks:
+              raise SystemExit(f'compare results must contain {expected_tasks} records')
+          if any(record.get('status') != 'pass' for record in records):
+              raise SystemExit('compare result records must all pass')
+          counts = results.get('status_counts') or {}
+          if int(counts.get('pass', -1)) != expected_tasks:
+              raise SystemExit(f"compare pass count must be {expected_tasks}, got {counts.get('pass')}")
+          print('self-compare passed', counts)
+          PY
+
+          # Keep only the public release contract in the uploaded tree.
+          find "${WORK}/release" -type l -print -quit | grep -q . && { echo "symlink in release" >&2; exit 1; }
+          test -f "${WORK}/release/ref_commit" && test -f "${WORK}/release/manifest.json"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: process-replay-release
+          path: .process-replay-generate/release
+          if-no-files-found: error
+          retention-days: 14
