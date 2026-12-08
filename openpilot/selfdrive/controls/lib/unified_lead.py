@@ -645,6 +645,11 @@ def lead_trust(gap: float, v_ego: float, v_lead: float, y_rel: float = 0.0,
   return 1.0 - remote * (1.0 - TRUST_REMOTE * lat_w * q)
 
 
+def radar_trust(gap: float, v_ego: float, v_lead: float) -> float:
+  """lead_trust for a locked radar target: range and TTC only, no model terms."""
+  return lead_trust(gap, v_ego, v_lead, 0.0, 0.0, None, None, True)
+
+
 def hard_decel_floor(gap: float, v_ego: float, v_lead: float, a_lead: float,
                      t_follow: float) -> float:
   """Firmest decel an untrusted lead may command: the need with margin, or mild."""
@@ -720,7 +725,8 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
                            radar: bool | None = None,
                            gap_set_override_m: float | None = None,
                            v_curve_cap: float | None = None,
-                           rapid_path_w: float | None = None) -> float:
+                           rapid_path_w: float | None = None,
+                           lock_owns: bool = False) -> float:
   """Unslewed follow accel from filtered lead signals. Continuous in its inputs.
 
   `gap_set_override_m` replaces only the meter setpoint used for slack
@@ -731,6 +737,11 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
   instead of opening the gap and creeping back. Cruise MAX is not applied
   while the lock is the setpoint, so the car may go above MAX to hold
   those meters. `v_curve_cap` still slows the car for a bend.
+
+  `lock_owns` (Gap Lock authority, gap_lock_authority.py): the locked
+  radar target owns the command. The model-path leaving fade is off and
+  trust reads the radar alone (no model path, no model quality); the
+  hard-decel floor itself is unchanged.
   """
   gap_f = max(0.0, float(gap))
   v_l = max(0.0, float(v_lead))
@@ -786,7 +797,10 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
   # still see a real lead brake, so they do not open just because the
   # command stopped copying it. Near the gap, a short time-to-gap, or an
   # emergency lead decel keeps the full term on the command too.
-  if rapid_path_w is None:
+  if lock_owns:
+    # Locked radar target: full lead-brake copy, no model-path credit.
+    path_credit = 1.0
+  elif rapid_path_w is None:
     path_credit = rapid_path_credit(rapid_path_offset_m(y_rel, curvature, gap_f, path_lat))
   elif not math.isfinite(float(rapid_path_w)):
     path_credit = 1.0
@@ -837,13 +851,14 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
 
   # Off-path / leaving lead: its command (brake included) fades toward 0.
   # Curve still applies below. MAX applies only when the gap is not locked.
-  fade = _leave_fade(y_rel, curvature, gap_f, path_lat, leave_w)
+  fade = 0.0 if lock_owns else _leave_fade(y_rel, curvature, gap_f, path_lat, leave_w)
   if fade > 0.0:
     a_cmd *= (1.0 - fade)
 
   # Achievable hard decel follows trust: a remote, off-path, or weak lead
   # cannot brake us past what its kinematics need (Sep 28 11:07:22).
-  trust = lead_trust(gap_f, v_e, v_l, y_rel, curvature, path_lat, model_prob, radar)
+  trust = (radar_trust(gap_f, v_e, v_l) if lock_owns
+           else lead_trust(gap_f, v_e, v_l, y_rel, curvature, path_lat, model_prob, radar))
   # Floor only. The command above already used the unscaled lead accel.
   # Off-path far rapid decel must not keep a deep floor that re-firms the blend.
   a_l = credited_rapid_lead(a_l, slack, v_close, path_credit)
@@ -1056,7 +1071,8 @@ class UnifiedLeadController:
            v_curve_cap: float | None = None,
            v_lat: float = 0.0, long_on: bool = True,
            a_ceiling: float | None = None,
-           stop_gap_on: bool = True, stop_hint: bool = False) -> float:
+           stop_gap_on: bool = True, stop_hint: bool = False,
+           lock_owns: bool = False) -> float:
     """One planner frame. Returns the slewed road-relative accel, or 0 with no lead.
 
     `a_ceiling` is the path-ahead accel ceiling (curve follow / curve
@@ -1113,7 +1129,7 @@ class UnifiedLeadController:
     # not firm ego braking and a true in-path lead does not drop out.
     y_abs = rapid_path_offset_m(y_rel, curvature, gap, path_lat)
     self._rapid_y = _filt(self._rapid_y, y_abs, frame_dt, TAU_RAPID_PATH_S)
-    path_credit = rapid_path_credit(self._rapid_y)
+    path_credit = 1.0 if lock_owns else rapid_path_credit(self._rapid_y)
     self.last_rapid_path_credit = float(path_credit)
 
     self._track_age += frame_dt
@@ -1151,7 +1167,7 @@ class UnifiedLeadController:
       "v_ceiling": v_ceiling, "a_map": a_map, "y_rel": y_rel, "curvature": curvature,
       "path_lat": path_lat, "leave_w": leave_w, "model_prob": model_prob, "radar": radar,
       "gap_set_override_m": gap_set_override_m, "v_curve_cap": v_curve_cap,
-      "rapid_path_w": path_credit,
+      "rapid_path_w": path_credit, "lock_owns": bool(lock_owns),
     }
     desired = unified_follow_desired(gap, v_ego, self._v_f, a_eff, t_follow, **law_kw)
     # Slow non-braking close: feed the low-passed gap and closing speed.
@@ -1200,7 +1216,7 @@ class UnifiedLeadController:
       cross_kw["leave_w"] = 0.0
       desired = unified_follow_desired(gap, v_ego, v_law, a_eff, t_follow, **cross_kw)
     if resume_w > 0.0:
-      free = lead_free_accel(float(v_ego), v_ceiling, a_map, v_curve_cap)
+      free = A_MAX_MS2 if lock_owns else lead_free_accel(float(v_ego), v_ceiling, a_map, v_curve_cap)
       desired = (1.0 - resume_w) * float(desired) + resume_w * free
     # Stop guard (Nov 17 13:14:54 CST, +1.08 m/s² toward a stopped car at
     # 70→55 m). When a stop is physically needed and the crosser is not
@@ -1220,7 +1236,7 @@ class UnifiedLeadController:
       # inside the window, and is capped by the lead-free limit. MAX,
       # curve, and map braking still apply through that limit. Pin the
       # blend source so a rising confidence cannot fade the brake back in.
-      free = lead_free_accel(float(v_ego), v_ceiling, a_map, v_curve_cap)
+      free = A_MAX_MS2 if lock_owns else lead_free_accel(float(v_ego), v_ceiling, a_map, v_curve_cap)
       desired = min(free, max(float(desired), 0.0))
       # Inside the follow window a pulling-away lead is not chased.
       # The existing trickle is the positive cap; a limit brake stays.
@@ -1250,7 +1266,7 @@ class UnifiedLeadController:
     # released through `desired` (leave_w above), toward the lead-free
     # command; a confidence drop would blend toward the command in force,
     # which is the lead's brake itself.
-    fade = _leave_fade(y_rel, curvature, gap, path_lat, leave_w)
+    fade = 0.0 if lock_owns else _leave_fade(y_rel, curvature, gap, path_lat, leave_w)
     on_path = 1.0 - _depart_fade(y_rel, curvature, gap, path_lat)
     target_conf = on_path * lead_quality(model_prob, radar)
     urgency = _smooth01((-a_kin - CONF_URGENT_LO_MS2) / CONF_URGENT_BAND_MS2)
@@ -1270,7 +1286,8 @@ class UnifiedLeadController:
     # floor (legacy seed after a gas override, a previous lead) is kept only
     # in proportion to trust × confidence. A new or remote lead cannot carry
     # it (Sep 28 11:07:22). MAX / map terms keep their own depth.
-    trust = lead_trust(gap, v_ego, self._v_f, y_rel, curvature, path_lat, model_prob, radar)
+    trust = (radar_trust(gap, v_ego, self._v_f) if lock_owns
+             else lead_trust(gap, v_ego, self._v_f, y_rel, curvature, path_lat, model_prob, radar))
     a_floor_lead = credited_rapid_lead(
       float(self._a_f), slack, max(0.0, -v_err), path_credit)
     floor = hard_decel_floor(gap, v_ego, self._v_f, a_floor_lead, t_follow)
@@ -1286,6 +1303,11 @@ class UnifiedLeadController:
     self.last_floor = float(floor)
     self._cutin_from = trust_bound(self._cutin_from, carry, carry_trust)
     target = ((1.0 - w) * self._cutin_from) + (w * desired)
+    if lock_owns:
+      # The locked radar target owns the command: no model-confidence blend
+      # back toward the command in force before it. The jerk limiter below
+      # still shapes the transition.
+      target = float(desired)
     if self._pullaway:
       # The held command is the blend. Confidence must not fade a lead
       # brake back in, and the handover later slews from this command.

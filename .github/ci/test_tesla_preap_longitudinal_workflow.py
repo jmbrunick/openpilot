@@ -73,6 +73,7 @@ def test_focused_tests_and_mutations_are_pinned():
     "openpilot/selfdrive/controls/tests/test_tesla_preap_following.py",
     "openpilot/selfdrive/controls/tests/test_gap_lock_gesture.py",
     "openpilot/selfdrive/controls/tests/test_gap_lock_latch.py",
+    "openpilot/selfdrive/controls/tests/test_gap_lock_authority.py",
     "openpilot/selfdrive/controls/tests/test_curve_preview.py",
     "openpilot/selfdrive/controls/tests/test_curve_follow.py",
     "openpilot/selfdrive/controls/tests/test_curve_follow_planner.py",

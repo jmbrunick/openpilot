@@ -61,6 +61,7 @@
     // Settings → NAP → Driving Mannerisms → Gap lock. Default Off.
     // Pedal mode: 2 s engage-stalk hold latches radar dRel (long may be paused).
     {"NAPGapLock", {PERSISTENT, BOOL, "0"}},
+    {"NAPGapLockAuthority", {PERSISTENT, BOOL, "1"}},
     // Gap lock stalk bump (gap_lock_bump.py). Not preferences.
     // Active: planner writes on lock on/off; card reads once per stalk gesture.
     // Bump: card writes seq*10+code per tip (1 closer, 2 farther, 3 full press).

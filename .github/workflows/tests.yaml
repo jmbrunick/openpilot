@@ -76,6 +76,7 @@ jobs:
           openpilot/selfdrive/controls/tests/test_crossing_stopped_guard.py \
           openpilot/selfdrive/controls/tests/test_gap_lock_gesture.py \
           openpilot/selfdrive/controls/tests/test_gap_lock_latch.py \
+          openpilot/selfdrive/controls/tests/test_gap_lock_authority.py \
           openpilot/selfdrive/controls/tests/test_unified_far_gap_gate.py \
           openpilot/selfdrive/controls/tests/test_unified_far_gap_catchup.py \
           openpilot/selfdrive/controls/tests/test_unified_lead_planner.py \

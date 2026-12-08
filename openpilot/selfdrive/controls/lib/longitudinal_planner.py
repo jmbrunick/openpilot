@@ -53,6 +53,7 @@ from openpilot.selfdrive.controls.lib.gap_lock import (
   stalk_follow_exit,
 )
 from openpilot.selfdrive.controls.lib.gap_lock_bump import GapLockBumpRouter, planner_gap_lock_step
+from openpilot.selfdrive.controls.lib.gap_lock_authority import GapLockAuthority, authority_param_enabled, hold_command
 from openpilot.selfdrive.controls.lib.lead_approach import (
   lead_approach_track_ok,
   lead_close_should_cap,
@@ -251,6 +252,9 @@ class LongitudinalPlanner:
     self._gap_lock = GapLockLatch()
     self._gap_bump = GapLockBumpRouter()
     self._gap_lock_enabled = False
+    self._gap_auth = GapLockAuthority()
+    self._gap_auth_enabled = True
+    self._gap_auth_last = None
     self._lead_leave = LeadLeavingEstimator()
     self.lead_leave_w = 0.0
     self._unified_v_cap_ms = 0.0
@@ -351,6 +355,7 @@ class LongitudinalPlanner:
       self._cf_mode = read_curve_follow_mode(self._params)
       self._sc_mode = read_sight_cap_mode(self._params)
       self._gap_lock_enabled = gap_lock_param_enabled(self._params)
+      self._gap_auth_enabled = authority_param_enabled(self._params)
       self._model_speed_on = model_speed_param_enabled(self._params)
       self._stop_gap_on = stop_gap_param_enabled(self._params)
 
@@ -1174,6 +1179,15 @@ class LongitudinalPlanner:
     # Lock and lead follow run first, then a post-hoc min() applies the
     # curve as a ceiling only (must not delay, soften, or fight the hold).
     override = self._gap_set_override(lead, live, held)
+    # Gap Lock authority (gap_lock_authority.py). OWN: the solid locked
+    # radar target owns longitudinal (no curve ceilings, no MAX, no model
+    # confidence / path terms). HOLD: target lost, hold current speed for
+    # the absent window; a lead in front may only brake it. OFF: unchanged.
+    auth = self._gap_auth.update(enabled=self._gap_auth_enabled, latch=self._gap_lock, lead=lead, live=live)
+    if auth.active:
+      override = auth.gap_m
+      v_cap = 0.0
+      curve_cap = None
     a_map = None
     if override is None and self._map_speed_mode in (MODE_CAP, MODE_FOLLOW):
       a_map = map_track_decel_ms2(
@@ -1183,7 +1197,7 @@ class LongitudinalPlanner:
     # Gap Lock is on and curve-follow does not own the bend.
     v_curve_cap = curve_cap if (override is not None and not cf_owns_curve) else None
     a_max_u = float(get_max_accel(v_ego))
-    if self._turn_a_max is not None:
+    if self._turn_a_max is not None and not auth.active:
       a_max_u = min(a_max_u, float(self._turn_a_max))
     # Lead weighting: lateral offset from the model's planned path (bends
     # stay on-path, adjacent lanes do not) and reading quality.
@@ -1198,12 +1212,19 @@ class LongitudinalPlanner:
       except Exception:
         path_lat = model_prob = radar = None
     existing = float(self.output_a_target)
-    seed = existing
+    # While the lock is in authority the command in force is its own last
+    # output, not the lead-free (MAX / curve) command.
+    seed_base = existing
+    if auth.active and self._gap_auth_last is not None:
+      seed_base = float(self._gap_auth_last)
+    seed = seed_base
     command = None
     # Path-ahead (curve) ceiling. It is an input to the controller's own
     # jerk-limited state, so the published follow command never winds up
     # above the bend, and leaving the bend is the controller's release.
     a_curve = float(self.curve_preview_a) if self.curve_preview_a < PREVIEW_FREE_A_MS2 else None
+    if auth.active:
+      a_curve = None
     if not self._unified_faulted:
       try:
         if gap is not None and not self._unified_following:
@@ -1217,15 +1238,16 @@ class LongitudinalPlanner:
             curvature=float(self._corner_curvature), path_lat=path_lat,
             leave_w=float(self.lead_leave_w), model_prob=model_prob, radar=radar,
             gap_set_override_m=override, v_curve_cap=v_curve_cap,
+            lock_owns=auth.owns,
           )
           wanted = min(wanted, a_max_u)
           if wanted >= 0.0:
-            seed = min(existing, max(wanted, 0.0))
+            seed = min(seed_base, max(wanted, 0.0))
           else:
             # The law wants a brake the lead-free command does not: start up to
             # SEED_BRAKE_STEP_MS2 firmer than it (a hard close must not wait on
             # the jerk-limited build-up), never past what the law itself asks.
-            seed = min(existing, max(wanted, min(existing, 0.0) - SEED_BRAKE_STEP_MS2))
+            seed = min(seed_base, max(wanted, min(seed_base, 0.0) - SEED_BRAKE_STEP_MS2))
         command = float(self._unified.step(
           dt=self.dt,
           present=gap is not None,
@@ -1252,6 +1274,7 @@ class LongitudinalPlanner:
           a_ceiling=a_curve,
           stop_gap_on=self._stop_gap_on,
           stop_hint=self._stop_gap_hint(sm, v_ego),
+          lock_owns=auth.owns,
         ))
       except Exception:
         self._note_unified_fault()
@@ -1261,13 +1284,14 @@ class LongitudinalPlanner:
       self._unified_following = False
       self._approach_trim.reset(0.0)
       self.approach_trim_a = 0.0
+      self._gap_auth_last = None
       return
     self._unified_following = gap is not None
     # Oct 23: closed-loop trim on accel the car carries over the command
     # (grade, pedal map) while approaching a lead. Bounded, slewed, <= 0.
     try:
       cs = sm["carState"]
-      trim_on = long_on and not bool(cs.gasPressed) and not bool(cs.brakePressed)
+      trim_on = long_on and not bool(cs.gasPressed) and not bool(cs.brakePressed) and not auth.holding
       self.approach_trim_a = float(self._approach_trim.update(
         a_ego=float(cs.aEgo), a_cmd=command, v_ego=v_ego, v_lead=v_lead,
         gap=gap, long_on=trim_on, a_floor=float(self.prev_accel_clip[0]),
@@ -1277,17 +1301,22 @@ class LongitudinalPlanner:
       self.approach_trim_a = 0.0
     command = command + self.approach_trim_a
     self.unified_a_target = command
-    if gap is None:
+    if auth.holding:
+      # Target lost: hold current speed. A lead in front may only brake it.
+      command = hold_command(command if gap is not None else None)
+    elif gap is None:
+      self._gap_auth_last = None
       return
     # Stop gap: while it owns a stop, the MPC's lead stop (6 m back) does not end
     # the approach early. FCW and force-decel still take the deeper command.
     force_decel = bool(sm["controlsState"].forceDecel)
-    sg_stop = self._unified.stop_gap_should_stop() if self._stop_gap_on else None
+    sg_stop = self._unified.stop_gap_should_stop() if (self._stop_gap_on and gap is not None) else None
     if sg_stop is not None and not self.fcw and not force_decel:
       self.output_should_stop = bool(sg_stop)
     if self.fcw or self.output_should_stop or force_decel:
       command = min(command, existing)
     self.output_a_target = float(command)
+    self._gap_auth_last = float(command) if auth.active else None
     # Curve is a ceiling only. A deeper lead / Gap Lock brake is kept;
     # a shallower follow command (including exit +a) is capped. It is not
     # folded into the follow law (a_map / v_curve_cap), which would delay

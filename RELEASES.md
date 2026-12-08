@@ -1,3 +1,9 @@
+NAP gap lock authority (2026-12-08)
+========================
+* Pre-AP, default On (`NAPGapLockAuthority`). While gap lock has a solid radar target (the latched track), the lock owns longitudinal: curve follow, the turn accel cap, the curve speed cap, MAX, and the model-confidence terms no longer pull it down. FCW, stop, hard-decel and closer cut-in safety still win.
+* Locked target lost (e.g. it changes lanes): hold current speed for up to 4 s (was a 2 s clear). Back inside 4 s resumes the lock; otherwise it clears. Brake, gas, or disengage still clear it at once.
+* Off switch: set `NAPGapLockAuthority` to 0 for the old behavior. No log.capnp change, no panda flash.
+
 NAP Vision Check (2026-12-04)
 
 * The old looking-path feature is back on comma's driver monitoring as **Vision Check** (`NAPVisionCheck`, default On, triple-tap NAP popup). While engaged it treats you as looking so distracted / look-away alerts do not escalate. Sleep detection stays as comma ships it, and sleep warnings still fire. A saved older-build preference is copied once at boot. False Alert Ignore stays removed.
