@@ -22,6 +22,7 @@ from openpilot.selfdrive.controls.lib.lane_change_target import (
 )
 from openpilot.selfdrive.controls.lib.lane_change_turn import is_lane_change_turn
 from openpilot.selfdrive.controls.lib.stalk_tip_turn import StalkTipTurn
+from openpilot.selfdrive.nap.lc_early_reversal.early_reversal import EarlyReversal
 
 LaneChangeState = log.LaneChangeState
 LaneChangeDirection = log.LaneChangeDirection
@@ -140,6 +141,8 @@ class DesireHelper:
     self._confirm_prev = False
     self._unclear_s = 0.0
     self._last_lane_width: float | None = None
+    # NAP lc_early_reversal: end a change the model refused right after it started.
+    self._early_reversal = EarlyReversal()
 
   @property
   def lane_lines_unclear(self) -> bool:
@@ -513,6 +516,7 @@ class DesireHelper:
       self.lane_change_timer += DT_MDL
 
     self.prev_one_blinker = one_blinker
+    self._early_reversal.step(self, carstate, lateral_active, engaged, model, offsets, torque_nm)
 
     self.desire = DESIRES[self.lane_change_direction][self.lane_change_state]
     if self.target is not None and (self.target_suspended or pulse_gap):

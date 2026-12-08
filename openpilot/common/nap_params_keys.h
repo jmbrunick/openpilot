@@ -150,6 +150,10 @@
     // NAP sharp-turn off-tracking guard (selfdrive/nap/sharp_turn_offtrack): delays turn-in by ~1.2 m of road in
     // sharp turns under 25 mph so the inside rear wheel clears the curb. Zero effect on highways. Default On.
     {"NAPSharpTurnOfftrack", {PERSISTENT, BOOL, "1"}},
+    // NAP lane-change early reversal (selfdrive/nap/lc_early_reversal): when the model turns its plan back
+    // toward the old lane in the first moments of a tipped change (car < 0.5 m over), end the change cleanly
+    // with a short "Lane change cancelled", and retry once 1.5 s later if the signal is still on. Default On.
+    {"NAPLaneChangeEarlyReversal", {PERSISTENT, BOOL, "1"}},
     // NAP cone_avoid (selfdrive/nap/cone_avoid): 0 Off, 1 Log-only, 2 Active. Default Log-only.
     {"NAPConeAvoid", {PERSISTENT, INT, "1"}},
     // Max lateral shift away from cones, m (clamped 0..2). Raise later as confidence grows.

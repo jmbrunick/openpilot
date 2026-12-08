@@ -12,6 +12,7 @@ from opendbc.car import ACCELERATION_DUE_TO_GRAVITY
 from opendbc.car.lateral import ISO_LATERAL_ACCEL
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.selfdrive.selfdrived.lane_change_alerts import install_lane_change_alerts
+from openpilot.selfdrive.nap.lc_early_reversal.alert import install_early_reversal_alert
 
 if TYPE_CHECKING:
   from opendbc.car.structs import car
@@ -26,6 +27,7 @@ PREAP_FINGERPRINT = "TESLA_MODEL_S_PREAP"
 # selfdrived imports this module: swap in the armed lane change prompts that
 # can say "Lane lines unclear" (see lane_change_alerts).
 install_lane_change_alerts()
+install_early_reversal_alert()  # NAP lc_early_reversal: "Lane change cancelled"
 
 # Stock comma: 2× ISO 11270 (6.0 m/s², ~0.61 g) and 2× planner accel clip
 # (4.0 / −7.0 m/s²). That is meant to catch a true emergency actuation, but

@@ -24,6 +24,7 @@ from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.selfdrive.selfdrived.events import Events, ET
 from openpilot.selfdrive.controls.lib.lat_low_visibility import PROLONGED_S as LOW_VIS_PROLONGED_S
 from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck, preap_not_in_drive_clears_mismatch
+from openpilot.selfdrive.nap.lc_early_reversal.alert import early_reversal_notice
 from openpilot.selfdrive.controls.lib.preap_driver_brake import (
   BrakeLongOverlap,
   brake_signal_disables,
@@ -548,6 +549,9 @@ class SelfdriveD:
           self.events.add(EventName.preLaneChangeRight)
     elif self.sm['modelV2'].meta.laneChangeState in (LaneChangeState.laneChangeStarting,
                                                     LaneChangeState.laneChangeFinishing):
+      self.events.add(EventName.laneChange)
+    elif early_reversal_notice(self.sm['modelV2'].meta):
+      # NAP lc_early_reversal: short "Lane change cancelled" after the model refused the change.
       self.events.add(EventName.laneChange)
 
     # While not in Drive (R/P/other): hold the 3X/OP mismatch latch clear
