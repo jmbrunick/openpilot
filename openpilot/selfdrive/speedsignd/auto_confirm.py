@@ -46,6 +46,8 @@ def match_source(p, md, lat: float | None, lon: float | None, bearing: float | N
     return None
   if int(p.way_id or 0) <= 0 or not (p.lat or p.lon) or float(p.conf) < MIN_CONF:
     return None
+  if getattr(p, "school", False) or getattr(p, "construction", False):
+    return None   # school never auto-confirms; construction is never persisted (NAP speed_sign_autoconfirm)
   if lat is None or lon is None or bearing is None:
     return None
   if _hdg_delta(float(bearing), float(p.heading)) > HEADING_DEG:
@@ -95,7 +97,7 @@ class AutoConfirm:
     ok = request(int(p.mph), rec, now, way_id=int(p.way_id), heading=float(p.heading), auto=src)
     # Same as a Yes: confirmed mph set, prompt + read plate closed (both screens clear).
     plate.confirmed_mph = p.mph
-    plate._close(p)
+    plate._close(p, f"auto_exact_{src}")
     self.count += 1
     self._log({"t": round(time.time(), 1), "mph": int(p.mph), "conf": round(float(p.conf), 3),  # noqa: TID251  wall clock row
                "source": src, "seq": int(p.seq), "way_id": int(p.way_id), "heading": round(float(p.heading), 1),
