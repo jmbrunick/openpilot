@@ -37,10 +37,21 @@ class Proposal:
   sign_lat: float | None = None
   sign_lon: float | None = None
   sign_range_m: float | None = None
+  # NAP speed_sign_autoconfirm (hook.proposal_fields): burst agreement + sign context.
+  reads: int = 0              # agreeing burst reads for this mph
+  agree_conf: float = 0.0     # lowest conf among those reads
+  conflict: bool = False      # another read on the track named a different mph
+  ctx_known: bool = False     # school / construction check ran on this track
+  school: bool = False        # SCHOOL panel seen: never auto-confirms
+  construction: bool = False  # orange block seen: never persisted
+  ctx_reads: int = 0
 
   def sign_fields(self) -> dict:
     return {k: v for k, v in (("sign_lat", self.sign_lat), ("sign_lon", self.sign_lon),
                               ("sign_range_m", self.sign_range_m)) if v is not None}
+
+
+_EXTRA_FIELDS = ("reads", "agree_conf", "conflict", "ctx_known", "school", "construction", "ctx_reads")
 
 
 def _sign_loc(sign: dict | None) -> tuple:
@@ -66,10 +77,11 @@ class PlateState:
     self.proposal: Proposal | None = None
     self.seq = 0
     self.answered_read_id = None
+    self.last_close: tuple = (None, None)   # (seq, yes|no|temp|timeout|auto_*) of the last closed prompt
 
   def propose(self, mph: int, conf: float, *, way_id: int = 0, heading: float | None = None,
               lat: float | None = None, lon: float | None = None, read_id=None,
-              now: float | None = None, sign: dict | None = None) -> Proposal | None:
+              now: float | None = None, sign: dict | None = None, extra: dict | None = None) -> Proposal | None:
     """Open the prompt for one read. mph, way, heading and location always come
     from the same read: a newer read replaces the prompt and its location
     together (new seq), so an answer to the old seq is rejected. Only a repeat
@@ -88,6 +100,9 @@ class PlateState:
                              float(lat or 0.0), float(lon or 0.0), read_id,
                              time.monotonic() if now is None else float(now),
                              *_sign_loc(sign))
+    for k, v in (extra or {}).items():
+      if k in _EXTRA_FIELDS:
+        setattr(self.proposal, k, v)
     return self.proposal
 
   def answer(self, raw) -> bool:
@@ -105,7 +120,7 @@ class PlateState:
       self.confirmed_mph = p.mph
     elif kind == "temp":
       self.temp_mph = p.mph
-    self._close(p)
+    self._close(p, kind)
     return True
 
   def expire(self, now: float | None = None) -> bool:
@@ -114,10 +129,11 @@ class PlateState:
     now = time.monotonic() if now is None else float(now)
     if p is None or now - p.t < PROMPT_TIMEOUT_S:
       return False
-    self._close(p)
+    self._close(p, "timeout")
     return True
 
-  def _close(self, p: Proposal) -> None:
+  def _close(self, p: Proposal, kind: str = "closed") -> None:
+    self.last_close = (p.seq, str(kind))
     self.answered_read_id = p.read_id
     self.proposal = None
     self.plate_mph, self.plate_conf = 0, 0.0

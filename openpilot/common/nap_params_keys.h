@@ -121,6 +121,17 @@
     {"NAPTeslaLimitPrimary", {PERSISTENT, BOOL, "1"}},
     // Auto-confirm a located sign read that matches raw OSM or the Tesla base limit. Default off.
     {"NAPSignAutoConfirm", {PERSISTENT, BOOL, "0"}},
+    // Tiered speed-sign auto-confirm (nap/speed_sign_autoconfirm). Default OFF: manual Yes/No stays until
+    // the thresholds are validated. Tier 1: conf >= High + 2 agreeing reads confirms on the sign alone.
+    // Tier 2: Low <= conf < High confirms only when raw OSM and the Tesla base limit are both known and equal,
+    // and the sign is within WindowMph (default 5, inclusive) mph of that agreed limit (Justin Dec 9 2026).
+    // School signs never auto-confirm. Construction (orange) signs are never saved to the map; with
+    // ConstructionTemp they apply as a this-drive Temp limit that never raises the current limit.
+    {"NAPSpeedSignAutoConfirm", {PERSISTENT, BOOL, "0"}},
+    {"NAPSpeedSignAutoConfirmHigh", {PERSISTENT, FLOAT, "0.95"}},
+    {"NAPSpeedSignAutoConfirmLow", {PERSISTENT, FLOAT, "0.85"}},
+    {"NAPSpeedSignAutoConfirmWindowMph", {PERSISTENT, INT, "5"}},
+    {"NAPSpeedSignConstructionTemp", {PERSISTENT, BOOL, "0"}},
     {"NAPSignReadDistM", {PERSISTENT, FLOAT, "40"}},  // speed sign read distance floor, 15-60 m
     {"NAPSpeedSignConfirmed", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},
     // PR #391 speed limit source selection. PreferOsm: global source toggle (On = OSM over Tesla; confirmed
@@ -208,6 +219,10 @@
     // daylight = smoothly brighter (up to 1.67x). Backlight and alerts unchanged.
     // Off = today's fixed silver.
     {"NAPMutedIconAutoBrightness", {PERSISTENT, BOOL, "1"}},
+    // Muted screen: when a speed-sign Yes/No prompt is open, show it centered on the muted screen with one
+    // large Confirm button (Confirm = Yes). No No/Temp buttons there; unanswered = the 20 s timeout, no action.
+    // Alerts take priority. Off = muted screen as today.
+    {"NAPMutedSignConfirm", {PERSISTENT, BOOL, "1"}},
     // Pre-AP model-speed blend (nap_model_speed.py) plus its inputs: stop
     // verification (stopverifyd), the stop-sign detector and the stop-sign
     // map (stopmapd), and the red-light / stop-sign alerts. Replaces the old
