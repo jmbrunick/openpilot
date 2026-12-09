@@ -36,6 +36,10 @@ class MutedRoadView:
     self._font_bold = None
     self._font_medium = None
     self._speed_right: float | None = None  # right edge of the left-center speed number
+    # NAP Muted Sign Confirm: centered speed-sign prompt with one large Confirm on the muted screen
+    from openpilot.selfdrive.nap.muted_sign_confirm.prompt import MutedSignConfirm
+    self._sign_confirm = MutedSignConfirm(param_source=self._muting)
+    self._sign_frame_drawn = False
     self._speed_size = 0
 
   @property
@@ -43,10 +47,18 @@ class MutedRoadView:
     return self._muting
 
   def on_tap(self, ui_state) -> bool:
-    """True when this tap only woke the screen and must not do anything else."""
+    """True when this tap only woke the screen and must not do anything else.
+
+    A press on the muted Confirm button is only a Confirm (answers the sign prompt as Yes): it does not wake
+    the screen and nothing else gets it.
+    """
+    if self._sign_frame_drawn and self._sign_confirm.on_tap():
+      return True
     return self._muting.on_tap(onroad=bool(ui_state.started))
 
   def consume_release(self) -> bool:
+    if self._sign_confirm.consume_release():
+      return True
     return self._muting.consume_release()
 
   def render(self, rect, hud_rect, alert_renderer, ui_state) -> bool:
@@ -55,6 +67,8 @@ class MutedRoadView:
     rect is the whole onroad view, hud_rect the area normal overlays use (alerts draw there).
     """
     if not self._muting.is_muted(onroad=bool(ui_state.started)):
+      self._sign_frame_drawn = False
+      self._sign_confirm.visible = False
       return False
 
     # Everything that is not on the allowed list is simply never drawn.
@@ -81,6 +95,18 @@ class MutedRoadView:
     rl.begin_scissor_mode(int(hud_rect.x), int(hud_rect.y), int(hud_rect.width), int(hud_rect.height))
     alert_renderer.render(hud_rect)
     rl.end_scissor_mode()
+
+    # NAP Muted Sign Confirm (param NAPMutedSignConfirm, default 1): centered prompt + one large Confirm.
+    # Drawn after the alert, and only when no alert is on screen (the alert has priority).
+    try:
+      sc = self._sign_confirm
+      sc._shown_last = sc.visible and self._sign_frame_drawn
+      if sc.update(ui_state, rect, alert_visible, self._scale):
+        from openpilot.selfdrive.nap.muted_sign_confirm.prompt import draw as _draw_sign_confirm
+        _draw_sign_confirm(sc, self, self._scale)
+    except Exception:
+      self._sign_confirm.visible = False
+    self._sign_frame_drawn = True
     return True
 
   def _measure(self, font, text: str, size: int):

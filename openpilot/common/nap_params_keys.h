@@ -218,6 +218,10 @@
     // daylight = smoothly brighter (up to 1.67x). Backlight and alerts unchanged.
     // Off = today's fixed silver.
     {"NAPMutedIconAutoBrightness", {PERSISTENT, BOOL, "1"}},
+    // Muted screen: when a speed-sign Yes/No prompt is open, show it centered on the muted screen with one
+    // large Confirm button (Confirm = Yes). No No/Temp buttons there; unanswered = the 20 s timeout, no action.
+    // Alerts take priority. Off = muted screen as today.
+    {"NAPMutedSignConfirm", {PERSISTENT, BOOL, "1"}},
     // Pre-AP model-speed blend (nap_model_speed.py) plus its inputs: stop
     // verification (stopverifyd), the stop-sign detector and the stop-sign
     // map (stopmapd), and the red-light / stop-sign alerts. Replaces the old
