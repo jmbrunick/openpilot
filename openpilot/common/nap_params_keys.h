@@ -123,7 +123,8 @@
     {"NAPSignAutoConfirm", {PERSISTENT, BOOL, "0"}},
     // Tiered speed-sign auto-confirm (nap/speed_sign_autoconfirm). Default OFF: manual Yes/No stays until
     // the thresholds are validated. Tier 1: conf >= High + 2 agreeing reads confirms on the sign alone.
-    // Tier 2: Low <= conf < High confirms only within WindowMph (default 5; Justin Dec 9 2026, was 15) mph of raw OSM or the Tesla base limit.
+    // Tier 2: Low <= conf < High confirms only when raw OSM and the Tesla base limit are both known and equal,
+    // and the sign is within WindowMph (default 5, inclusive) mph of that agreed limit (Justin Dec 9 2026).
     // School signs never auto-confirm. Construction (orange) signs are never saved to the map; with
     // ConstructionTemp they apply as a this-drive Temp limit that never raises the current limit.
     {"NAPSpeedSignAutoConfirm", {PERSISTENT, BOOL, "0"}},

@@ -76,8 +76,8 @@ def test_enabled_tier1_and_tier2_use_the_override_path(tmp_path):
   d = h.tick(pl, None, None, 101.0, request=rc.req, request_temp=rc.tmp)
   assert d.tier == 1 and rc.override[0][1]["auto"] == "sign" and pl.proposal is None and pl.confirmed_mph == 50
   pl = plate(conf=0.90)
-  assert h.tick(pl, md(osm=52), ahead(30), 101.0, request=rc.req) is None      # not past the sign yet
-  d = h.tick(pl, md(osm=52), ahead(100), 102.0, request=rc.req)
+  assert h.tick(pl, md(osm=52, tesla=52), ahead(30), 101.0, request=rc.req) is None      # not past the sign yet
+  d = h.tick(pl, md(osm=52, tesla=52), ahead(100), 102.0, request=rc.req)
   assert d.tier == 2 and rc.override[-1][1]["auto"] == "osm"
 
 
@@ -174,12 +174,25 @@ def test_window_param(tmp_path):
     assert h.window == expect, v
 
 
+def test_tier2_needs_both_maps_to_agree(tmp_path):
+  # Justin Dec 9 2026: one map alone, or OSM != Tesla, leaves the prompt to the driver.
+  h, rc = hook(tmp_path, NAPSpeedSignAutoConfirm=True), Recorder()
+  for m in (md(osm=50), md(tesla=50), md(osm=50, tesla=55), md(osm=55, tesla=50)):
+    pl = plate(mph=50, conf=0.90)
+    assert h.tick(pl, m, ahead(100), 101.0, request=rc.req) is None
+    assert pl.proposal is not None
+  assert rc.override == []
+  pl = plate(mph=50, conf=0.90)
+  d = h.tick(pl, md(osm=50, tesla=50), ahead(100), 102.0, request=rc.req)
+  assert d is not None and d.tier == 2 and len(rc.override) == 1
+
+
 def test_tier2_ten_off_blocked_at_5_allowed_at_15(tmp_path):
   h, rc = hook(tmp_path, NAPSpeedSignAutoConfirm=True), Recorder()
   pl = plate(mph=50, conf=0.90)
-  assert h.tick(pl, md(osm=60), ahead(100), 101.0, request=rc.req) is None
+  assert h.tick(pl, md(osm=60, tesla=60), ahead(100), 101.0, request=rc.req) is None
   assert pl.proposal is not None and rc.override == []
   h._param_t = -1e9
   h.refresh(FakeParams(NAPSpeedSignAutoConfirm=True, NAPSpeedSignAutoConfirmWindowMph=b"15"), 0.0)
-  d = h.tick(pl, md(osm=60), ahead(100), 102.0, request=rc.req)
+  d = h.tick(pl, md(osm=60, tesla=60), ahead(100), 102.0, request=rc.req)
   assert d is not None and d.tier == 2 and len(rc.override) == 1

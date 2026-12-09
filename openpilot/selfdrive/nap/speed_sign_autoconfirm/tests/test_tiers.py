@@ -38,63 +38,72 @@ def test_tier1_ignores_map_disagreement_and_position():
 
 def test_just_below_t_high_needs_the_map():
   assert d(prop(conf=0.9499), None).reason == "no_map"
-  r = d(prop(conf=0.9499), md(osm=50))
+  assert d(prop(conf=0.9499), md(osm=50)).action == T.MANUAL   # one map only: manual
+  r = d(prop(conf=0.9499), md(osm=50, tesla=50))
   assert (r.action, r.tier, r.source) == (T.CONFIRM, 2, "osm")
 
 
 def test_t_low_is_inclusive_and_below_is_manual():
-  assert d(prop(conf=0.85), md(osm=50)).tier == 2
+  assert d(prop(conf=0.85), md(osm=50, tesla=50)).tier == 2
   assert d(prop(conf=0.8499), md(osm=50)).action == T.MANUAL
   assert d(prop(conf=0.8499), md(osm=50)).reason == "low_conf"
 
 
 def test_tier_uses_the_weakest_agreeing_read():
   # top read 0.97 but the other agreeing read is 0.88 -> tier 2, not tier 1
-  r = d(prop(conf=0.97, agree=0.88), md(tesla=50))
-  assert (r.tier, r.source) == (2, "tesla")
+  r = d(prop(conf=0.97, agree=0.88), md(osm=50, tesla=50))
+  assert (r.tier, r.source) == (2, "osm")
 
 
-# ---- the tier-2 map window (default 5 mph, Justin Dec 9 2026; was 15)
-@pytest.mark.parametrize("osm,tesla,valid,expect", [
-  (55, 0, True, "osm"),        # OSM only, exactly 5 away -> ok (inclusive)
-  (56, 0, True, None),         # OSM only, 6 away
-  (0, 45, True, "tesla"),      # Tesla only, 5 away
-  (0, 44, True, None),         # Tesla only, 6 away
-  (0, 50, False, None),        # Tesla not debounced -> ignored; no OSM -> no map
-  (80, 45, True, "tesla"),     # both: OSM off by 30, Tesla within 5 -> ok
-  (45, 80, True, "osm"),       # both: OSM within 5
-  (60, 60, True, None),        # both off by 10 (would have passed the old 15 window)
-  (40, 40, True, None),        # both off by 10
-  (0, 0, True, None),          # neither
-])
-def test_five_mph_window_default(osm, tesla, valid, expect):
-  assert T.MAP_WINDOW_MPH == 5
-  r = d(prop(mph=50, conf=0.90), md(osm=osm, tesla=tesla, tesla_valid=valid))
-  if expect is None:
-    assert r.action == T.MANUAL
-    assert r.reason in ("map_disagrees", "no_map")
-  else:
-    assert (r.action, r.tier, r.source) == (T.CONFIRM, 2, expect)
+# ---- tier-2 map window: both maps must agree (Justin Dec 9 2026), 5 mph inclusive
+# cases required by Justin: maps agree + within 5 -> pass; maps agree + off by 10 -> manual;
+# maps disagree -> manual; one map missing -> manual
+def test_tier2_maps_agree_and_within_five_passes():
+  for sign, lim in ((50, 50), (50, 55), (55, 50), (30, 35), (65, 60)):
+    r = d(prop(mph=sign, conf=0.90), md(osm=lim, tesla=lim))
+    assert (r.action, r.tier, r.source) == (T.CONFIRM, 2, "osm"), (sign, lim)
 
 
-def test_explicit_window_param_widens_and_narrows():
-  # The window is a param: 15 restores the old behavior, 0 needs an exact match.
-  p = prop(mph=50, conf=0.90)
-  assert d(p, md(osm=60), window=5).action == T.MANUAL
-  assert d(p, md(osm=60), window=15).tier == 2
-  assert d(p, md(osm=65), window=15).tier == 2
-  assert d(p, md(osm=66), window=15).action == T.MANUAL
-  assert d(p, md(osm=50), window=0).tier == 2
-  assert d(p, md(osm=55), window=0).action == T.MANUAL
+def test_tier2_maps_agree_but_off_by_ten_is_manual():
+  for sign, lim in ((50, 60), (60, 50), (25, 35), (55, 65)):
+    r = d(prop(mph=sign, conf=0.90), md(osm=lim, tesla=lim))
+    assert (r.action, r.reason) == (T.MANUAL, "map_disagrees"), (sign, lim)
 
 
-def test_neither_map_is_no_map():
+def test_tier2_maps_disagree_is_manual_even_if_reading_matches_one():
+  for osm, tesla in ((50, 55), (55, 50), (50, 60), (80, 45), (45, 80)):
+    r = d(prop(mph=50, conf=0.90), md(osm=osm, tesla=tesla))
+    assert (r.action, r.reason) == (T.MANUAL, "maps_disagree"), (osm, tesla)
+
+
+def test_tier2_one_map_missing_is_manual_even_if_reading_matches_it():
+  for m in (md(osm=50), md(tesla=50), md(osm=55), md(tesla=45), md(osm=50, tesla=50, tesla_valid=False)):
+    r = d(prop(mph=50, conf=0.90), m)
+    assert (r.action, r.reason) == (T.MANUAL, "one_map_missing")
+
+
+def test_tier2_neither_map_is_no_map():
   assert d(prop(conf=0.90), md()).reason == "no_map"
+  assert d(prop(conf=0.90), None).reason == "no_map"
   assert d(prop(conf=0.90), md(tesla=50, tesla_valid=False)).reason == "no_map"
 
 
+def test_explicit_window_param_widens_and_narrows_around_the_agreed_limit():
+  p = prop(mph=50, conf=0.90)
+  both60 = md(osm=60, tesla=60)
+  assert d(p, both60, window=5).action == T.MANUAL
+  assert d(p, both60, window=15).tier == 2
+  assert d(p, md(osm=65, tesla=65), window=15).tier == 2
+  assert d(p, md(osm=66, tesla=66), window=15).action == T.MANUAL
+  assert d(p, md(osm=50, tesla=50), window=0).tier == 2
+  assert d(p, md(osm=55, tesla=55), window=0).action == T.MANUAL
+  # a wider window never lets one map alone, or disagreeing maps, through
+  assert d(p, md(osm=50), window=15).action == T.MANUAL
+  assert d(p, md(osm=50, tesla=55), window=15).action == T.MANUAL
+
+
 def test_tier2_waits_until_past_the_sign():
-  assert d(prop(conf=0.90), md(osm=50), past_sign=False).action == T.WAIT
+  assert d(prop(conf=0.90), md(osm=50, tesla=50), past_sign=False).action == T.WAIT
 
 
 # ---- gating
@@ -134,18 +143,5 @@ def test_construction_temp_never_raises_and_needs_a_known_limit():
 # ---- regular signs unchanged by the context flags
 def test_regular_sign_follows_tiers_exactly():
   assert d(prop(conf=0.96), None).tier == 1
-  assert d(prop(conf=0.90), md(osm=55)).tier == 2
-  assert d(prop(conf=0.90), md(osm=70)).action == T.MANUAL
-
-
-def test_window_inclusive_five_passes_ten_fails():
-  # Justin Dec 9 2026: limits change in 5 mph steps; a 5 mph difference passes, 10 does not.
-  for sign, lim in ((50, 55), (55, 50), (30, 35), (65, 60)):
-    r = d(prop(mph=sign, conf=0.90), md(osm=lim))
-    assert (r.action, r.tier) == (T.CONFIRM, 2), (sign, lim)
-    r = d(prop(mph=sign, conf=0.90), md(tesla=lim))
-    assert (r.action, r.tier) == (T.CONFIRM, 2), (sign, lim)
-  for sign, lim in ((50, 60), (60, 50), (25, 35), (55, 65)):
-    assert d(prop(mph=sign, conf=0.90), md(osm=lim)).action == T.MANUAL, (sign, lim)
-    assert d(prop(mph=sign, conf=0.90), md(tesla=lim)).action == T.MANUAL, (sign, lim)
-    assert d(prop(mph=sign, conf=0.90), md(osm=lim, tesla=lim)).reason == "map_disagrees"
+  assert d(prop(conf=0.90), md(osm=55, tesla=55)).tier == 2
+  assert d(prop(conf=0.90), md(osm=70, tesla=70)).action == T.MANUAL
