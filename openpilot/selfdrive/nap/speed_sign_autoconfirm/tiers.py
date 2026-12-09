@@ -9,8 +9,10 @@ until the thresholds are validated on ev-alpha drive data.
   tier 1        conf >= T_high, >= 2 agreeing reads, no conflicting read, context known:
                 confirm on the sign alone (no OSM / Tesla cross-check)
   tier 2        T_low <= conf < T_high, >= 2 agreeing reads, no conflict, context known,
-                car past the sign: confirm only when the sign is within 15 mph
-                (inclusive) of raw OSM or the debounced Tesla base limit
+                car past the sign: confirm only when raw OSM and the debounced Tesla base
+                limit are both known and EQUAL, and the sign is within 5 mph (inclusive,
+                either direction) of that agreed limit. One map missing, or the two maps
+                disagreeing: manual (Justin Dec 9 2026, replaces "within 5 of either map")
   else          manual
 
 Defaults from the Dec 8 offline analysis (docs-nap/speed-sign-autoconfirm.md):
@@ -37,7 +39,7 @@ class Decision:
   action: str          # manual | confirm | temp | wait
   tier: int = 0        # 1 / 2 for confirm, 0 otherwise
   reason: str = ""
-  source: str = ""     # "sign" (tier 1), "osm" / "tesla" (tier 2), "temp"
+  source: str = ""     # "sign" (tier 1), "osm" (tier 2: both maps agree), "temp"
 
 
 def map_limits(md) -> tuple[int | None, int | None, int | None]:
@@ -63,12 +65,18 @@ def map_limits(md) -> tuple[int | None, int | None, int | None]:
 
 
 def within_window(mph: int, osm: int | None, tesla: int | None, window: int = MAP_WINDOW_MPH) -> str:
-  """'osm' / 'tesla' when either limit is within `window` mph (inclusive), else ''."""
-  if osm is not None and abs(int(mph) - osm) <= window:
-    return "osm"
-  if tesla is not None and abs(int(mph) - tesla) <= window:
-    return "tesla"
-  return ""
+  """'osm' when raw OSM and the Tesla base are both known, equal, and the sign is within `window` mph
+  (inclusive, either direction) of that agreed limit; else ''.
+
+  Justin Dec 9 2026: tier 2 needs both maps to agree. "osm" is kept as the stored auto source because
+  mapd/speed_overrides.py only accepts auto in ("tesla", "osm", "sign")."""
+  if osm is None or tesla is None or int(osm) != int(tesla):
+    return ""
+  return "osm" if abs(int(mph) - int(osm)) <= window else ""
+
+
+def maps_agree(osm: int | None, tesla: int | None) -> bool:
+  return osm is not None and tesla is not None and int(osm) == int(tesla)
 
 
 def decide(p, md, *, t_high: float = T_HIGH, t_low: float = T_LOW, past_sign: bool = False,
@@ -111,6 +119,9 @@ def decide(p, md, *, t_high: float = T_HIGH, t_low: float = T_LOW, past_sign: bo
     return Decision(WAIT, reason="before_zone")
   if osm is None and tesla is None:
     return Decision(MANUAL, reason="no_map")
+  if not maps_agree(osm, tesla):
+    # Justin Dec 9 2026: one map missing, or the two maps disagree -> the driver decides.
+    return Decision(MANUAL, reason="one_map_missing" if (osm is None or tesla is None) else "maps_disagree")
   src = within_window(mph, osm, tesla, window)
   if not src:
     return Decision(MANUAL, reason="map_disagrees")

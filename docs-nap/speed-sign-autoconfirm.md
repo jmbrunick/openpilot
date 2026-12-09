@@ -10,7 +10,7 @@ speedsignd changes are the hook calls: `on_read` per read, `proposal_fields` on 
 | NAPSpeedSignAutoConfirm | BOOL 0 | tiered auto-confirm master switch |
 | NAPSpeedSignAutoConfirmHigh | FLOAT 0.95 | T_high: tier 1, confirms on the sign alone |
 | NAPSpeedSignAutoConfirmLow | FLOAT 0.85 | T_low: tier-2 floor (OSM / Tesla window) |
-| NAPSpeedSignAutoConfirmWindowMph | INT 5 | tier-2 window, inclusive: the sign must be within this many mph of raw OSM or the Tesla base (Justin Dec 9 2026: was 15) |
+| NAPSpeedSignAutoConfirmWindowMph | INT 5 | tier-2 window, inclusive, either direction: the sign must be within this many mph of the limit that raw OSM and the Tesla base **agree on** (both known and equal). Justin Dec 9 2026: was 15, and either map was enough |
 | NAPSpeedSignConstructionTemp | BOOL 0 | apply a solid construction read as a this-drive Temp limit |
 
 The existing `NAPSignAutoConfirm` (exact OSM / Tesla match) is unchanged, except that it now also skips school and construction reads.
@@ -24,8 +24,11 @@ The existing `NAPSignAutoConfirm` (exact OSM / Tesla match) is unchanged, except
 - Tier 1 and tier 2 both need >= 2 agreeing burst reads, no read naming another mph, and the context check having run.
   The confidence used is the **lowest** of the agreeing reads.
 - **Tier 1**: conf >= T_high confirms on the sign alone (no map check, no wait).
-- **Tier 2**: T_low <= conf < T_high, the car 60–400 m past the read on the same heading, and the sign within NAPSpeedSignAutoConfirmWindowMph
-  (default 5, inclusive: 5 passes, 10 fails) of raw OSM **or** the debounced Tesla base. With neither map known, it stays manual.
+- **Tier 2** (Justin Dec 9 2026, both-maps rule): T_low <= conf < T_high, the car 60–400 m past the read on the same heading,
+  raw OSM and the debounced Tesla base are **both known and equal to each other**, and the sign is within
+  NAPSpeedSignAutoConfirmWindowMph (default 5, inclusive, either direction: 5 passes, 10 fails) of that agreed limit.
+  If either map is missing, or the two maps disagree, the prompt stays manual.
+  The stored override source stays `sign_auto_osm` (mapd only accepts auto = tesla / osm / sign).
 
 ## Data log (always on, about 300 B per prompt, 8 MB cap)
 `/data/media/0/nap/speedsign_feedback/prompts.jsonl` gets one row per closed prompt with these fields:
@@ -88,3 +91,23 @@ are excluded (manual). "Eligible" = the remaining tier-2 passes.
 - **Coverage is thin:** only 41% of eligible test passes and 47% of val passes have an OSM or Tesla limit 3–20 s past the sign.
   raw OSM is logged as 0 in many segments. Many passes have no local qlog at all.
 - The 15 mph window result here differs slightly from the Dec 8 pass table because the school check now removes school passes.
+
+## Dec 9 2026: tier 2 needs OSM and Tesla to agree (both known, equal, sign within 5 mph)
+Justin's rule: tier 2 auto-confirms only when both maps have a limit, the two limits are equal, and the reading is
+within 5 mph of that agreed limit (inclusive, either way). Otherwise it falls back to the normal prompt.
+Replayed with the shipped `tiers.decide` on `pass_rows_ctx.json` (script `both_maps_replay.py`), tier-2 band only
+(2 agreeing reads, lowest agreeing conf 0.85–0.95, no conflicting read; school, construction and unknown-context passes
+are manual either way).
+
+| split | tier-2 rule | auto correct | auto WRONG |
+|---|---|---|---|
+| test | within 5 of either map (before) | 40 | 2 |
+| test | **both maps agree + within 5** | **24** | **1** |
+| val | within 5 of either map (before) | 59 | 1 |
+| val | **both maps agree + within 5** | **31** | **0** |
+
+- **Blocked wrong reads:** the test 50 read as 60 with OSM 55 / Tesla 60, and the val 55 read as 65 with OSM 50 / Tesla 60.
+- **Remaining wrong read (test, `1f9_27_0720`):** a real 50 sign read as 60, where OSM and Tesla both said 60.
+  Both maps were wrong the same way as the reader, so no map cross-check can catch it.
+- **Cost:** fewer correct reads auto-confirm (test 40 → 24, val 59 → 31). The rest get the normal prompt.
+- Everything stays default OFF (`NAPSpeedSignAutoConfirm` 0) until the prompts.jsonl drive data validates it.

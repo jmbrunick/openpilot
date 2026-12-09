@@ -9,7 +9,7 @@ Params (all default off / data-derived; see tiers.py):
   NAPSpeedSignAutoConfirm        BOOL  0     tiered auto-confirm master switch
   NAPSpeedSignAutoConfirmHigh    FLOAT 0.95  T_high (tier 1, sign alone)
   NAPSpeedSignAutoConfirmLow     FLOAT 0.85  T_low  (tier 2 floor, map window)
-  NAPSpeedSignAutoConfirmWindowMph INT 5     tier-2 window: sign within this many mph of raw OSM / Tesla base
+  NAPSpeedSignAutoConfirmWindowMph INT 5     tier-2 window: sign within this many mph of the limit OSM and Tesla agree on (both known and equal)
   NAPSpeedSignConstructionTemp   BOOL  0     apply solid construction reads as Temp (never saved)
 
 Every prompt is logged on close (always, ~300 B per prompt, capped) to
