@@ -452,7 +452,7 @@ def parse_confirmed(raw) -> dict | None:
 
 
 # Auto-confirm sources (NAPSignAutoConfirm). The stored row says which map agreed.
-AUTO_SOURCES = ("tesla", "osm")
+AUTO_SOURCES = ("tesla", "osm", "sign")   # "sign": tiered tier-1 (NAPSpeedSignAutoConfirm, sign alone)
 MANUAL_SOURCE = "manual"   # driver-entered limit from the LIMIT-plate long-press popup
 
 

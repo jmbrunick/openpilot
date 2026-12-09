@@ -95,6 +95,8 @@ from openpilot.selfdrive.speedsignd import strip_geom
 from openpilot.selfdrive.speedsignd import sign_map
 from openpilot.selfdrive.speedsignd import confirm
 from openpilot.selfdrive.speedsignd.auto_confirm import AutoConfirm
+from openpilot.selfdrive.nap.speed_sign_autoconfirm import context as nap_sign_ctx
+from openpilot.selfdrive.nap.speed_sign_autoconfirm.hook import SpeedSignAutoConfirm
 from openpilot.selfdrive.speedsignd.nv12 import copy_nv12_detect_crop, copy_nv12_rect, subcrop_nv12
 from openpilot.selfdrive.speedsignd.paths import (
   OTHER_SIGNS_PARAM, PARAM_KEY, default_log_path, default_onnx_path, default_other_signs_path, default_proposer_path,
@@ -1609,6 +1611,7 @@ def main():
   sign_loc: dict | None = None
   plate = confirm.PlateState()
   auto_conf = AutoConfirm()   # NAPSignAutoConfirm, default off
+  ss_auto = SpeedSignAutoConfirm()   # NAPSpeedSignAutoConfirm (tiers) / NAPSpeedSignConstructionTemp, default off
   answer_t = 0.0
   exempt_next = 0.0
   # Proposer CPU seconds since the last reader sample. Subtracted from the
@@ -1820,6 +1823,7 @@ def main():
             tracker.update(diag.get("props") or [], float(diag.get("t_frame", now_mono)))
           read_tid = diag.get("read_tid")
           if reader_ran and read_tid is not None:
+            ss_auto.on_read(read_tid, diag.get("read_ctx"))
             for tr in tracker.tracks:
               if tr.tid == read_tid and tr.planned:
                 # v2.2: the HUD sees only a burst decision (2 agreeing reads,
@@ -1844,7 +1848,7 @@ def main():
                     heading=way_hdg if way_hdg is not None else meta.get("bearing"),
                     lat=meta.get("lat"), lon=meta.get("lon"),
                     read_id=("read", read_tid, float(diag.get("t_frame", now_mono))), now=now_mono,
-                    sign=placed,
+                    sign=placed, extra=ss_auto.proposal_fields(read_tid, tr.votes, int(top.mph)),
                   )
                   if pr is not None and diag.get("read_jpg_meta") is not None:
                     # pending.json is this prompt's read only (keyed by seq).
@@ -2240,6 +2244,7 @@ def main():
             written_r: list = []
             read_diag = None
             jpg = None
+            read_ctx = None
             reader_s = 0.0
             if cap_c is not None:
               t_r = time.monotonic()
@@ -2254,6 +2259,8 @@ def main():
                 others.on_read(cap_c, tid, stop_plan=stop_plan_job)
               if signs_r and not (engaged_now and stalled):
                 jpg = two_stage.crop_jpeg_bytes(cap_c)
+              read_ctx = nap_sign_ctx.read_context(
+                cap_c, cand.read_box(t_fr, v_job) if cand.planned else cand.box) if signs_r else None
               signs_r = [replace(s, track_id=tid) for s in signs_r]
             d = dict(read_diag or {})
             d.update(
@@ -2264,7 +2271,7 @@ def main():
                 cand.read_box(t_fr, v_job) if cand.planned else cand.box)],
               read_h=None if cand is None or cap_c is None else float(
                 (cand.read_box(t_fr, v_job) if cand.planned else cand.box)[3]),
-              read_tid=tid, read_diag=read_diag, read_jpg=jpg,
+              read_tid=tid, read_diag=read_diag, read_jpg=jpg, read_ctx=read_ctx,
               tracker_applied=1, reader_ran=cap_c is not None, reader_s=reader_s,
               read_jpg_meta=None if cap_c is None else {
                 "t": round(time.time(), 3),  # noqa: TID251  wall-clock log stamp
@@ -2364,6 +2371,13 @@ def main():
           cloudlog.info("speedsignd: auto-confirmed sign source=%s", src)
       except Exception:
         cloudlog.exception("speedsignd: auto-confirm failed")
+    try:
+      d_ss = ss_auto.tick(plate, sm["liveMapDataNAP"] if sm.valid.get("liveMapDataNAP", False) else None,
+                          (g_lat, g_lon, g_bearing) if g_ok else None, now_mono, params=others_params)
+      if d_ss is not None:
+        cloudlog.info("speedsignd: tiered auto-confirm %s tier=%d src=%s", d_ss.action, d_ss.tier, d_ss.source)
+    except Exception:
+      cloudlog.exception("speedsignd: tiered auto-confirm failed")
     _publish_live(
       pm, hold, signs, now_mono, messaging,
       detector.weights_missing(), detect_paused=sample.detect_paused, sign_loc=sign_loc,
