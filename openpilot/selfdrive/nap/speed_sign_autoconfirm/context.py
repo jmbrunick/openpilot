@@ -23,7 +23,7 @@ Construction (solid orange block: WORK ZONE / ROAD WORK plate, orange border or 
   side bands as much as the up band (and stay below S 140 / up 0.5 in the data), so the
   block + side-contrast rule rejects them.
 
-Tuned Dec 8 2026 on speedsign-train dataset_d11 (23.9k labelled boxes, 433 school boxes in
+Tuned Dec 8 2026 on speedsign-train dataset_d11 (23.9k labeled boxes, 433 school boxes in
 31 passes, 2 physical construction speed signs): see docs-nap/speed-sign-autoconfirm.md.
 """
 from __future__ import annotations
@@ -99,7 +99,7 @@ def _frac(sub, spec) -> float:
 
 
 def features(hsv: np.ndarray, box) -> dict:
-  """Colour fractions around box = (x, y, w, h) in hsv pixel coordinates."""
+  """Color fractions around box = (x, y, w, h) in hsv pixel coordinates."""
   x0, y0, bw, bh = (float(v) for v in box)
   x1, y1 = x0 + bw, y0 + bh
   up = _region(hsv, x0, y0 - 0.45 * bh, x1, y0 - 0.02 * bh)
