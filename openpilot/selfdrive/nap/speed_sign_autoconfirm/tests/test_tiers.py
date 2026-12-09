@@ -54,25 +54,38 @@ def test_tier_uses_the_weakest_agreeing_read():
   assert (r.tier, r.source) == (2, "tesla")
 
 
-# ---- the 15 mph rule
+# ---- the tier-2 map window (default 5 mph, Justin Dec 9 2026; was 15)
 @pytest.mark.parametrize("osm,tesla,valid,expect", [
-  (65, 0, True, "osm"),        # OSM only, exactly 15 away -> ok (inclusive)
-  (66, 0, True, None),         # OSM only, 16 away
-  (0, 35, True, "tesla"),      # Tesla only, 15 away
-  (0, 34, True, None),         # Tesla only, 16 away
+  (55, 0, True, "osm"),        # OSM only, exactly 5 away -> ok (inclusive)
+  (56, 0, True, None),         # OSM only, 6 away
+  (0, 45, True, "tesla"),      # Tesla only, 5 away
+  (0, 44, True, None),         # Tesla only, 6 away
   (0, 50, False, None),        # Tesla not debounced -> ignored; no OSM -> no map
-  (80, 45, True, "tesla"),     # both: OSM off by 30, Tesla within -> ok
-  (45, 80, True, "osm"),       # both: OSM within
-  (70, 70, True, None),        # both off by 20
+  (80, 45, True, "tesla"),     # both: OSM off by 30, Tesla within 5 -> ok
+  (45, 80, True, "osm"),       # both: OSM within 5
+  (60, 60, True, None),        # both off by 10 (would have passed the old 15 window)
+  (40, 40, True, None),        # both off by 10
   (0, 0, True, None),          # neither
 ])
-def test_fifteen_mph_window(osm, tesla, valid, expect):
+def test_five_mph_window_default(osm, tesla, valid, expect):
+  assert T.MAP_WINDOW_MPH == 5
   r = d(prop(mph=50, conf=0.90), md(osm=osm, tesla=tesla, tesla_valid=valid))
   if expect is None:
     assert r.action == T.MANUAL
     assert r.reason in ("map_disagrees", "no_map")
   else:
     assert (r.action, r.tier, r.source) == (T.CONFIRM, 2, expect)
+
+
+def test_explicit_window_param_widens_and_narrows():
+  # The window is a param: 15 restores the old behavior, 0 needs an exact match.
+  p = prop(mph=50, conf=0.90)
+  assert d(p, md(osm=60), window=5).action == T.MANUAL
+  assert d(p, md(osm=60), window=15).tier == 2
+  assert d(p, md(osm=65), window=15).tier == 2
+  assert d(p, md(osm=66), window=15).action == T.MANUAL
+  assert d(p, md(osm=50), window=0).tier == 2
+  assert d(p, md(osm=55), window=0).action == T.MANUAL
 
 
 def test_neither_map_is_no_map():
@@ -123,3 +136,16 @@ def test_regular_sign_follows_tiers_exactly():
   assert d(prop(conf=0.96), None).tier == 1
   assert d(prop(conf=0.90), md(osm=55)).tier == 2
   assert d(prop(conf=0.90), md(osm=70)).action == T.MANUAL
+
+
+def test_window_inclusive_five_passes_ten_fails():
+  # Justin Dec 9 2026: limits change in 5 mph steps; a 5 mph difference passes, 10 does not.
+  for sign, lim in ((50, 55), (55, 50), (30, 35), (65, 60)):
+    r = d(prop(mph=sign, conf=0.90), md(osm=lim))
+    assert (r.action, r.tier) == (T.CONFIRM, 2), (sign, lim)
+    r = d(prop(mph=sign, conf=0.90), md(tesla=lim))
+    assert (r.action, r.tier) == (T.CONFIRM, 2), (sign, lim)
+  for sign, lim in ((50, 60), (60, 50), (25, 35), (55, 65)):
+    assert d(prop(mph=sign, conf=0.90), md(osm=lim)).action == T.MANUAL, (sign, lim)
+    assert d(prop(mph=sign, conf=0.90), md(tesla=lim)).action == T.MANUAL, (sign, lim)
+    assert d(prop(mph=sign, conf=0.90), md(osm=lim, tesla=lim)).reason == "map_disagrees"

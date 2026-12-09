@@ -9,7 +9,8 @@ speedsignd changes are the hook calls: `on_read` per read, `proposal_fields` on 
 |---|---|---|
 | NAPSpeedSignAutoConfirm | BOOL 0 | tiered auto-confirm master switch |
 | NAPSpeedSignAutoConfirmHigh | FLOAT 0.95 | T_high: tier 1, confirms on the sign alone |
-| NAPSpeedSignAutoConfirmLow | FLOAT 0.85 | T_low: tier-2 floor (15 mph OSM / Tesla window) |
+| NAPSpeedSignAutoConfirmLow | FLOAT 0.85 | T_low: tier-2 floor (OSM / Tesla window) |
+| NAPSpeedSignAutoConfirmWindowMph | INT 5 | tier-2 window, inclusive: the sign must be within this many mph of raw OSM or the Tesla base (Justin Dec 9 2026: was 15) |
 | NAPSpeedSignConstructionTemp | BOOL 0 | apply a solid construction read as a this-drive Temp limit |
 
 The existing `NAPSignAutoConfirm` (exact OSM / Tesla match) is unchanged, except that it now also skips school and construction reads.
@@ -23,8 +24,8 @@ The existing `NAPSignAutoConfirm` (exact OSM / Tesla match) is unchanged, except
 - Tier 1 and tier 2 both need >= 2 agreeing burst reads, no read naming another mph, and the context check having run.
   The confidence used is the **lowest** of the agreeing reads.
 - **Tier 1**: conf >= T_high confirms on the sign alone (no map check, no wait).
-- **Tier 2**: T_low <= conf < T_high, the car 60–400 m past the read on the same heading, and the sign within 15 mph
-  (inclusive) of raw OSM **or** the debounced Tesla base. With neither map known, it stays manual.
+- **Tier 2**: T_low <= conf < T_high, the car 60–400 m past the read on the same heading, and the sign within NAPSpeedSignAutoConfirmWindowMph
+  (default 5, inclusive: 5 passes, 10 fails) of raw OSM **or** the debounced Tesla base. With neither map known, it stays manual.
 
 ## Data log (always on, about 300 B per prompt, 8 MB cap)
 `/data/media/0/nap/speedsign_feedback/prompts.jsonl` gets one row per closed prompt with these fields:
@@ -65,3 +66,25 @@ No threshold reaches near-zero false positives with useful recall. The v8 class 
 - School: 25 of 31 school passes found. 42 of 1,086 regular passes flagged school (3.9%; they just stay manual).
 - Construction: 2 of 2 construction speed signs found (17c WORK ZONE 55, 18a orange-plate 35). 0 of 1,086 regular passes flagged.
   The 1,086 include sunset, autumn-foliage, sodium-light and brake-light scenes.
+
+## Dec 9 2026: tier-2 window 5 mph vs 15 mph (inclusive)
+Map limits come from the `liveMapDataNAP` rows in the qlogs stored on the box (2800 segments). For each released sign pass,
+the map snapshot is taken 3–20 s after the first read, i.e. once the car is past the sign, matching the tier-2 gate.
+A pass counts as "with map" when raw OSM or the debounced Tesla base is known there.
+
+Tier-2 band = 2 agreeing reads, lowest agreeing conf 0.85–0.95, no conflicting read. School-flagged and construction passes
+are excluded (manual). "Eligible" = the remaining tier-2 passes.
+| split | eligible | with map | window | auto correct | auto WRONG | precision [95% low] | correct → manual | wrong blocked |
+|---|---|---|---|---|---|---|---|---|
+| test | 110 | 45 | 5 | 40 | 2 | 0.952 [0.842] | 3 / 43 | 0 / 2 |
+| test | 110 | 45 | 15 | 43 | 2 | 0.956 [0.852] | 0 / 43 | 0 / 2 |
+| val | 135 | 64 | 5 | 59 | 1 | 0.983 [0.911] | 4 / 63 | 0 / 1 |
+| val | 135 | 64 | 15 | 62 | 1 | 0.984 [0.915] | 1 / 63 | 0 / 1 |
+
+- **Wrong-digit reads blocked by 5 mph: 0.** Both test errors are 50 read as 60 where Tesla says 60 (OSM 55 and 60): the map agrees with the misread.
+  The val error is 55 read as 65 with Tesla 60 (5 away, inclusive). Two other wrong passes on test had no map limit, so they stay manual either way.
+- **Correct reads sent to manual by 5 mph:** 3 of 43 on test, 4 of 63 on val (at 15 mph: 0 and 1).
+  These are correct reads where both maps are 10–30 mph off (e.g. a 35 sign with OSM 25, a 40 sign with maps 55, a 30 sign with maps 60).
+- **Coverage is thin:** only 41% of eligible test passes and 47% of val passes have an OSM or Tesla limit 3–20 s past the sign.
+  raw OSM is logged as 0 in many segments. Many passes have no local qlog at all.
+- The 15 mph window result here differs slightly from the Dec 8 pass table because the school check now removes school passes.

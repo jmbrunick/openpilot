@@ -76,8 +76,8 @@ def test_enabled_tier1_and_tier2_use_the_override_path(tmp_path):
   d = h.tick(pl, None, None, 101.0, request=rc.req, request_temp=rc.tmp)
   assert d.tier == 1 and rc.override[0][1]["auto"] == "sign" and pl.proposal is None and pl.confirmed_mph == 50
   pl = plate(conf=0.90)
-  assert h.tick(pl, md(osm=60), ahead(30), 101.0, request=rc.req) is None      # not past the sign yet
-  d = h.tick(pl, md(osm=60), ahead(100), 102.0, request=rc.req)
+  assert h.tick(pl, md(osm=52), ahead(30), 101.0, request=rc.req) is None      # not past the sign yet
+  d = h.tick(pl, md(osm=52), ahead(100), 102.0, request=rc.req)
   assert d.tier == 2 and rc.override[-1][1]["auto"] == "osm"
 
 
@@ -161,3 +161,25 @@ def test_prompt_log_records_conf_and_driver_outcome(tmp_path):
   assert [(r["mph"], r["outcome"]) for r in rows] == [(50, "no"), (40, "timeout")]
   assert rows[0]["conf"] == 0.9 and rows[0]["osm"] == 50 and rows[0]["limit"] == 50
   assert rows[0]["decision"] == "before_zone" and rows[0]["enabled"] is False   # shadow decision, nothing applied
+
+
+def test_window_param(tmp_path):
+  from openpilot.selfdrive.nap.speed_sign_autoconfirm.hook import SpeedSignAutoConfirm
+  h = SpeedSignAutoConfirm(log_path=str(tmp_path / "p.jsonl"))
+  h.refresh(FakeParams(), 0.0)
+  assert h.window == 5
+  for v, expect in ((b"15", 15), (b"0", 0), (b"3", 3), (b"25", 5), (b"-1", 5), (b"x", 5)):
+    h._param_t = -1e9
+    h.refresh(FakeParams(NAPSpeedSignAutoConfirmWindowMph=v), 0.0)
+    assert h.window == expect, v
+
+
+def test_tier2_ten_off_blocked_at_5_allowed_at_15(tmp_path):
+  h, rc = hook(tmp_path, NAPSpeedSignAutoConfirm=True), Recorder()
+  pl = plate(mph=50, conf=0.90)
+  assert h.tick(pl, md(osm=60), ahead(100), 101.0, request=rc.req) is None
+  assert pl.proposal is not None and rc.override == []
+  h._param_t = -1e9
+  h.refresh(FakeParams(NAPSpeedSignAutoConfirm=True, NAPSpeedSignAutoConfirmWindowMph=b"15"), 0.0)
+  d = h.tick(pl, md(osm=60), ahead(100), 102.0, request=rc.req)
+  assert d is not None and d.tier == 2 and len(rc.override) == 1

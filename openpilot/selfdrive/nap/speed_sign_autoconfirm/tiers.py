@@ -23,7 +23,7 @@ from dataclasses import dataclass
 
 T_HIGH = 0.95
 T_LOW = 0.85
-MAP_WINDOW_MPH = 15
+MAP_WINDOW_MPH = 5    # Justin Dec 9 2026: tier-2 window tightened from 15 to 5 mph
 MIN_AGREE_READS = 2
 
 MANUAL = "manual"

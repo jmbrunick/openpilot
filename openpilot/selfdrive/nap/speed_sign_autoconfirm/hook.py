@@ -8,7 +8,8 @@ speedsignd calls, and nothing else:
 Params (all default off / data-derived; see tiers.py):
   NAPSpeedSignAutoConfirm        BOOL  0     tiered auto-confirm master switch
   NAPSpeedSignAutoConfirmHigh    FLOAT 0.95  T_high (tier 1, sign alone)
-  NAPSpeedSignAutoConfirmLow     FLOAT 0.85  T_low  (tier 2 floor, 15 mph map window)
+  NAPSpeedSignAutoConfirmLow     FLOAT 0.85  T_low  (tier 2 floor, map window)
+  NAPSpeedSignAutoConfirmWindowMph INT 5     tier-2 window: sign within this many mph of raw OSM / Tesla base
   NAPSpeedSignConstructionTemp   BOOL  0     apply solid construction reads as Temp (never saved)
 
 Every prompt is logged on close (always, ~300 B per prompt, capped) to
@@ -30,6 +31,7 @@ PARAM = "NAPSpeedSignAutoConfirm"
 PARAM_HIGH = "NAPSpeedSignAutoConfirmHigh"
 PARAM_LOW = "NAPSpeedSignAutoConfirmLow"
 PARAM_CONSTR = "NAPSpeedSignConstructionTemp"
+PARAM_WINDOW = "NAPSpeedSignAutoConfirmWindowMph"
 PARAM_PERIOD_S = 5.0
 HEADING_DEG = 60.0
 AFTER_READ_M = 60.0
@@ -72,6 +74,17 @@ def votes_summary(votes, mph: int) -> dict:
   return {"reads": len(agree), "agree_conf": round(min(agree), 4) if agree else 0.0, "conflict": other}
 
 
+def _int_param(params, key, default, lo, hi):
+  try:
+    v = params.get(key)
+    if v is None or v in (b"", ""):
+      return default
+    i = int(round(float(v)))
+    return i if lo <= i <= hi else default
+  except Exception:
+    return default
+
+
 def _float_param(params, key, default):
   try:
     v = params.get(key)
@@ -90,6 +103,7 @@ class SpeedSignAutoConfirm:
     self.construction_temp = False
     self.t_high = tiers.T_HIGH
     self.t_low = tiers.T_LOW
+    self.window = tiers.MAP_WINDOW_MPH
     self._param_t = -1e9
     self.log_path = log_path or LOG_PATH
     self._open: dict | None = None
@@ -119,6 +133,7 @@ class SpeedSignAutoConfirm:
     hi = _float_param(params, PARAM_HIGH, tiers.T_HIGH)
     lo = _float_param(params, PARAM_LOW, tiers.T_LOW)
     self.t_high, self.t_low = (hi, lo) if lo <= hi else (tiers.T_HIGH, tiers.T_LOW)
+    self.window = _int_param(params, PARAM_WINDOW, tiers.MAP_WINDOW_MPH, 0, 20)
 
   def tick(self, plate, md, gps, now: float, params=None, request=None, request_temp=None) -> tiers.Decision | None:
     """Observe (always) and, when enabled, act on the open prompt. Returns the decision applied, if any."""
@@ -131,7 +146,8 @@ class SpeedSignAutoConfirm:
     if p is None:
       return None
     d = tiers.decide(p, md, t_high=self.t_high, t_low=self.t_low, past_sign=past_sign(p, gps),
-                     construction_temp=self.construction_temp)
+                     construction_temp=self.construction_temp,
+                     window=self.window)
     if self._open is not None and self._open.get("seq") == int(p.seq):
       self._open["decision"] = d.reason
     if d.action == tiers.TEMP and self.construction_temp:
@@ -194,6 +210,7 @@ class SpeedSignAutoConfirm:
         "construction": bool(getattr(p, "construction", False)), "way_id": int(p.way_id or 0),
         "osm": osm, "tesla": tesla, "limit": cur, "enabled": self.enabled,
         "construction_temp": self.construction_temp, "t_high": self.t_high, "t_low": self.t_low,
+        "window": self.window,
         "decision": "",
       }
 
