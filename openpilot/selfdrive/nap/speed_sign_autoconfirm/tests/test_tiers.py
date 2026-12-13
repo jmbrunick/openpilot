@@ -247,3 +247,45 @@ def test_confirmed_override_mph_rounds_the_stored_limit():
   assert T.confirmed_override_mph(md(source="sign", limit=55, way=7), 7) == 55
   assert T.confirmed_override_mph(md(source="sign", limit=55, way=7), 0) is None
   assert T.confirmed_override_mph(None, 7) is None
+
+
+# ---- Dec 13 2026: NAPSpeedSignAutoConfirmNight (allow_night), default off
+def test_allow_night_default_keeps_night_and_unknown_manual():
+  for conf, m in ((0.97, None), (0.90, md(osm=50, tesla=50))):
+    for day in (False, None):
+      assert d(prop(conf=conf), m, daytime=day).action == T.MANUAL
+      assert d(prop(conf=conf), m, daytime=day, allow_night=False).action == T.MANUAL
+
+
+def test_allow_night_lets_both_tiers_confirm_at_night_and_unknown_light():
+  for day in (False, None):
+    r = d(prop(conf=0.97), None, daytime=day, allow_night=True)
+    assert (r.action, r.tier) == (T.CONFIRM, 1)
+    r = d(prop(conf=0.90), md(osm=50, tesla=50), daytime=day, allow_night=True)
+    assert (r.action, r.tier, r.source) == (T.CONFIRM, 2, "osm")
+    assert d(prop(conf=0.97), None, daytime=day, allow_night=True).reason == "tier1"
+
+
+def test_allow_night_keeps_every_other_gate():
+  for day in (False, None):
+    kw = {"daytime": day, "allow_night": True}
+    assert d(prop(mph=25, conf=0.99, school=True), md(osm=25, tesla=25), **kw).reason == "school"
+    assert d(prop(conf=0.99, digit=False), None, **kw).reason == "digit_disagrees"
+    assert d(prop(conf=0.90, digit=False), md(osm=50, tesla=50), **kw).reason == "digit_disagrees"
+    assert d(prop(conf=0.97), None, require_digit_agree=True, **kw).reason == "digit_missing"
+    assert d(prop(conf=0.90), md(osm=50, tesla=55), **kw).reason == "maps_disagree"
+    assert d(prop(conf=0.90), md(osm=50), **kw).reason == "one_map_missing"
+    assert d(prop(conf=0.90), None, **kw).reason == "no_map"
+    assert d(prop(conf=0.90), md(osm=60, tesla=60), **kw).reason == "map_disagrees"
+    assert d(prop(conf=0.90), md(osm=50, tesla=50), past_sign=False, **kw).action == T.WAIT
+    assert d(prop(conf=0.99, conflict=True), None, **kw).reason == "conflict"
+    assert d(prop(conf=0.99, reads=1), None, **kw).reason == "single_read"
+    assert d(prop(conf=0.80), None, **kw).reason == "low_conf"
+    assert d(prop(conf=0.99, ctx=False), None, **kw).reason == "no_context"
+    assert d(prop(mph=45, conf=0.99, construction=True), md(limit=55), **kw).reason == "construction"
+    assert d(prop(conf=0.97, digit=True), None, require_digit_agree=True, **kw).tier == 1
+
+
+def test_allow_night_does_not_change_daytime():
+  assert d(prop(conf=0.97), None, allow_night=True).tier == 1
+  assert d(prop(conf=0.90), md(osm=50, tesla=55), allow_night=True).reason == "maps_disagree"

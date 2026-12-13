@@ -13,7 +13,7 @@ until the thresholds are validated on ev-alpha drive data.
                 limit are both known and EQUAL, and the sign is within 5 mph (inclusive,
                 either direction) of that agreed limit. One map missing, or the two maps
                 disagreeing: manual (Justin Dec 9 2026, replaces "within 5 of either map")
-  daytime       tier 1 and tier 2 only run in daylight (Justin Dec 13 2026). Dusk, night or an unknown
+  daytime       tier 1 and tier 2 only run in daylight (Justin Dec 13 2026), unless allow_night. Dusk, night or an unknown
                 sun position (no GPS time) -> manual, reason "night" / "daytime_unknown". The sun check
                 is daylight.py (solar elevation >= 3 deg). Construction Temp is not gated by it.
   digit reader  digit_agree False (the digit reader ran and disagreed with v8) is ALWAYS manual,
@@ -112,10 +112,12 @@ def maps_agree(osm: int | None, tesla: int | None) -> bool:
 
 def decide(p, md, *, t_high: float = T_HIGH, t_low: float = T_LOW, past_sign: bool = False,
            construction_temp: bool = False, window: int = MAP_WINDOW_MPH,
-           daytime: bool | None = None, require_digit_agree: bool = False) -> Decision:
+           daytime: bool | None = None, require_digit_agree: bool = False,
+           allow_night: bool = False) -> Decision:
   """p: confirm.Proposal (mph, conf, reads, agree_conf, conflict, ctx_known, school, construction,
   digit_agree). daytime: True / False from daylight.is_daytime, None when unknown. It fails closed:
-  tier 1 and tier 2 need daytime is True."""
+  tier 1 and tier 2 need daytime is True, unless allow_night (NAPSpeedSignAutoConfirmNight, default off) is set.
+  allow_night only lifts the daylight block; school, construction, maps and digit-reader gates stay."""
   if p is None or int(getattr(p, "mph", 0) or 0) <= 0:
     return Decision(MANUAL, reason="no_prompt")
   mph = int(p.mph)
@@ -150,7 +152,7 @@ def decide(p, md, *, t_high: float = T_HIGH, t_low: float = T_LOW, past_sign: bo
     return Decision(MANUAL, reason="single_read")
   if conf < float(t_low):
     return Decision(MANUAL, reason="low_conf")
-  if daytime is not True:
+  if daytime is not True and not allow_night:
     return Decision(MANUAL, reason="night" if daytime is False else "daytime_unknown")
   if require_digit_agree and getattr(p, "digit_agree", None) is not True:
     return Decision(MANUAL, reason="digit_missing")

@@ -12,6 +12,7 @@ speedsignd changes are the hook calls: `on_read` per read, `proposal_fields` on 
 | NAPSpeedSignAutoConfirmLow | FLOAT 0.85 | T_low: tier-2 floor (OSM / Tesla window) |
 | NAPSpeedSignAutoConfirmWindowMph | INT 5 | tier-2 window, inclusive, either direction: the sign must be within this many mph of the limit that raw OSM and the Tesla base **agree on** (both known and equal). Justin Dec 9 2026: was 15, and either map was enough |
 | NAPSpeedSignConstructionTemp | BOOL 0 | apply a solid construction read as a this-drive Temp limit |
+| NAPSpeedSignAutoConfirmNight | BOOL 0 | allow tier 1 / 2 auto-confirm at night / unknown daylight too |
 
 The existing `NAPSignAutoConfirm` (exact OSM / Tesla match) is unchanged, except that it now also skips school and construction reads.
 
@@ -61,6 +62,15 @@ frame-brightness signal. The signal already on the device is the sun: `daylight.
 - A different mph, no confirmed override, a different way, or a school / construction sign still prompts normally.
 - Timing: the section starts at the sign, so a repeat sign usually closes a moment after the car passes it (or right away when the previous section had the same mph).
   The driver may see the prompt briefly before it closes.
+
+### Night toggle (Dec 13 2026 follow-up)
+`NAPSpeedSignAutoConfirmNight` (persistent BOOL, default 0) is added now so a later night rollout needs only the param, not a new build.
+- 0 (default): exactly the daytime-only behavior above. Dusk/night (sun < 3.0 deg) and unknown daylight stay manual.
+- 1: tier 1 / tier 2 may auto-confirm at night and when daylight is unknown too. Only the daylight block is lifted: the school block, construction Temp,
+  the both-maps-agree tier-2 rule, the 60-400 m gate, the digit-reader agreement gate and the already-confirmed skip stay in force.
+  It does nothing on its own: `NAPSpeedSignAutoConfirm` must also be on. Keep it 0 until night is validated (night is still ~5% wrong even with digit agreement).
+- Like the other tiered auto-confirm params it is param-only (no settings toggle). prompts.jsonl logs `allow_night` per prompt.
+- The param list lives in the compiled native params library, so this takes effect once the device rebuilds that library.
 
 ## Data log (always on, about 300 B per prompt, 8 MB cap)
 `/data/media/0/nap/speedsign_feedback/prompts.jsonl` gets one row per closed prompt with these fields:

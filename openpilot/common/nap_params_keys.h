@@ -132,6 +132,9 @@
     {"NAPSpeedSignAutoConfirmLow", {PERSISTENT, FLOAT, "0.85"}},
     {"NAPSpeedSignAutoConfirmWindowMph", {PERSISTENT, INT, "5"}},
     {"NAPSpeedSignConstructionTemp", {PERSISTENT, BOOL, "0"}},
+    // 0 (default): auto-confirm stays daytime-only; night / unknown daylight -> manual. 1: tier 1 / 2 may also
+    // auto-confirm at night (every other gate unchanged). Reserved for when night is validated; keep 0 for now.
+    {"NAPSpeedSignAutoConfirmNight", {PERSISTENT, BOOL, "0"}},
     {"NAPSignReadDistM", {PERSISTENT, FLOAT, "40"}},  // speed sign read distance floor, 15-60 m
     {"NAPSpeedSignConfirmed", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},
     // PR #391 speed limit source selection. PreferOsm: global source toggle (On = OSM over Tesla; confirmed

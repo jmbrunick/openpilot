@@ -19,6 +19,7 @@ Params (all default off / data-derived; see tiers.py):
   NAPSpeedSignAutoConfirmLow     FLOAT 0.85  T_low  (tier 2 floor, map window)
   NAPSpeedSignAutoConfirmWindowMph INT 5     tier-2 window: sign within this many mph of the limit OSM and Tesla agree on (both known and equal)
   NAPSpeedSignConstructionTemp   BOOL  0     apply solid construction reads as Temp (never saved)
+  NAPSpeedSignAutoConfirmNight   BOOL  0     allow tier 1 / 2 auto-confirm at night / unknown daylight too
 
 Every prompt is logged on close (always, ~300 B per prompt, capped) to
 speedsign_feedback/prompts.jsonl: mph, conf, agreeing reads, school / construction flags,
@@ -41,6 +42,7 @@ PARAM_HIGH = "NAPSpeedSignAutoConfirmHigh"
 PARAM_LOW = "NAPSpeedSignAutoConfirmLow"
 PARAM_CONSTR = "NAPSpeedSignConstructionTemp"
 PARAM_WINDOW = "NAPSpeedSignAutoConfirmWindowMph"
+PARAM_NIGHT = "NAPSpeedSignAutoConfirmNight"
 PARAM_PERIOD_S = 5.0
 HEADING_DEG = 60.0
 AFTER_READ_M = 60.0
@@ -127,6 +129,7 @@ class SpeedSignAutoConfirm:
     self.t_low = tiers.T_LOW
     self.window = tiers.MAP_WINDOW_MPH
     self.require_digit_agree = REQUIRE_DIGIT_AGREE
+    self.allow_night = False
     self._param_t = -1e9
     self.log_path = log_path or LOG_PATH
     self._open: dict | None = None
@@ -157,6 +160,10 @@ class SpeedSignAutoConfirm:
       self.construction_temp = bool(params.get_bool(PARAM_CONSTR))
     except Exception:
       self.construction_temp = False
+    try:
+      self.allow_night = bool(params.get_bool(PARAM_NIGHT))
+    except Exception:
+      self.allow_night = False
     hi = _float_param(params, PARAM_HIGH, tiers.T_HIGH)
     lo = _float_param(params, PARAM_LOW, tiers.T_LOW)
     self.t_high, self.t_low = (hi, lo) if lo <= hi else (tiers.T_HIGH, tiers.T_LOW)
@@ -178,7 +185,8 @@ class SpeedSignAutoConfirm:
     d = tiers.decide(p, md, t_high=self.t_high, t_low=self.t_low, past_sign=past_sign(p, gps),
                      construction_temp=self.construction_temp,
                      window=self.window, daytime=daylight.is_daytime(elev),
-                     require_digit_agree=self.require_digit_agree)
+                     require_digit_agree=self.require_digit_agree,
+                     allow_night=self.allow_night)
     if self._open is not None and self._open.get("seq") == int(p.seq):
       self._open["decision"] = d.reason
       self._open["sun_elev"] = None if elev is None else round(elev, 1)
@@ -260,6 +268,7 @@ class SpeedSignAutoConfirm:
         "window": self.window, "sun_elev": None, "require_digit": self.require_digit_agree,
         "digit_mph": int(getattr(p, "digit_mph", 0) or 0), "digit_conf": float(getattr(p, "digit_conf", 0.0) or 0.0),
         "digit_agree": getattr(p, "digit_agree", None),
+        "allow_night": self.allow_night,
         "decision": "",
       }
 

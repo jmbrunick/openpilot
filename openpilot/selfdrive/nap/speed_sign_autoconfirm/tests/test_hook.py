@@ -299,3 +299,61 @@ def test_default_policy_constants():
   from openpilot.selfdrive.nap.speed_sign_autoconfirm import hook as hk
   assert hk.REQUIRE_DIGIT_AGREE is False and SpeedSignAutoConfirm().require_digit_agree is False
   assert daylight.DAY_SUN_ELEV_MIN_DEG == 3.0
+
+
+# ---- night toggle
+def test_night_param_default_off_and_missing_param_is_off():
+  from openpilot.selfdrive.nap.speed_sign_autoconfirm.hook import PARAM_NIGHT
+  assert PARAM_NIGHT == "NAPSpeedSignAutoConfirmNight"
+  h = SpeedSignAutoConfirm(log_path="/dev/null")
+  h.refresh(FakeParams(), 0.0)
+  assert h.allow_night is False
+
+  class NoParam:
+    def get_bool(self, k):
+      if k == PARAM_NIGHT:
+        raise Exception("unknown param")
+      return False
+
+    def get(self, k):
+      return None
+  h.refresh(NoParam(), 10.0)
+  assert h.allow_night is False
+
+
+def test_night_param_allows_night_confirm_only_when_set(tmp_path):
+  on = {"NAPSpeedSignAutoConfirm": True, "NAPSpeedSignAutoConfirmNight": True}
+  h, rc = hook(tmp_path, **on), Recorder()
+  assert h.allow_night is True
+  for unix_ms in (NIGHT_MS, None):
+    pl = plate(conf=0.97)
+    d = tick(h, pl, None, None, 101.0, request=rc.req, unix_ms=unix_ms)
+    assert d.tier == 1 and pl.proposal is None
+    pl = plate(conf=0.90)
+    d = tick(h, pl, md(osm=52, tesla=52), ahead(100), 101.0, request=rc.req, unix_ms=unix_ms)
+    assert d.tier == 2 and pl.proposal is None
+  assert len(rc.override) == 4
+
+  # default off: same night / unknown-clock prompts stay for the driver
+  h2, rc2 = hook(tmp_path, NAPSpeedSignAutoConfirm=True), Recorder()
+  for unix_ms in (NIGHT_MS, None):
+    pl = plate(conf=0.97)
+    assert tick(h2, pl, None, None, 101.0, request=rc2.req, unix_ms=unix_ms) is None and pl.proposal is not None
+  assert rc2.override == []
+
+
+def test_night_param_still_honours_school_digit_and_maps(tmp_path):
+  h, rc = hook(tmp_path, NAPSpeedSignAutoConfirm=True, NAPSpeedSignAutoConfirmNight=True), Recorder()
+  for pl, m in ((plate(mph=25, conf=0.99, school=True), md(osm=25, tesla=25)),
+                (plate(conf=0.99, digit=False), None),
+                (plate(conf=0.90), md(osm=50, tesla=55))):
+    assert tick(h, pl, m, ahead(100), 101.0, request=rc.req, unix_ms=NIGHT_MS) is None
+    assert pl.proposal is not None
+  assert rc.override == []
+
+
+def test_night_param_alone_does_nothing(tmp_path):
+  h, rc = hook(tmp_path, NAPSpeedSignAutoConfirmNight=True), Recorder()   # master switch still off
+  pl = plate(conf=0.97)
+  assert tick(h, pl, None, None, 101.0, request=rc.req, unix_ms=NIGHT_MS) is None
+  assert pl.proposal is not None and rc.override == []
