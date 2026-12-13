@@ -109,6 +109,9 @@ NAP_SIGN_OTHERS = "NAPSignOthers"
 NAP_TESLA_LIMIT_ENABLE = "NAPTeslaLimitEnable"
 NAP_TESLA_LIMIT_PRIMARY = "NAPTeslaLimitPrimary"
 NAP_SIGN_AUTO_CONFIRM = "NAPSignAutoConfirm"
+NAP_SPEED_SIGN_AUTO_CONFIRM = "NAPSpeedSignAutoConfirm"
+NAP_SPEED_SIGN_AUTO_CONFIRM_NIGHT = "NAPSpeedSignAutoConfirmNight"
+NAP_SPEED_SIGN_CONSTRUCTION_TEMP = "NAPSpeedSignConstructionTemp"
 NAP_SPEED_LIMIT_PREFER_OSM = "NAPSpeedLimitPreferOsm"
 NAP_SPEED_LIMIT_OSM_FALLBACK = "NAPSpeedLimitOsmFallback"
 NAP_DRIVER_LAT_HANDOFF = "NAPDriverLatHandoff"
@@ -224,6 +227,28 @@ SIGN_AUTO_CONFIRM_DESCRIPTION = (
   + "(read on a known road, heading matches, confidence at least 85 percent), it is saved as if you tapped Yes "
   + "and the Yes/No prompt clears. A read that matches neither map still asks you. "
   + "The Tesla match needs Tesla Map Limit or Tesla Map Limit First On."
+)
+
+SPEED_SIGN_AUTO_CONFIRM_DESCRIPTION = (
+  "Default Off. When a speed sign is read with high confidence (at least 95 percent) on two matching reads, "
+  + "it is saved as if you tapped Yes, with no map check. Reads between 85 and 95 percent confirm only when "
+  + "the OSM and Tesla map limits are both known, equal, and within 5 mph of the sign. "
+  + "Daytime only: at dusk, at night, or when daylight is unknown, you get the normal Yes/No prompt. "
+  + "School signs never auto-confirm. Construction signs are never saved to the map. "
+  + "Separate from the older Auto-Confirm Signs (exact map match) toggle."
+)
+SPEED_SIGN_AUTO_CONFIRM_NIGHT_DESCRIPTION = (
+  "Default Off. Only matters when Auto-Confirm Speed Signs is On. "
+  + "Off: auto-confirm works in daylight only and goes back to the manual Yes/No prompt at night. "
+  + "On: auto-confirm may also run at night and when daylight is unknown. "
+  + "Every other check stays on (school signs, both maps agreeing, digit-reader agreement). "
+  + "Keep this Off until night reads are validated: night reads are still wrong about 5 percent of the time."
+)
+SPEED_SIGN_CONSTRUCTION_TEMP_DESCRIPTION = (
+  "Default Off. Orange construction speed signs are never saved to the map. "
+  + "When On, a solid construction sign read (two matching reads, at least 85 percent) is used as a "
+  + "temporary limit for this road on this drive only, and only when it is at or below the current limit, "
+  + "so it can never raise your speed. Otherwise the normal Yes/No prompt stays."
 )
 
 TESLA_LIMIT_PRIMARY_DESCRIPTION = (

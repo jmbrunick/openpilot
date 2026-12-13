@@ -69,7 +69,7 @@ frame-brightness signal. The signal already on the device is the sun: `daylight.
 - 1: tier 1 / tier 2 may auto-confirm at night and when daylight is unknown too. Only the daylight block is lifted: the school block, construction Temp,
   the both-maps-agree tier-2 rule, the 60-400 m gate, the digit-reader agreement gate and the already-confirmed skip stay in force.
   It does nothing on its own: `NAPSpeedSignAutoConfirm` must also be on. Keep it 0 until night is validated (night is still ~5% wrong even with digit agreement).
-- Like the other tiered auto-confirm params it is param-only (no settings toggle). prompts.jsonl logs `allow_night` per prompt.
+- It has a settings toggle: NAP settings > Speed Sign > Speed Sign Reader > "Auto-Confirm at Night" (see Sign Reader submenu below). prompts.jsonl logs `allow_night` per prompt.
 - The param list lives in the compiled native params library, so this takes effect once the device rebuilds that library.
 
 ## Data log (always on, about 300 B per prompt, 8 MB cap)
@@ -154,3 +154,14 @@ are manual either way).
   Both maps were wrong the same way as the reader, so no map cross-check can catch it.
 - **Cost:** fewer correct reads auto-confirm (test 40 → 24, val 59 → 31). The rest get the normal prompt.
 - Everything stays default OFF (`NAPSpeedSignAutoConfirm` 0) until the prompts.jsonl drive data validates it.
+
+## Sign Reader submenu (Dec 13 2026)
+The existing NAP settings submenu **NAP > Speed Sign > Speed Sign Reader** now has toggles for the PR #445 params
+(all default Off). Nothing was moved; the older sign-reader toggles were already in this submenu.
+| toggle | param |
+|---|---|
+| Auto-Confirm Speed Signs | NAPSpeedSignAutoConfirm |
+| Auto-Confirm at Night | NAPSpeedSignAutoConfirmNight |
+| Construction Sign Temp Limit | NAPSpeedSignConstructionTemp |
+
+The threshold params (High, Low, WindowMph) stay param-only.
