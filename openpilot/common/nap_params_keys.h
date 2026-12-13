@@ -112,6 +112,9 @@
     // no vCruise / HUD MAX, no osm.org. Process: speedsignd.
     {"NAPSpeedSignLog", {PERSISTENT, BOOL, "0"}},
     {"NAPSignOthers", {PERSISTENT, BOOL, "0"}},
+    // Shadow digit reader (nap/speed_sign_digit): CRNN reads the top YOLO hit and logs digit_mph / digit_agree.
+    // Default OFF. Log-only: never changes the plate, prompt or confirm. Weights /data/media/0/nap/digit_crnn.onnx.
+    {"NAPSignDigitReader", {PERSISTENT, BOOL, "0"}},
     // Tesla Pre-AP map limit (CAN 0x238 mux 3 / 0x2F8) into liveMapDataNAP + review flags. Default off.
     {"NAPTeslaLimitEnable", {PERSISTENT, BOOL, "0"}},
     // Tesla Map Limit First. Default ON. The Tesla base map limit (0x238 mux 3, held 3 s at conf >= 90)

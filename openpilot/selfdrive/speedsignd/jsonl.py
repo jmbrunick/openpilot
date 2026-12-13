@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 RECORD_KEYS = ("t", "lat", "lon", "bearing", "mph", "conf")
+OPTIONAL_KEYS = ("digit_mph", "digit_conf", "digit_agree", "fusion")
 
 # Skip a repeat of the same mph near the last write (even 1 Hz would spam).
 DEDUP_COOLDOWN_S = 8.0
@@ -27,6 +28,9 @@ def make_record(t: float, lat: float, lon: float, bearing: float | None, mph: in
 
 def record_line(record: dict[str, Any]) -> str:
   payload = {k: record[k] for k in RECORD_KEYS}
+  for k in OPTIONAL_KEYS:   # NAP digit reader (shadow); only when present, so old lines are unchanged
+    if k in record:
+      payload[k] = record[k]
   return json.dumps(payload, separators=(",", ":"), ensure_ascii=True) + "\n"
 
 

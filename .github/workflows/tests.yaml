@@ -122,6 +122,7 @@ jobs:
           openpilot/selfdrive/nap_stopsign/tests/test_stopsign.py \
           openpilot/selfdrive/nap_stopmap/tests/test_stopmap.py \
           openpilot/selfdrive/nap_stopmap/tests/test_regen_approach.py \
+          openpilot/selfdrive/nap/speed_sign_digit/tests/test_digit_reader.py \
           openpilot/selfdrive/controls/lib/tests/test_driver_lateral_handoff_early_yield.py \
           openpilot/selfdrive/controls/lib/tests/test_driver_lateral_handoff_wheel_resume.py \
           openpilot/selfdrive/controls/lib/tests/test_lat_yield_inference_guard.py \

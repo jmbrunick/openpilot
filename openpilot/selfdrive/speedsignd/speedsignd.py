@@ -100,6 +100,7 @@ from openpilot.selfdrive.speedsignd.paths import (
   OTHER_SIGNS_PARAM, PARAM_KEY, default_log_path, default_onnx_path, default_other_signs_path, default_proposer_path,
 )
 from openpilot.selfdrive.speedsignd import two_stage
+from openpilot.selfdrive.nap.speed_sign_digit import digit_reader as nap_digit   # NAPSignDigitReader, shadow, default off
 from openpilot.selfdrive.speedsignd.detect_types import SpeedSign
 from openpilot.selfdrive.speedsignd.yolo import REFINE_OVERRIDE_CONF, SIGN_LIKE_CONF
 
@@ -799,6 +800,14 @@ def read_others_param(params) -> bool:
     return False
 
 
+def read_digit_param(params) -> bool:
+  """NAPSignDigitReader (shadow digit reader). Missing / bad -> off."""
+  try:
+    return bool(params.get_bool(nap_digit.PARAM))
+  except Exception:
+    return False
+
+
 def read_plan_params(params) -> float:
   """NAPSignReadDistM clamped to 15-60 m; bad / missing -> default."""
   try:
@@ -991,6 +1000,7 @@ def process_frame(
   debounce: SignDebounce | None = None,
   nv12=None,
   write_jsonl: bool = True,
+  digit=None,
 ) -> tuple[list, list[dict]]:
   """Detect on every ROAD frame. JSONL only with a GNSS fix and a short line.
 
@@ -1000,6 +1010,8 @@ def process_frame(
   `write_jsonl` is false while engaged during a disk stall.
   """
   signs = [] if (y is None and rgb is None and nv12 is None) else detector.detect(y, rgb=rgb, nv12=nv12)
+  # NAP digit reader (shadow): top raw YOLO hit only; None when off. Logs only, never changes signs.
+  dfields = digit.read_top(nv12 if nv12 is not None else y, signs) if digit is not None else None
   hud_signs = signs
   jsonl_signs = signs
   if debounce is not None:
@@ -1010,6 +1022,7 @@ def process_frame(
   if gps_ok and write_jsonl:
     for sign in jsonl_signs:
       rec = make_record(now, lat, lon, bearing, sign.mph, sign.conf)
+      rec.update(nap_digit.jsonl_fields(dfields))
       if not jsonl_line_is_light(rec):
         continue
       if logger.write(rec):
@@ -1238,6 +1251,7 @@ def detect_if_allowed(
   debounce: SignDebounce | None = None,
   nv12=None,
   disk_stalled: bool = False,
+  digit=None,
 ) -> tuple[list, list[dict]]:
   """ONNX while engaged or manual. Skip the JSONL write if engaged and disk-stalled."""
   if not should_run_onnx_detect(controlling):
@@ -1245,7 +1259,7 @@ def detect_if_allowed(
   write_jsonl = not (bool(controlling) and bool(disk_stalled))
   return process_frame(
     y, lat, lon, bearing, gps_ok, detector, logger, now,
-    rgb=rgb, debounce=debounce, nv12=nv12, write_jsonl=write_jsonl,
+    rgb=rgb, debounce=debounce, nv12=nv12, write_jsonl=write_jsonl, digit=digit,
   )
 
 
@@ -1376,6 +1390,7 @@ def format_read_timing(
   threads: int = 1,
   backend: str = "",
   os_threads: int | None = None,
+  digit_ms: float | None = None,
 ) -> str:
   """One greppable line per finished read. `speedsignd timing`.
 
@@ -1397,6 +1412,7 @@ def format_read_timing(
     + f"engaged={int(bool(engaged))} "
     + f"backoff={int(bool(backoff))} "
     + f"reason={reason or 'pace'}"
+    + ("" if digit_ms is None else f" digit_ms={float(digit_ms):.1f}")
   )
 
 
@@ -1543,6 +1559,8 @@ def main():
   apply_plan_params(tracker, read_plan_params(others_params))
   others = other_signs_mod.OtherSigns(other_signs_mod.OnnxFamilyReader(default_other_signs_path()))
   others.set_enabled(read_others_param(others_params))
+  digit_rd = nap_digit.DigitReader()   # NAPSignDigitReader shadow digit reader, default off
+  digit_rd.set_enabled(read_digit_param(others_params))
   others_param_t = time.monotonic()
   others_pub_t = 0.0
   others_last_sent = None
@@ -1851,6 +1869,8 @@ def main():
                     pmeta = dict(meta, mph=int(top.mph), conf=round(float(top.conf), 3), seq=int(pr.seq),
                                  way_id=int(way_id or 0), **pr.sign_fields())
                     two_stage.write_pending(pmeta, diag.get("read_jpg"))
+                if released and pr is not None:
+                  digit_rd.on_prompt(pr, read_tid)   # NAP digit reader shadow: attrs + prompts.jsonl row, mph untouched
                 if released:
                   if placed is not None:
                     sign_seq += 1
@@ -1896,6 +1916,7 @@ def main():
               threads=threads,
               os_threads=os_threads,
               backend=detector.backend_name(),
+              digit_ms=(diag.get("digit") or {}).get("digit_ms") if two and isinstance(diag, dict) else None,
             ),
           )
         pressure = collect_host_pressure(sm)
@@ -2246,7 +2267,7 @@ def main():
               signs_r, written_r = detect_if_allowed(
                 cap_c.y, lat, lon, bearing, gps_ok, detector, logger, time.monotonic(),
                 controlling=engaged_now, rgb=None, debounce=debounce, nv12=cap_c,
-                disk_stalled=stalled,
+                disk_stalled=stalled, digit=digit_rd,
               )
               reader_s = time.monotonic() - t_r
               read_diag = detector.diag_dict()
@@ -2273,6 +2294,8 @@ def main():
                 "bearing": bearing if gps_ok else None, "gps_ok": bool(gps_ok),
               },
             )
+            d["digit"] = digit_rd.take_last()   # NAP digit reader (shadow); None when off / no YOLO hit
+            digit_rd.on_read(tid, d["digit"])
             return signs_r, written_r, d
 
           def _run(nv12=nv12, lat=lat, lon=lon, bearing=bearing, gps_ok=gps_ok,
@@ -2373,6 +2396,7 @@ def main():
       others_param_t = now_mono
       apply_plan_params(tracker, read_plan_params(others_params))
       others.set_enabled(read_others_param(others_params))
+      digit_rd.set_enabled(read_digit_param(others_params))
       others.prune(tr.tid for tr in tracker.tracks)
     snap = (others.state.enabled, others.state.track_id, others.state.family, others.state.reads,
             others.state.hud, others.state.confirmed)
