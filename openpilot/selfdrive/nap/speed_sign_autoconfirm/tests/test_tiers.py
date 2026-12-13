@@ -8,20 +8,25 @@ from openpilot.selfdrive.speedsignd.confirm import PlateState
 MPH_MS = 0.44704
 
 
-def prop(mph=50, conf=0.90, reads=2, agree=None, conflict=False, ctx=True, school=False, construction=False):
+def prop(mph=50, conf=0.90, reads=2, agree=None, conflict=False, ctx=True, school=False, construction=False,
+         digit=None):
   ps = PlateState()
-  return ps.propose(mph, conf, way_id=7, heading=90.0, lat=45.3, lon=-95.6, read_id=("r", 1), now=1.0, extra={
-    "reads": reads, "agree_conf": conf if agree is None else agree, "conflict": conflict,
-    "ctx_known": ctx, "school": school, "construction": construction})
+  extra = {"reads": reads, "agree_conf": conf if agree is None else agree, "conflict": conflict,
+           "ctx_known": ctx, "school": school, "construction": construction}
+  if digit is not None:
+    extra["digit_agree"] = digit
+  return ps.propose(mph, conf, way_id=7, heading=90.0, lat=45.3, lon=-95.6, read_id=("r", 1), now=1.0, extra=extra)
 
 
-def md(osm=0, tesla=0, tesla_valid=True, limit=None):
+def md(osm=0, tesla=0, tesla_valid=True, limit=None, source="osm", way=7, temp=False):
   return NS(osmRawMph=osm, teslaBaseMph=tesla, teslaValid=tesla_valid,
-            speedLimitValid=limit is not None, speedLimit=(limit or 0) * MPH_MS)
+            speedLimitValid=limit is not None, speedLimit=(limit or 0) * MPH_MS,
+            source=source, wayId=way, tempActive=temp)
 
 
 def d(p, m=None, **kw):
   kw.setdefault("past_sign", True)
+  kw.setdefault("daytime", True)    # decide() fails closed without it; the daylight tests pass it explicitly
   return T.decide(p, m, t_high=0.95, t_low=0.85, **kw)
 
 
@@ -145,3 +150,100 @@ def test_regular_sign_follows_tiers_exactly():
   assert d(prop(conf=0.96), None).tier == 1
   assert d(prop(conf=0.90), md(osm=55, tesla=55)).tier == 2
   assert d(prop(conf=0.90), md(osm=70, tesla=70)).action == T.MANUAL
+
+
+# ---- Dec 13 2026: daytime-only gate (tier 1 and tier 2)
+def test_night_or_unknown_light_is_manual_in_both_tiers():
+  for conf, m in ((0.97, None), (0.90, md(osm=50, tesla=50))):
+    day = d(prop(conf=conf), m)
+    assert day.action == T.CONFIRM
+    night = d(prop(conf=conf), m, daytime=False)
+    assert (night.action, night.reason) == (T.MANUAL, "night")
+    unknown = d(prop(conf=conf), m, daytime=None)
+    assert (unknown.action, unknown.reason) == (T.MANUAL, "daytime_unknown")
+
+
+def test_decide_fails_closed_without_a_daylight_answer():
+  r = T.decide(prop(conf=0.97), None, t_high=0.95, t_low=0.85)
+  assert (r.action, r.reason) == (T.MANUAL, "daytime_unknown")
+
+
+def test_night_does_not_wait_for_the_zone_and_low_conf_still_wins():
+  assert d(prop(conf=0.90), md(osm=50, tesla=50), past_sign=False, daytime=False).reason == "night"
+  assert d(prop(conf=0.90), md(osm=50, tesla=50), past_sign=False).action == T.WAIT       # day: waits
+  assert d(prop(conf=0.80), None, daytime=False).reason == "low_conf"
+
+
+def test_construction_temp_and_school_do_not_depend_on_daylight():
+  r = d(prop(mph=45, conf=0.99, construction=True), md(limit=55), construction_temp=True, daytime=False)
+  assert r.action == T.TEMP                                  # construction Temp is unchanged
+  assert d(prop(mph=25, conf=0.99, school=True), None, daytime=True).reason == "school"
+
+
+# ---- digit reader agreement
+def test_digit_disagree_always_manual():
+  for kw in ({}, {"require_digit_agree": True}, {"daytime": False}):
+    for p, m in ((prop(conf=0.99, digit=False), None), (prop(conf=0.90, digit=False), md(osm=50, tesla=50))):
+      r = d(p, m, **kw)
+      assert (r.action, r.reason) == (T.MANUAL, "digit_disagrees")
+  r = d(prop(mph=45, conf=0.99, construction=True, digit=False), md(limit=55), construction_temp=True)
+  assert (r.action, r.reason) == (T.MANUAL, "digit_disagrees")   # also blocks the construction Temp
+  r = d(prop(conf=0.99, digit=False), md(source="sign", limit=50, way=7))
+  assert r.reason == "digit_disagrees"                          # an unreliable read is not "already confirmed"
+
+
+def test_digit_agree_none_depends_on_require_digit_agree():
+  assert d(prop(conf=0.97), None).action == T.CONFIRM                              # default: no digit reader yet
+  r = d(prop(conf=0.97), None, require_digit_agree=True)
+  assert (r.action, r.reason) == (T.MANUAL, "digit_missing")
+  r = d(prop(conf=0.90), md(osm=50, tesla=50), require_digit_agree=True)
+  assert (r.action, r.reason) == (T.MANUAL, "digit_missing")
+
+
+def test_digit_agree_true_confirms_even_when_required():
+  assert d(prop(conf=0.97, digit=True), None, require_digit_agree=True).tier == 1
+  assert d(prop(conf=0.90, digit=True), md(osm=50, tesla=50), require_digit_agree=True).tier == 2
+  assert d(prop(conf=0.90, digit=True), md(osm=50, tesla=50), require_digit_agree=True, daytime=False).reason == "night"
+
+
+def test_proposal_carries_the_digit_fields():
+  ps = PlateState()
+  p = ps.propose(50, 0.9, way_id=7, heading=90.0, lat=45.3, lon=-95.6, read_id=("r", 1), now=1.0,
+                 extra={"digit_mph": 60, "digit_conf": 0.93, "digit_agree": False})
+  assert (p.digit_mph, p.digit_conf, p.digit_agree) == (60, 0.93, False)
+  q = PlateState().propose(50, 0.9, way_id=7, read_id=("r", 2), now=1.0)
+  assert (q.digit_mph, q.digit_conf, q.digit_agree) == (0, 0.0, None)
+
+
+# ---- already confirmed on this road: no prompt, day or night
+def test_already_confirmed_same_mph_same_way_skips_day_and_night():
+  m = md(source="sign", limit=50, way=7)
+  for kw in ({"daytime": True}, {"daytime": False}, {"daytime": None}):
+    for conf in (0.97, 0.90, 0.86):
+      r = d(prop(conf=conf), m, **kw)
+      assert (r.action, r.reason) == (T.SKIP, "already_confirmed")
+  assert d(prop(conf=0.90, reads=1), m).action == T.SKIP     # a weak read of a confirmed limit is harmless
+
+
+def test_already_confirmed_needs_the_same_mph_way_and_a_sign_source():
+  assert d(prop(mph=60, conf=0.97), md(source="sign", limit=50, way=7)).action == T.CONFIRM   # new limit: normal path
+  assert d(prop(mph=60, conf=0.97), md(source="sign", limit=50, way=7), daytime=False).reason == "night"   # prompts
+  assert d(prop(conf=0.97), md(source="sign", limit=50, way=8)).reason == "tier1"            # other road
+  for src in ("osm", "tesla", "temp", "osm_default", ""):
+    assert d(prop(conf=0.97), md(source=src, limit=50, way=7)).action == T.CONFIRM          # not a confirmation
+  assert d(prop(conf=0.97), md(source="sign", limit=None, way=7)).action == T.CONFIRM        # no valid limit
+  assert d(prop(conf=0.97), md(source="sign", limit=50, way=7, temp=True)).action == T.CONFIRM
+  assert d(prop(conf=0.97), None).action == T.CONFIRM
+
+
+def test_already_confirmed_never_applies_to_school_or_construction():
+  m = md(source="sign", limit=25, way=7)
+  assert d(prop(mph=25, conf=0.99, school=True), m).reason == "school"
+  r = d(prop(mph=25, conf=0.99, construction=True), m)
+  assert r.reason == "construction"
+
+
+def test_confirmed_override_mph_rounds_the_stored_limit():
+  assert T.confirmed_override_mph(md(source="sign", limit=55, way=7), 7) == 55
+  assert T.confirmed_override_mph(md(source="sign", limit=55, way=7), 0) is None
+  assert T.confirmed_override_mph(None, 7) is None

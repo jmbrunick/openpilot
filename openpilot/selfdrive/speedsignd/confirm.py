@@ -45,13 +45,18 @@ class Proposal:
   school: bool = False        # SCHOOL panel seen: never auto-confirms
   construction: bool = False  # orange block seen: never persisted
   ctx_reads: int = 0
+  # Digit reader (speed-sign-digit-reader branch): digit_agree False blocks auto-confirm, None = not run.
+  digit_mph: int = 0
+  digit_conf: float = 0.0
+  digit_agree: bool | None = None
 
   def sign_fields(self) -> dict:
     return {k: v for k, v in (("sign_lat", self.sign_lat), ("sign_lon", self.sign_lon),
                               ("sign_range_m", self.sign_range_m)) if v is not None}
 
 
-_EXTRA_FIELDS = ("reads", "agree_conf", "conflict", "ctx_known", "school", "construction", "ctx_reads")
+_EXTRA_FIELDS = ("reads", "agree_conf", "conflict", "ctx_known", "school", "construction", "ctx_reads",
+                 "digit_mph", "digit_conf", "digit_agree")
 
 
 def _sign_loc(sign: dict | None) -> tuple:
