@@ -7,6 +7,7 @@ from openpilot.selfdrive.nap.lc_fade_hold.fade_hold import FadeHold
 from openpilot.selfdrive.controls.lib.lane_change_nudge import (
   SOFT_YIELD_TRIGGER_NM,
   EmergencyYankTracker,
+  SOFT_CONFIRM_NM,
   SoftConfirmTracker,
   is_emergency_yank,
   tipped_lane_change_driver_release,
@@ -107,6 +108,13 @@ class DesireHelper:
     self.lane_change_ll_prob = 1.0
     self.keep_pulse_timer = 0.0
     self.prev_one_blinker = False
+    # comma #39549: only a wheel press that starts after steering engages counts as a nudge.
+    self.prev_steering_pressed = False
+    self.steering_pressed = False
+    # Same idea for NAP's lighter soft confirm, which works below steeringPressed:
+    # the same-direction light push must start (torque back under SOFT_CONFIRM_NM) after engaging.
+    self._prev_lat_active = False
+    self._soft_blocked_dir = 0
     self.desire = log.Desire.none
 
     self.arm_timer = 0.0
@@ -277,6 +285,17 @@ class DesireHelper:
     one_blinker = carstate.leftBlinker != carstate.rightBlinker
     below_lane_change_speed = v_ego < LANE_CHANGE_SPEED_MIN
 
+    # only count steering presses that start after engaging (comma #39549)
+    self.steering_pressed = lateral_active and carstate.steeringPressed and (self.steering_pressed or not self.prev_steering_pressed)
+    self.prev_steering_pressed = carstate.steeringPressed
+    if not lateral_active:
+      self._soft_blocked_dir = 0
+    elif not self._prev_lat_active:
+      # Steering just came on: a light same-direction push already held is not a new nudge.
+      t0 = _driver_torque_nm(carstate)
+      self._soft_blocked_dir = 1 if t0 >= SOFT_CONFIRM_NM else (2 if t0 <= -SOFT_CONFIRM_NM else 0)
+    self._prev_lat_active = bool(lateral_active)
+
     # Physical lever: IDLE=0, LEFT=1, RIGHT=2, SNA=3. No tip/latch bit —
     # a tip is LEFT/RIGHT then IDLE within STALK_TIP_HOLD_S; held longer
     # from idle is a driver turn. While ALC is armed/in progress, a
@@ -310,9 +329,12 @@ class DesireHelper:
     # Counted every frame so a spring-back never carries over.
     opposite_pull = self._opposite_pull_held(carstate, lc_dir)
     # Armed-only soft confirm: preLaneChange, >= 20 mph, same direction.
+    if self._soft_blocked_dir and (torque_nm if self._soft_blocked_dir == 1 else -torque_nm) < SOFT_CONFIRM_NM:
+      self._soft_blocked_dir = 0
     soft_confirm = self._soft_confirm.update(
       torque_nm=torque_nm, direction=lc_dir,
-      armed=(self.lane_change_state == LaneChangeState.preLaneChange and not below_lane_change_speed),
+      armed=(self.lane_change_state == LaneChangeState.preLaneChange and not below_lane_change_speed
+             and lc_dir != self._soft_blocked_dir),
       dt=DT_MDL)
     left_press = self._tip_turn.left_press
     right_press = self._tip_turn.right_press
@@ -421,7 +443,7 @@ class DesireHelper:
       # LaneChangeState.preLaneChange — wait for a wheel nudge. Tap alone
       # must not start the maneuver.
       elif self.lane_change_state == LaneChangeState.preLaneChange:
-        torque_applied = carstate.steeringPressed and \
+        torque_applied = self.steering_pressed and \
                          ((torque_nm > 0 and self.lane_change_direction == LaneChangeDirection.left) or
                           (torque_nm < 0 and self.lane_change_direction == LaneChangeDirection.right))
         # A lighter same-direction nudge held SOFT_CONFIRM_SUSTAIN_S also confirms.
