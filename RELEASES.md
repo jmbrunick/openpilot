@@ -350,7 +350,7 @@ NAP 2026-09-02
 ========================
 * Fix card crash on clean Comma install (Tesla radar DBC)
 
-Version 0.11.3 (2026-12-03)
+Version 1.0 (2026-12-15)
 ========================
 * Autospeed
   * On supported cars, openpilot will intelligently decide what speed to drive based on the scene, including:
