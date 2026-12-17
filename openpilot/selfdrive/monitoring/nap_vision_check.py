@@ -166,7 +166,13 @@ class VisionCheck:
         self._end_hold(redraw=False)
       return
 
+    # SL flagged: step aside so the stock engaged escalation runs unchanged.
+    sleep = bool(dm.distracted_types.get("sleep"))
+
     if self._holding:
+      if sleep:
+        self._end_hold(redraw=True)
+        return
       self._apply_looking_path(dm)
       self._hold_s += DT_DMON
       self._countdown_s = 0.0
@@ -177,6 +183,10 @@ class VisionCheck:
               (dm.awareness >= 1.0 - 1e-9 and self._hold_s + 1e-9 >= HOLD_MIN_S))
       if done:
         self._end_hold(redraw=True)
+      return
+
+    if sleep:
+      self._countdown_s = 0.0
       return
 
     if dm.awareness < 1.0:
