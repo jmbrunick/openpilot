@@ -24,6 +24,9 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   INSTALL_SPEED_SIGN_WEIGHTS_INSTRUCTIONS, PEDAL_CAN_BUS_VALUES,
   HIGH_LOW_BEAM_DESCRIPTION, HIGH_LOW_BEAM_LABELS, HIGH_LOW_BEAM_VALUES,
   NAP_SIGN_AUTO_CONFIRM,
+  NAP_SPEED_SIGN_AUTO_CONFIRM,
+  NAP_SPEED_SIGN_AUTO_CONFIRM_NIGHT,
+  NAP_SPEED_SIGN_CONSTRUCTION_TEMP,
   NAP_SIGN_OTHERS,
   NAP_SPEED_SIGN_LOG,
   NAP_TESLA_LIMIT_ENABLE,
@@ -36,6 +39,9 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   REFRESH_MAPS_INSTRUCTIONS,
   RESTORE_EPAS_INSTRUCTIONS,
   SIGN_AUTO_CONFIRM_DESCRIPTION,
+  SPEED_SIGN_AUTO_CONFIRM_DESCRIPTION,
+  SPEED_SIGN_AUTO_CONFIRM_NIGHT_DESCRIPTION,
+  SPEED_SIGN_CONSTRUCTION_TEMP_DESCRIPTION,
   SIGN_OTHERS_DESCRIPTION,
   SPEED_SIGN_LOG_DESCRIPTION,
   TESLA_LIMIT_DESCRIPTION,
@@ -145,7 +151,7 @@ class NAPLayout(Widget):
     self._speed_sign_btn = button_item(
       "Speed Sign Reader",
       "Open",
-      description="Speed Sign Logger, Speed Sign Weights, and Install weights.",
+      description="Speed Sign Logger, auto-confirm, Speed Sign Weights, and Install weights.",
       callback=self._open_speed_sign,
     )
     self._main_items.append(self._speed_sign_btn)
@@ -405,6 +411,28 @@ class NAPLayout(Widget):
       NAP_SIGN_AUTO_CONFIRM,
       "Auto-Confirm Signs",
       SIGN_AUTO_CONFIRM_DESCRIPTION,
+      dest=self._speed_sign_items,
+    )
+
+    # PR #445 tiered auto-confirm toggles (Auto-Confirm Speed Signs default On; night and construction default Off).
+    self._add_toggle(
+      NAP_SPEED_SIGN_AUTO_CONFIRM,
+      "Auto-Confirm Speed Signs",
+      SPEED_SIGN_AUTO_CONFIRM_DESCRIPTION,
+      dest=self._speed_sign_items,
+    )
+
+    self._add_toggle(
+      NAP_SPEED_SIGN_AUTO_CONFIRM_NIGHT,
+      "Auto-Confirm at Night",
+      SPEED_SIGN_AUTO_CONFIRM_NIGHT_DESCRIPTION,
+      dest=self._speed_sign_items,
+    )
+
+    self._add_toggle(
+      NAP_SPEED_SIGN_CONSTRUCTION_TEMP,
+      "Construction Sign Temp Limit",
+      SPEED_SIGN_CONSTRUCTION_TEMP_DESCRIPTION,
       dest=self._speed_sign_items,
     )
 
