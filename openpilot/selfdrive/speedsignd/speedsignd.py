@@ -96,7 +96,7 @@ from openpilot.selfdrive.speedsignd import sign_map
 from openpilot.selfdrive.speedsignd import confirm
 from openpilot.selfdrive.speedsignd.auto_confirm import AutoConfirm
 from openpilot.selfdrive.nap.speed_sign_autoconfirm import context as nap_sign_ctx
-from openpilot.selfdrive.nap.speed_sign_autoconfirm.hook import SpeedSignAutoConfirm
+from openpilot.selfdrive.nap.speed_sign_autoconfirm.hook import SpeedSignAutoConfirm, gps_unix_ms
 from openpilot.selfdrive.speedsignd.nv12 import copy_nv12_detect_crop, copy_nv12_rect, subcrop_nv12
 from openpilot.selfdrive.speedsignd.paths import (
   OTHER_SIGNS_PARAM, PARAM_KEY, default_log_path, default_onnx_path, default_other_signs_path, default_proposer_path,
@@ -1611,7 +1611,7 @@ def main():
   sign_loc: dict | None = None
   plate = confirm.PlateState()
   auto_conf = AutoConfirm()   # NAPSignAutoConfirm, default off
-  ss_auto = SpeedSignAutoConfirm()   # NAPSpeedSignAutoConfirm (tiers) / NAPSpeedSignConstructionTemp, default off
+  ss_auto = SpeedSignAutoConfirm()   # NAPSpeedSignAutoConfirm (tiers) / daytime default on; NAPSpeedSignConstructionTemp default off
   answer_t = 0.0
   exempt_next = 0.0
   # Proposer CPU seconds since the last reader sample. Subtracted from the
@@ -2373,9 +2373,10 @@ def main():
         cloudlog.exception("speedsignd: auto-confirm failed")
     try:
       d_ss = ss_auto.tick(plate, sm["liveMapDataNAP"] if sm.valid.get("liveMapDataNAP", False) else None,
-                          (g_lat, g_lon, g_bearing) if g_ok else None, now_mono, params=others_params)
+                          (g_lat, g_lon, g_bearing) if g_ok else None, now_mono, params=others_params,
+                          unix_ms=gps_unix_ms(sm, now_mono))
       if d_ss is not None:
-        cloudlog.info("speedsignd: tiered auto-confirm %s tier=%d src=%s", d_ss.action, d_ss.tier, d_ss.source)
+        cloudlog.info("speedsignd: tiered auto-confirm %s tier=%d src=%s reason=%s", d_ss.action, d_ss.tier, d_ss.source, d_ss.reason)
     except Exception:
       cloudlog.exception("speedsignd: tiered auto-confirm failed")
     _publish_live(

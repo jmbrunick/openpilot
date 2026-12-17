@@ -1,17 +1,18 @@
 # Speed-sign tiered auto-confirm, school and construction signs (ev-alpha)
 
-Status: **default OFF**. Manual Yes/No stays until the thresholds are validated on ev-alpha drive data.
+Status: **daytime auto-confirm default ON** (`NAPSpeedSignAutoConfirm` 1, Justin Dec 17 2026); **night auto-confirm default OFF** (`NAPSpeedSignAutoConfirmNight` 0).
 Module: `openpilot/selfdrive/nap/speed_sign_autoconfirm/` (tiers.py, context.py, hook.py). The only
 speedsignd changes are the hook calls: `on_read` per read, `proposal_fields` on a burst release, and `tick` per loop.
 
 ## Params
 | param | type / default | what |
 |---|---|---|
-| NAPSpeedSignAutoConfirm | BOOL 0 | tiered auto-confirm master switch |
+| NAPSpeedSignAutoConfirm | BOOL 1 | tiered auto-confirm master switch |
 | NAPSpeedSignAutoConfirmHigh | FLOAT 0.95 | T_high: tier 1, confirms on the sign alone |
 | NAPSpeedSignAutoConfirmLow | FLOAT 0.85 | T_low: tier-2 floor (OSM / Tesla window) |
 | NAPSpeedSignAutoConfirmWindowMph | INT 5 | tier-2 window, inclusive, either direction: the sign must be within this many mph of the limit that raw OSM and the Tesla base **agree on** (both known and equal). Justin Dec 9 2026: was 15, and either map was enough |
 | NAPSpeedSignConstructionTemp | BOOL 0 | apply a solid construction read as a this-drive Temp limit |
+| NAPSpeedSignAutoConfirmNight | BOOL 0 | allow tier 1 / 2 auto-confirm at night / unknown daylight too |
 
 The existing `NAPSignAutoConfirm` (exact OSM / Tesla match) is unchanged, except that it now also skips school and construction reads.
 
@@ -30,12 +31,54 @@ The existing `NAPSignAutoConfirm` (exact OSM / Tesla match) is unchanged, except
   If either map is missing, or the two maps disagree, the prompt stays manual.
   The stored override source stays `sign_auto_osm` (mapd only accepts auto = tesla / osm / sign).
 
+## Dec 13 2026: daytime-only, digit-reader agreement, no repeat prompts for a confirmed road
+Justin approved three additions (all still behind NAPSpeedSignAutoConfirm = 0). All logic is in the module; the only speedsignd
+change is passing the GPS clock to the existing tick call (one argument) and widening the hook import.
+
+**1. Daytime only (tier 1 and tier 2).** speedsignd only ever sees the sign crop (mostly sign face), never a whole frame, so it has no
+frame-brightness signal. The signal already on the device is the sun: `daylight.py` computes solar elevation with
+`controls/lib/lat_low_visibility.solar_position` (about 1 degree) from the GPS fix and GPS clock.
+- Daytime = sun at least **3.0 degrees above the horizon** (`DAY_SUN_ELEV_MIN_DEG`, inclusive). That leaves roughly the first and last
+  10-30 minutes of daylight manual. The offline night set (frame luma < 65) includes dusk, and civil twilight is at -6 degrees.
+- Night -> `MANUAL, reason=night`. No usable GPS clock (none yet, fix older than 10 s) or no position -> `MANUAL, reason=daytime_unknown`.
+  `tiers.decide` fails closed: without `daytime=True` there is no tier-1 / tier-2 confirm.
+- Construction Temp and the school block are unchanged and do not depend on daylight.
+- Not validated against real prompts yet: the sun elevation is logged on every prompt (`sun_elev`) so the 3-degree line can be checked.
+  The older NAPSignAutoConfirm exact-match path (separate param, off) has no daylight gate.
+
+**2. Digit-reader agreement.** Shared field names with the speed-sign-digit-reader branch: `Proposal.digit_mph`, `digit_conf`, `digit_agree`
+(passed through `PlateState.propose(extra=...)`; `hook.proposal_fields(..., digit={...})` fills them, `hook.digit_fields` computes agree@0.5: same mph and conf >= 0.5).
+- `digit_agree is False` (the digit reader ran and read something else) is **always** `MANUAL, reason=digit_disagrees`, in both tiers and for construction Temp.
+- `digit_agree is None` (no digit reader on this build) depends on `hook.REQUIRE_DIGIT_AGREE` / `decide(require_digit_agree=...)`:
+  **False (shipped default)**: not blocked, so this branch behaves as before apart from the daylight gate. **True**: `MANUAL, reason=digit_missing`.
+  Flip it to True when speed-sign-digit-reader lands, so every auto-confirm needs both readers.
+- Offline basis (Dec 13 label-clean re-score, unseen signs): daytime v8 + digit reader agree@0.5 = 0 wrong in 2,653 test+hold and 2,929 val frames; night is still ~5% wrong, which is why night stays manual.
+
+**3. No repeat prompt for a road that is already confirmed.** mapd already reports it: `liveMapDataNAP.source == "sign"` with a valid
+`speedLimit` means the car is inside a stored override section (a manual Yes or an earlier auto-confirm; Temp reports "temp" and does not count).
+- When that limit rounds to the read mph **and** `liveMapDataNAP.wayId` equals the way the sign was read on, `decide` returns `SKIP, reason=already_confirmed`.
+  The hook closes the prompt (last_close outcome `already_confirmed`, the same read is not asked again) and stores nothing, day or night.
+  It only acts while NAPSpeedSignAutoConfirm is on; with it off the shadow decision is still logged.
+- A different mph, no confirmed override, a different way, or a school / construction sign still prompts normally.
+- Timing: the section starts at the sign, so a repeat sign usually closes a moment after the car passes it (or right away when the previous section had the same mph).
+  The driver may see the prompt briefly before it closes.
+
+### Night toggle (Dec 13 2026 follow-up)
+`NAPSpeedSignAutoConfirmNight` (persistent BOOL, default 0) is added now so a later night rollout needs only the param, not a new build.
+- 0 (default): exactly the daytime-only behavior above. Dusk/night (sun < 3.0 deg) and unknown daylight stay manual.
+- 1: tier 1 / tier 2 may auto-confirm at night and when daylight is unknown too. Only the daylight block is lifted: the school block, construction Temp,
+  the both-maps-agree tier-2 rule, the 60-400 m gate, the digit-reader agreement gate and the already-confirmed skip stay in force.
+  It does nothing on its own: `NAPSpeedSignAutoConfirm` must also be on. Keep it 0 until night is validated (night is still ~5% wrong even with digit agreement).
+- It has a settings toggle: NAP settings > Speed Sign > Speed Sign Reader > "Auto-Confirm at Night" (see Sign Reader submenu below). prompts.jsonl logs `allow_night` per prompt.
+- The param list lives in the compiled native params library, so this takes effect once the device rebuilds that library.
+
 ## Data log (always on, about 300 B per prompt, 8 MB cap)
 `/data/media/0/nap/speedsign_feedback/prompts.jsonl` gets one row per closed prompt with these fields:
 - mph, conf, agree_conf, reads, conflict
 - school, construction, ctx_known
+- sun_elev (degrees), digit_mph, digit_conf, digit_agree, require_digit
 - osm, tesla, limit at the read
-- what the tiers would decide, and the outcome (yes / no / temp / timeout / replaced / auto_*)
+- what the tiers would decide, and the outcome (yes / no / temp / timeout / replaced / auto_* / already_confirmed)
 
 This is the validation set: driver Yes means correct, No means wrong.
 
@@ -111,3 +154,14 @@ are manual either way).
   Both maps were wrong the same way as the reader, so no map cross-check can catch it.
 - **Cost:** fewer correct reads auto-confirm (test 40 → 24, val 59 → 31). The rest get the normal prompt.
 - Everything stays default OFF (`NAPSpeedSignAutoConfirm` 0) until the prompts.jsonl drive data validates it.
+
+## Sign Reader submenu (Dec 13 2026)
+The existing NAP settings submenu **NAP > Speed Sign > Speed Sign Reader** now has toggles for the PR #445 params
+(Auto-Confirm Speed Signs default On since Dec 17 2026; Auto-Confirm at Night and Construction Sign Temp Limit default Off). Nothing was moved; the older sign-reader toggles were already in this submenu.
+| toggle | param |
+|---|---|
+| Auto-Confirm Speed Signs | NAPSpeedSignAutoConfirm |
+| Auto-Confirm at Night | NAPSpeedSignAutoConfirmNight |
+| Construction Sign Temp Limit | NAPSpeedSignConstructionTemp |
+
+The threshold params (High, Low, WindowMph) stay param-only.

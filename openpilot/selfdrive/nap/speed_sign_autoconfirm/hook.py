@@ -3,14 +3,23 @@
 speedsignd calls, and nothing else:
   hook.on_read(tid, ctx)                 each planned read (ctx from context.read_context)
   hook.proposal_fields(tid, votes, mph)  kwargs for PlateState.propose on a burst release
-  hook.tick(plate, md, gps, now, params) once per loop, after answers are polled
+  hook.tick(plate, md, gps, now, params, unix_ms=...) once per loop, after answers are polled
+  gps_unix_ms(sm, now)                   GPS clock for the daylight check (daylight.py)
 
-Params (all default off / data-derived; see tiers.py):
-  NAPSpeedSignAutoConfirm        BOOL  0     tiered auto-confirm master switch
+Decision gates added Dec 13 2026 (all inside tiers.decide; daytime auto-confirm default ON since Dec 17 2026; night default OFF):
+  daylight      tier 1 / tier 2 only when the sun is >= 3 deg up (daylight.py); else manual
+  digit reader  Proposal.digit_agree False -> manual always; REQUIRE_DIGIT_AGREE (False until the
+                speed-sign-digit-reader branch fills digit_mph / digit_conf / digit_agree) makes None manual too
+  already       the road already has a confirmed sign override at this mph (liveMapDataNAP source "sign")
+  confirmed     -> the prompt closes quietly, outcome "already_confirmed", nothing stored (only while enabled)
+
+Params (daytime master switch default on; others default off / data-derived; see tiers.py):
+  NAPSpeedSignAutoConfirm        BOOL  1     tiered auto-confirm master switch (daytime; default ON since Dec 17 2026)
   NAPSpeedSignAutoConfirmHigh    FLOAT 0.95  T_high (tier 1, sign alone)
   NAPSpeedSignAutoConfirmLow     FLOAT 0.85  T_low  (tier 2 floor, map window)
   NAPSpeedSignAutoConfirmWindowMph INT 5     tier-2 window: sign within this many mph of the limit OSM and Tesla agree on (both known and equal)
   NAPSpeedSignConstructionTemp   BOOL  0     apply solid construction reads as Temp (never saved)
+  NAPSpeedSignAutoConfirmNight   BOOL  0     allow tier 1 / 2 auto-confirm at night / unknown daylight too
 
 Every prompt is logged on close (always, ~300 B per prompt, capped) to
 speedsign_feedback/prompts.jsonl: mph, conf, agreeing reads, school / construction flags,
@@ -24,7 +33,8 @@ import math
 import os
 import time
 
-from openpilot.selfdrive.nap.speed_sign_autoconfirm import tiers
+from openpilot.selfdrive.nap.speed_sign_autoconfirm import daylight, tiers
+from openpilot.selfdrive.nap.speed_sign_autoconfirm.daylight import gps_unix_ms  # noqa: F401  (speedsignd calls it)
 from openpilot.selfdrive.nap.speed_sign_autoconfirm.context import ContextBook
 
 PARAM = "NAPSpeedSignAutoConfirm"
@@ -32,12 +42,26 @@ PARAM_HIGH = "NAPSpeedSignAutoConfirmHigh"
 PARAM_LOW = "NAPSpeedSignAutoConfirmLow"
 PARAM_CONSTR = "NAPSpeedSignConstructionTemp"
 PARAM_WINDOW = "NAPSpeedSignAutoConfirmWindowMph"
+PARAM_NIGHT = "NAPSpeedSignAutoConfirmNight"
 PARAM_PERIOD_S = 5.0
 HEADING_DEG = 60.0
 AFTER_READ_M = 60.0
 MAX_AFTER_READ_M = 400.0
 LOG_PATH = "/data/media/0/nap/speedsign_feedback/prompts.jsonl"
 LOG_MAX_BYTES = 8 * 1024 * 1024
+# False until speed-sign-digit-reader lands: digit_agree None (no digit reader) then does not block.
+# digit_agree False always blocks. Set True to require digit_agree True for every auto-confirm.
+REQUIRE_DIGIT_AGREE = False
+DIGIT_MIN_CONF = 0.5          # agree@0.5: the digit reader must read the same mph with conf >= 0.5
+
+
+def digit_fields(digit_mph, digit_conf, mph: int) -> dict:
+  """Proposal extra for one prompt from the digit reader's read; {} when it did not run (digit_mph None).
+  speed-sign-digit-reader may pass digit_agree itself instead; this is the shared convention."""
+  if digit_mph is None:
+    return {}
+  m, c = int(digit_mph or 0), float(digit_conf or 0.0)
+  return {"digit_mph": m, "digit_conf": round(c, 4), "digit_agree": bool(m == int(mph) and c >= DIGIT_MIN_CONF)}
 
 
 def _hav_m(lat1, lon1, lat2, lon2) -> float:
@@ -104,18 +128,24 @@ class SpeedSignAutoConfirm:
     self.t_high = tiers.T_HIGH
     self.t_low = tiers.T_LOW
     self.window = tiers.MAP_WINDOW_MPH
+    self.require_digit_agree = REQUIRE_DIGIT_AGREE
+    self.allow_night = False
     self._param_t = -1e9
     self.log_path = log_path or LOG_PATH
     self._open: dict | None = None
     self.count = 0
+    self.skipped = 0
 
   # ---- speedsignd hooks
   def on_read(self, tid, ctx) -> None:
     self.book.add(tid, ctx)
 
-  def proposal_fields(self, tid, votes, mph: int) -> dict:
+  def proposal_fields(self, tid, votes, mph: int, digit: dict | None = None) -> dict:
+    """digit: optional {digit_mph, digit_conf[, digit_agree]} from the digit reader."""
     out = dict(self.book.summary(tid))
     out.update(votes_summary(votes, mph))
+    if digit:
+      out.update(digit if "digit_agree" in digit else digit_fields(digit.get("digit_mph"), digit.get("digit_conf"), mph))
     return out
 
   def refresh(self, params, now: float) -> None:
@@ -130,13 +160,19 @@ class SpeedSignAutoConfirm:
       self.construction_temp = bool(params.get_bool(PARAM_CONSTR))
     except Exception:
       self.construction_temp = False
+    try:
+      self.allow_night = bool(params.get_bool(PARAM_NIGHT))
+    except Exception:
+      self.allow_night = False
     hi = _float_param(params, PARAM_HIGH, tiers.T_HIGH)
     lo = _float_param(params, PARAM_LOW, tiers.T_LOW)
     self.t_high, self.t_low = (hi, lo) if lo <= hi else (tiers.T_HIGH, tiers.T_LOW)
     self.window = _int_param(params, PARAM_WINDOW, tiers.MAP_WINDOW_MPH, 0, 20)
 
-  def tick(self, plate, md, gps, now: float, params=None, request=None, request_temp=None) -> tiers.Decision | None:
-    """Observe (always) and, when enabled, act on the open prompt. Returns the decision applied, if any."""
+  def tick(self, plate, md, gps, now: float, params=None, request=None, request_temp=None,
+           unix_ms: int | None = None) -> tiers.Decision | None:
+    """Observe (always) and, when enabled, act on the open prompt. Returns the decision applied, if any.
+    unix_ms: GPS clock (gps_unix_ms) for the daylight check; None -> daytime unknown -> manual."""
     if params is not None:
       self.refresh(params, now)
     if plate is None:
@@ -145,18 +181,37 @@ class SpeedSignAutoConfirm:
     p = plate.proposal
     if p is None:
       return None
+    elev = self._sun_elev(p, gps, unix_ms)
     d = tiers.decide(p, md, t_high=self.t_high, t_low=self.t_low, past_sign=past_sign(p, gps),
                      construction_temp=self.construction_temp,
-                     window=self.window)
+                     window=self.window, daytime=daylight.is_daytime(elev),
+                     require_digit_agree=self.require_digit_agree,
+                     allow_night=self.allow_night)
     if self._open is not None and self._open.get("seq") == int(p.seq):
       self._open["decision"] = d.reason
+      self._open["sun_elev"] = None if elev is None else round(elev, 1)
+    if d.action == tiers.SKIP and self.enabled:
+      return self._apply_skip(plate, p, d, now)
     if d.action == tiers.TEMP and self.construction_temp:
       return self._apply_temp(plate, p, d, request_temp)
     if d.action == tiers.CONFIRM and self.enabled:
       return self._apply_confirm(plate, p, d, now, request)
     return None
 
+  @staticmethod
+  def _sun_elev(p, gps, unix_ms) -> float | None:
+    """Solar elevation at the car (GPS fix, else where the sign was read); None when unknown."""
+    lat, lon = (gps[0], gps[1]) if gps is not None and gps[0] is not None and gps[1] is not None else (p.lat, p.lon)
+    return daylight.sun_elevation_deg(lat, lon, unix_ms)
+
   # ---- actions
+  def _apply_skip(self, plate, p, d, now):
+    # The road already carries this mph as a confirmed override: nothing to ask, nothing to store.
+    plate._close(p, "already_confirmed")
+    self.skipped += 1
+    self._observe(plate, None, now)
+    return d
+
   @staticmethod
   def _rec(p) -> dict:
     rec = {"lat": p.lat, "lon": p.lon, "bearing": p.heading}
@@ -210,7 +265,10 @@ class SpeedSignAutoConfirm:
         "construction": bool(getattr(p, "construction", False)), "way_id": int(p.way_id or 0),
         "osm": osm, "tesla": tesla, "limit": cur, "enabled": self.enabled,
         "construction_temp": self.construction_temp, "t_high": self.t_high, "t_low": self.t_low,
-        "window": self.window,
+        "window": self.window, "sun_elev": None, "require_digit": self.require_digit_agree,
+        "digit_mph": int(getattr(p, "digit_mph", 0) or 0), "digit_conf": float(getattr(p, "digit_conf", 0.0) or 0.0),
+        "digit_agree": getattr(p, "digit_agree", None),
+        "allow_night": self.allow_night,
         "decision": "",
       }
 

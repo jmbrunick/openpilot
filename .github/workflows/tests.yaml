@@ -122,6 +122,7 @@ jobs:
           openpilot/selfdrive/nap/speed_sign_autoconfirm/tests/test_tiers.py \
           openpilot/selfdrive/nap/speed_sign_autoconfirm/tests/test_context.py \
           openpilot/selfdrive/nap/speed_sign_autoconfirm/tests/test_hook.py \
+          openpilot/selfdrive/nap/speed_sign_autoconfirm/tests/test_daylight.py \
           openpilot/selfdrive/speedsignd/tests/test_auto_confirm.py \
           openpilot/selfdrive/speedsignd/tests/test_confirm.py \
           openpilot/selfdrive/nap_stopverify/tests/test_stopverify.py \
