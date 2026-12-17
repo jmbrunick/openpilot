@@ -1611,7 +1611,7 @@ def main():
   sign_loc: dict | None = None
   plate = confirm.PlateState()
   auto_conf = AutoConfirm()   # NAPSignAutoConfirm, default off
-  ss_auto = SpeedSignAutoConfirm()   # NAPSpeedSignAutoConfirm (tiers) / NAPSpeedSignConstructionTemp, default off
+  ss_auto = SpeedSignAutoConfirm()   # NAPSpeedSignAutoConfirm (tiers) / daytime default on; NAPSpeedSignConstructionTemp default off
   answer_t = 0.0
   exempt_next = 0.0
   # Proposer CPU seconds since the last reader sample. Subtracted from the

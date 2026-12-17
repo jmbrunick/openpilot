@@ -6,15 +6,15 @@ speedsignd calls, and nothing else:
   hook.tick(plate, md, gps, now, params, unix_ms=...) once per loop, after answers are polled
   gps_unix_ms(sm, now)                   GPS clock for the daylight check (daylight.py)
 
-Decision gates added Dec 13 2026 (all inside tiers.decide; defaults keep auto-confirm OFF):
+Decision gates added Dec 13 2026 (all inside tiers.decide; daytime auto-confirm default ON since Dec 17 2026; night default OFF):
   daylight      tier 1 / tier 2 only when the sun is >= 3 deg up (daylight.py); else manual
   digit reader  Proposal.digit_agree False -> manual always; REQUIRE_DIGIT_AGREE (False until the
                 speed-sign-digit-reader branch fills digit_mph / digit_conf / digit_agree) makes None manual too
   already       the road already has a confirmed sign override at this mph (liveMapDataNAP source "sign")
   confirmed     -> the prompt closes quietly, outcome "already_confirmed", nothing stored (only while enabled)
 
-Params (all default off / data-derived; see tiers.py):
-  NAPSpeedSignAutoConfirm        BOOL  0     tiered auto-confirm master switch
+Params (daytime master switch default on; others default off / data-derived; see tiers.py):
+  NAPSpeedSignAutoConfirm        BOOL  1     tiered auto-confirm master switch (daytime; default ON since Dec 17 2026)
   NAPSpeedSignAutoConfirmHigh    FLOAT 0.95  T_high (tier 1, sign alone)
   NAPSpeedSignAutoConfirmLow     FLOAT 0.85  T_low  (tier 2 floor, map window)
   NAPSpeedSignAutoConfirmWindowMph INT 5     tier-2 window: sign within this many mph of the limit OSM and Tesla agree on (both known and equal)

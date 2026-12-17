@@ -414,7 +414,7 @@ class NAPLayout(Widget):
       dest=self._speed_sign_items,
     )
 
-    # PR #445 tiered auto-confirm toggles (all default Off).
+    # PR #445 tiered auto-confirm toggles (Auto-Confirm Speed Signs default On; night and construction default Off).
     self._add_toggle(
       NAP_SPEED_SIGN_AUTO_CONFIRM,
       "Auto-Confirm Speed Signs",

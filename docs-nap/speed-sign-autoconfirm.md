@@ -1,13 +1,13 @@
 # Speed-sign tiered auto-confirm, school and construction signs (ev-alpha)
 
-Status: **default OFF**. Manual Yes/No stays until the thresholds are validated on ev-alpha drive data.
+Status: **daytime auto-confirm default ON** (`NAPSpeedSignAutoConfirm` 1, Justin Dec 17 2026); **night auto-confirm default OFF** (`NAPSpeedSignAutoConfirmNight` 0).
 Module: `openpilot/selfdrive/nap/speed_sign_autoconfirm/` (tiers.py, context.py, hook.py). The only
 speedsignd changes are the hook calls: `on_read` per read, `proposal_fields` on a burst release, and `tick` per loop.
 
 ## Params
 | param | type / default | what |
 |---|---|---|
-| NAPSpeedSignAutoConfirm | BOOL 0 | tiered auto-confirm master switch |
+| NAPSpeedSignAutoConfirm | BOOL 1 | tiered auto-confirm master switch |
 | NAPSpeedSignAutoConfirmHigh | FLOAT 0.95 | T_high: tier 1, confirms on the sign alone |
 | NAPSpeedSignAutoConfirmLow | FLOAT 0.85 | T_low: tier-2 floor (OSM / Tesla window) |
 | NAPSpeedSignAutoConfirmWindowMph | INT 5 | tier-2 window, inclusive, either direction: the sign must be within this many mph of the limit that raw OSM and the Tesla base **agree on** (both known and equal). Justin Dec 9 2026: was 15, and either map was enough |
@@ -157,7 +157,7 @@ are manual either way).
 
 ## Sign Reader submenu (Dec 13 2026)
 The existing NAP settings submenu **NAP > Speed Sign > Speed Sign Reader** now has toggles for the PR #445 params
-(all default Off). Nothing was moved; the older sign-reader toggles were already in this submenu.
+(Auto-Confirm Speed Signs default On since Dec 17 2026; Auto-Confirm at Night and Construction Sign Temp Limit default Off). Nothing was moved; the older sign-reader toggles were already in this submenu.
 | toggle | param |
 |---|---|
 | Auto-Confirm Speed Signs | NAPSpeedSignAutoConfirm |

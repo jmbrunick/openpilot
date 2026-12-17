@@ -230,7 +230,7 @@ SIGN_AUTO_CONFIRM_DESCRIPTION = (
 )
 
 SPEED_SIGN_AUTO_CONFIRM_DESCRIPTION = (
-  "Default Off. When a speed sign is read with high confidence (at least 95 percent) on two matching reads, "
+  "Default On. When a speed sign is read with high confidence (at least 95 percent) on two matching reads, "
   + "it is saved as if you tapped Yes, with no map check. Reads between 85 and 95 percent confirm only when "
   + "the OSM and Tesla map limits are both known, equal, and within 5 mph of the sign. "
   + "Daytime only: at dusk, at night, or when daylight is unknown, you get the normal Yes/No prompt. "

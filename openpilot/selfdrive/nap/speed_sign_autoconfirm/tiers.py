@@ -1,6 +1,6 @@
 """Tiered auto-confirm decision for one open speed-sign prompt. Pure; no I/O.
 
-Justin, Dec 8 2026. Manual confirmation stays the default (NAPSpeedSignAutoConfirm = 0)
+Justin, Dec 8 2026. Daytime auto-confirm is on by default since Dec 17 2026 (NAPSpeedSignAutoConfirm = 1); night stays manual
 until the thresholds are validated on ev-alpha drive data.
 
   school        never auto-confirms, in either tier (prompt stays for the driver)
