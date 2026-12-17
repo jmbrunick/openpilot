@@ -62,7 +62,6 @@ def default_onnx_path() -> str:
 
 def crop_plate(gray: np.ndarray, box) -> np.ndarray | None:
   """Box (x, y, w, h) in `gray` pixels -> IH x IW uint8, 8% margin, border replicate (training crop)."""
-  import cv2
   if gray is None or getattr(gray, "ndim", 0) != 2 or gray.size == 0:
     return None
   x, y, w, h = (float(v) for v in box)
@@ -70,6 +69,25 @@ def crop_plate(gray: np.ndarray, box) -> np.ndarray | None:
     return None
   x0, y0 = x - MARGIN * w, y - MARGIN * h
   sx, sy = (w * (1 + 2 * MARGIN)) / IW, (h * (1 + 2 * MARGIN)) / IH
+  try:
+    import cv2
+  except ImportError:
+    # Pure-NumPy bilinear fallback when cv2 is absent (e.g. minimal CI test venv).
+    h_in, w_in = gray.shape
+    xs = np.clip(np.arange(IW, dtype=np.float32) * sx + (x0 + 0.5 * sx - 0.5), 0.0, w_in - 1.0)
+    ys = np.clip(np.arange(IH, dtype=np.float32) * sy + (y0 + 0.5 * sy - 0.5), 0.0, h_in - 1.0)
+    x0i = np.floor(xs).astype(np.intp)
+    y0i = np.floor(ys).astype(np.intp)
+    x1i = np.minimum(x0i + 1, w_in - 1)
+    y1i = np.minimum(y0i + 1, h_in - 1)
+    wx = (xs - x0i)[None, :]
+    wy = (ys - y0i)[:, None]
+    g = gray.astype(np.float32)
+    out = (g[y0i[:, None], x0i[None, :]] * (1.0 - wx) * (1.0 - wy)
+           + g[y0i[:, None], x1i[None, :]] * wx * (1.0 - wy)
+           + g[y1i[:, None], x0i[None, :]] * (1.0 - wx) * wy
+           + g[y1i[:, None], x1i[None, :]] * wx * wy)
+    return np.rint(out).clip(0, 255).astype(np.uint8)
   m = np.array([[sx, 0, x0 + 0.5 * sx - 0.5], [0, sy, y0 + 0.5 * sy - 0.5]], np.float32)
   interp = cv2.INTER_AREA if sx > 1 else cv2.INTER_LINEAR
   return cv2.warpAffine(np.ascontiguousarray(gray), m, (IW, IH), flags=interp | cv2.WARP_INVERSE_MAP,

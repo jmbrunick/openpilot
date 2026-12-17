@@ -173,7 +173,7 @@ def test_onnx_smoke(tmp_path):
   """Real onnxruntime session on a tiny stand-in model with the shipped I/O contract: x[1,1,64,48] -> logits[1,12,11]."""
   ort = pytest.importorskip("onnxruntime")
   onnx = pytest.importorskip("onnx")
-  from onnx import TensorProto, helper, numpy_helper
+  TensorProto, helper, numpy_helper = onnx.TensorProto, onnx.helper, onnx.numpy_helper
   const = numpy_helper.from_array(_logits("35")[None].astype(np.float32), "c")
   zero = numpy_helper.from_array(np.zeros((1,), np.float32), "z")
   g = helper.make_graph(
