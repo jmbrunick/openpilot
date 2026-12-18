@@ -75,7 +75,7 @@ from openpilot.selfdrive.controls.lib.crossing_vehicle import (
   crossing_stop_guard_active,
 )
 from openpilot.selfdrive.controls.lib.lead_leaving import CLEAR_MARGIN_M, EGO_HALF_WIDTH_M, LEAD_HALF_WIDTH_M
-from openpilot.selfdrive.controls.lib.stop_gap import StopGap
+from openpilot.selfdrive.controls.lib.stop_gap import LAUNCH_EASE_MIN_MS2, LaunchGap, StopGap, launch_accel, launch_gap_set_m
 
 # Same standstill gap long_mpc uses for the follow obstacle.
 STOP_DISTANCE_M = 6.0
@@ -1045,9 +1045,13 @@ class UnifiedLeadController:
     self._rapid_y: float | None = None
     self.last_rapid_path_credit = 1.0
     self._approach = ApproachInputs()
+    if getattr(self, "_launch", None) is not None:
+      self._launch.reset()
     self._cross = CrossingFollow()
     self._stop_gap = StopGap()
     self.stop_gap_w = 0.0
+    self._launch = LaunchGap()
+    self.launch_w = 0.0
     self.crossing_classified = False
     self.crossing_stop_guard = False
     self._track_age = 0.0
@@ -1074,7 +1078,7 @@ class UnifiedLeadController:
            v_lat: float = 0.0, long_on: bool = True,
            a_ceiling: float | None = None,
            stop_gap_on: bool = True, stop_hint: bool = False,
-           lock_owns: bool = False) -> float:
+           lock_owns: bool = False, launch_on: bool = True) -> float:
     """One planner frame. Returns the slewed road-relative accel, or 0 with no lead.
 
     `a_ceiling` is the path-ahead accel ceiling (curve follow / curve
@@ -1098,6 +1102,7 @@ class UnifiedLeadController:
       self._conf = 0.0
       self._lead_id = lead_id
       self._stop_gap.reset()
+      self._launch.reset()
       # Do not inherit the previous lead's accel. Speed starts at this sample.
       # A pulling-away cut-in is seeded from the first radar accel so the
       # 0 → aLeadK step is not read as brake onset. Every other new lead
@@ -1205,6 +1210,42 @@ class UnifiedLeadController:
       on_path=1.0 - _leave_fade(y_rel, curvature, gap, path_lat, leave_w),
     )
     self.stop_gap_w = float(self._stop_gap.w)
+    # Launch time gap (stop_gap.LaunchGap): from a stop behind a lead that has
+    # been moving off for LAUNCH_SETTLE_S, follow the launch setpoint (standstill
+    # + t_follow * progress * v) without the pull-away trickle, so the car leaves
+    # with the lead and the gap grows as a time gap up to the full one at the
+    # speed limit. Only raises a non-braking command. Gap Lock keeps its meters.
+    lw = self._launch.update(
+      dt=frame_dt, enabled=bool(launch_on) and bool(stop_gap_on) and gap_set_override_m is None,
+      gap=float(gap), v_ego=float(v_ego), v_lead=float(self._v_f), a_lead=float(a_lead),
+      stop_w=float(self._stop_gap.w) if stop_gap_on else 0.0,
+      stop_distance_m=STOP_DISTANCE_M, v_limit=v_ceiling,
+      on_path=1.0 - _leave_fade(y_rel, curvature, gap, path_lat, leave_w),
+      t_follow=float(t_follow),
+    )
+    self.launch_w = float(lw)
+    if self._launch.holding() and float(v_ego) < 0.3 and float(desired) > 0.0:
+      # Settle pause: the lead has just started to move; keep holding.
+      desired = 0.0
+    elif (lw >= 1e-3 and not self._pullaway
+          and (float(desired) >= 0.0
+               or (float(desired) > LAUNCH_EASE_MIN_MS2
+                   and float(gap) > gap_set_m(float(self._v_f), t_follow)))):
+      gs_launch = launch_gap_set_m(
+        float(v_ego), float(self._v_f), float(t_follow), self._launch.standstill_m, self._launch.progress)
+      a_launch = launch_accel(float(gap), float(v_ego), float(self._v_f), float(a_eff), gs_launch)
+      # Speed ceilings (MAX / speed limit, curve) still cap the launch.
+      if v_ceiling is not None and float(v_ceiling) > 0.5:
+        a_launch = min(a_launch, speed_ceiling_accel(float(v_ego), float(v_ceiling)))
+      if v_curve_cap is not None and float(v_curve_cap) > 0.5:
+        a_launch = min(a_launch, speed_ceiling_accel(float(v_ego), float(v_curve_cap)))
+      if a_ceiling is not None and math.isfinite(float(a_ceiling)):
+        a_launch = min(a_launch, float(a_ceiling))
+      a_launch = min(a_launch, A_MAX_MS2)
+      if a_max is not None:
+        a_launch = min(a_launch, float(a_max))
+      if a_launch > desired:
+        desired = (1.0 - lw) * float(desired) + lw * float(a_launch)
     # Crossing lead: the law sees a smoothed fraction of the closing speed,
     # so it eases off instead of stopping. A pulling-away cut-in is left
     # on its own rule. When the exit sweep begins and the driver has not
@@ -1347,6 +1388,12 @@ class UnifiedLeadController:
     """Stop gap's should-stop while it owns the stop (see stop_gap.py), else None."""
     if self._pullaway or self._prev is None:
       return None
+    if self._launch.active and self._launch.w >= 0.5:
+      # Launching with a lead that has moved off: do not stay in the stop state.
+      return False
+    if self._launch.holding():
+      # Settle pause: stay held until the lead has been moving off for 0.5 s.
+      return True
     return self._stop_gap.should_stop()
 
   def _update_pullaway(self, dt: float, gap: float, v_ego: float, v_lead: float,
