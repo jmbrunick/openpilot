@@ -23,15 +23,10 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   DOWNLOAD_US_MAPS_INSTRUCTIONS,
   FLASH_EPAS_INSTRUCTIONS,
   INSTALL_SPEED_SIGN_WEIGHTS_INSTRUCTIONS, PEDAL_CAN_BUS_VALUES,
-  HIGH_LOW_BEAM_DESCRIPTION, HIGH_LOW_BEAM_LABELS, HIGH_LOW_BEAM_VALUES,
   RADAR_OFFSET_MAX, RADAR_OFFSET_MIN,
   REFRESH_MAPS_INSTRUCTIONS,
   RESTORE_EPAS_INSTRUCTIONS,
-  WIPER_SPEED_DESCRIPTION, WIPER_SPEED_LABELS, WIPER_SPEED_VALUES,
-  WIPER_SENSITIVITY_DEFAULT, WIPER_SENSITIVITY_DESCRIPTION,
-  WIPER_SENSITIVITY_LABELS, WIPER_SENSITIVITY_VALUES,
-  acknowledgments_html, coerce_wiper_speed_param,
-  wiper_speed_button_index,
+  acknowledgments_html,
 )
 from openpilot.selfdrive.ui.layouts.settings.driving_mannerisms import (
   AlertsDisplayLayout,
@@ -233,46 +228,6 @@ class NAPLayout(Widget):
       "Force the system to treat this vehicle as a Pre-Autopilot Tesla.",
       enabled=False,
     )
-
-    # ── Section 4: Car ──
-    self._main_items.append(section_header_item("Car"))
-
-    wiper_setting = coerce_wiper_speed_param(self._params)
-    self._wiper_buttons = multiple_button_item(
-      "Wiper Control",
-      WIPER_SPEED_DESCRIPTION,
-      buttons=WIPER_SPEED_LABELS,
-      button_width=160,
-      selected_index=wiper_speed_button_index(wiper_setting),
-      callback=self._on_wiper_speed,
-    )
-    self._main_items.append(self._wiper_buttons)
-
-    raw_sens = self._params.get(NAPParamKeys.WIPER_SENSITIVITY, return_default=True)
-    try:
-      sens_setting = WIPER_SENSITIVITY_DEFAULT if raw_sens is None else int(raw_sens)
-    except (TypeError, ValueError):
-      sens_setting = WIPER_SENSITIVITY_DEFAULT
-    self._wiper_sens_buttons = multiple_button_item(
-      "Wiper Sensitivity",
-      WIPER_SENSITIVITY_DESCRIPTION,
-      buttons=WIPER_SENSITIVITY_LABELS,
-      button_width=110,
-      selected_index=max(0, min(len(WIPER_SENSITIVITY_VALUES) - 1, sens_setting)),
-      callback=self._on_wiper_sensitivity,
-    )
-    self._main_items.append(self._wiper_sens_buttons)
-
-    beam_setting = int(self._params.get(NAPParamKeys.HIGH_LOW_BEAM, return_default=True) or 0)
-    self._beam_buttons = multiple_button_item(
-      "High / Low Beam",
-      HIGH_LOW_BEAM_DESCRIPTION,
-      buttons=HIGH_LOW_BEAM_LABELS,
-      button_width=130,
-      selected_index=max(0, min(len(HIGH_LOW_BEAM_VALUES) - 1, beam_setting)),
-      callback=self._on_high_low_beam,
-    )
-    self._main_items.append(self._beam_buttons)
 
     # ── Section 5: Actions ──
     self._main_items.append(section_header_item("Actions"))
@@ -485,18 +440,6 @@ class NAPLayout(Widget):
     self._params.put(NAPParamKeys.PEDAL_CAN_BUS, PEDAL_CAN_BUS_VALUES[index])
     save_ev_settings_backup(self._params)
     self._show_reboot_modal()
-
-  def _on_wiper_speed(self, index: int):
-    self._params.put(NAPParamKeys.WIPER_SPEED, WIPER_SPEED_VALUES[index])
-    save_ev_settings_backup(self._params)
-
-  def _on_wiper_sensitivity(self, index: int):
-    self._params.put(NAPParamKeys.WIPER_SENSITIVITY, WIPER_SENSITIVITY_VALUES[index])
-    save_ev_settings_backup(self._params)
-
-  def _on_high_low_beam(self, index: int):
-    self._params.put(NAPParamKeys.HIGH_LOW_BEAM, HIGH_LOW_BEAM_VALUES[index])
-    save_ev_settings_backup(self._params)
 
   def _get_radar_offset(self) -> float:
     raw = self._params.get(NAPParamKeys.RADAR_OFFSET, return_default=True)
@@ -764,20 +707,6 @@ class NAPLayout(Widget):
     pedal_bus = self._params.get(NAPParamKeys.PEDAL_CAN_BUS, return_default=True)
     self._pedal_bus_buttons.action_item.set_selected_button(
       0 if pedal_bus == 0 else 1)
-
-    wiper_setting = coerce_wiper_speed_param(self._params)
-    self._wiper_buttons.action_item.set_selected_button(
-      wiper_speed_button_index(wiper_setting))
-    raw_sens = self._params.get(NAPParamKeys.WIPER_SENSITIVITY, return_default=True)
-    try:
-      sens_setting = WIPER_SENSITIVITY_DEFAULT if raw_sens is None else int(raw_sens)
-    except (TypeError, ValueError):
-      sens_setting = WIPER_SENSITIVITY_DEFAULT
-    self._wiper_sens_buttons.action_item.set_selected_button(
-      max(0, min(len(WIPER_SENSITIVITY_VALUES) - 1, sens_setting)))
-    beam_setting = int(self._params.get(NAPParamKeys.HIGH_LOW_BEAM, return_default=True) or 0)
-    self._beam_buttons.action_item.set_selected_button(
-      max(0, min(len(HIGH_LOW_BEAM_VALUES) - 1, beam_setting)))
 
     self._speed_following_page.refresh()
     self._steering_page.refresh()
