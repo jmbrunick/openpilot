@@ -175,6 +175,7 @@ class SelfdriveD:
     self.state_machine = StateMachine()
     self.rk = Ratekeeper(100, print_delay_threshold=None)
     self.prev_preap_chimes = PreAPChimeState()
+    self._coop_exit_chime = None  # NAP co-op braking turn/exit chime detector (lazy import)
     self.preap_regen_demand = RegenDemandCheck()
     self.preap_brake_long = BrakeLongOverlap()
 
@@ -317,6 +318,13 @@ class SelfdriveD:
           # A session openpilot never took (startup / noEntry) must reset
           # quietly. A real cancel still chimes: self.enabled is still true
           # until the state machine runs after this.
+          self.events.add(EventName.pedalCruiseDisabled)
+        # NAP co-op braking: lifting off while moving after a turn or exit
+        # drops to steering-only; long is already paused, so chime here.
+        if self._coop_exit_chime is None:
+          from openpilot.selfdrive.nap.coop_braking.coop_braking import ExitChimeDetector
+          self._coop_exit_chime = ExitChimeDetector()
+        if self._coop_exit_chime.update(CS) and self.enabled:
           self.events.add(EventName.pedalCruiseDisabled)
         set_press = any(be.type == ButtonType.setCruise and be.pressed for be in CS.buttonEvents)
         use_pedal = True

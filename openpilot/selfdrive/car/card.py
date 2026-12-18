@@ -332,6 +332,8 @@ class Car:
       from openpilot.selfdrive.controls.lib.lead_approach import install_preap_plant_regen_guard
 
       install_blinker_lat_pause()
+      from openpilot.selfdrive.nap.coop_braking.coop_braking import install_coop_braking
+      install_coop_braking()  # NAP co-op braking (after the engagement patches it wraps)
       install_body_controls_test()
       install_force_offroad_handoff()
       install_preap_plant_regen_guard()
@@ -981,6 +983,11 @@ class Car:
                    self.sm.seen['onroadEvents'])
     if not self.CP.passive and initialized:
       self.controls_update(CS, self.sm['carControl'])
+
+    if getattr(self, "_tesla_preap", False):
+      # NAP co-op braking: the commanded accel decides the 1.5 s slowing window.
+      from openpilot.selfdrive.nap.coop_braking.coop_braking import note_command
+      note_command(self.sm['carControl'])
 
     self.initialized_prev = initialized
     self.CS_prev = CS
