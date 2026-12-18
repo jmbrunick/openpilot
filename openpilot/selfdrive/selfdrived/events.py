@@ -1330,7 +1330,7 @@ if _blinker_cancel_reminder is not None:
     ET.WARNING: Alert(
       "Cancel Turn Signal",
       "Turn signal still on",
-      AlertStatus.normal, AlertSize.small,
+      AlertStatus.normal, AlertSize.mid,
       Priority.LOW, VisualAlert.none, AudibleAlert.none, 0.2),
   }
 
