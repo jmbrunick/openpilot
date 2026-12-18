@@ -141,6 +141,7 @@ BACKED_UP_OPENPILOT_KEYS: tuple[str, ...] = (
 EV_ONLY_KEYS: tuple[str, ...] = (
   "EVCoopBraking",
   "EVLatHandoffMode",
+  "EVMaxSpeedUpdatesMap",
 )
 
 ALL_BACKED_UP_KEYS: tuple[str, ...] = (
@@ -180,7 +181,7 @@ _BOOL_KEYS = frozenset({
   "EVTeslaLimitEnable", "EVTeslaLimitPrimary", "EVSignAutoConfirm",
   "EVSpeedSignAutoConfirm", "EVSpeedSignConstructionTemp",
   "EVSpeedSignAutoConfirmNight", "EVSpeedLimitPreferOsm",
-  "EVSpeedLimitOsmFallback",
+  "EVSpeedLimitOsmFallback", "EVMaxSpeedUpdatesMap",
   # Shared hardware bools
   "NAPPedalEnabled", "NAPPedalCalibDone",
   "NAPRadarEnabled", "NAPRadarBehindNosecone", "NAPRadarHud",
