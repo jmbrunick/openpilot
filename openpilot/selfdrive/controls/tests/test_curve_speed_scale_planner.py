@@ -1,4 +1,4 @@
-"""NAPCurveSpeedScale in the planner: read each cycle, lowers bend braking, lead still wins."""
+"""EVCurveSpeedScale in the planner: read each cycle, lowers bend braking, lead still wins."""
 import pytest
 
 from openpilot.selfdrive.controls.tests.test_curve_follow_planner import DT

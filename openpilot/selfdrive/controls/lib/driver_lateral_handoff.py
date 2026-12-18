@@ -1,6 +1,6 @@
 """Pre-AP driver-wheel temporary lateral handoff.
 
-Default On (NAPDriverLatHandoff=1). Settings → NAP can turn it Off.
+Default On (EVDriverLatHandoff=1). Settings → NAP can turn it Off.
 
 Product: yield = *free the EPS*, not follow-the-rim angle control.
 A light purposeful push with a hand on the rim should let the wheel
@@ -304,7 +304,7 @@ REST_BIAS_MAX_RAW_NM = 0.35
 
 PREAP_FINGERPRINT = "TESLA_MODEL_S_PREAP"
 # Settings → NAP. Default On. Turn Off if gravel / wind still false-yields.
-PARAM_DRIVER_LAT_HANDOFF = "NAPDriverLatHandoff"
+PARAM_DRIVER_LAT_HANDOFF = "EVDriverLatHandoff"
 
 
 def handoff_enabled(*, fingerprint: str, param_on: bool) -> bool:
@@ -583,7 +583,7 @@ class DriverLateralHandoff:
 
   def __init__(self, enabled: bool = True):
     # Product default On. controlsd still requires Pre-AP + param
-    # (NAPDriverLatHandoff defaults true). Toggle Off to disable.
+    # (EVDriverLatHandoff defaults true). Toggle Off to disable.
     self.enabled = bool(enabled)
     # Survive _reset so a disengage does not forget the sensor offsets.
     self._rest_op = 0.0

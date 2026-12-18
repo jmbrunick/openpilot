@@ -155,7 +155,7 @@ def test_param_default_on_and_failed_read_keeps_last_value():
   m = MutedIconBrightness(params=FakeParams(RuntimeError("no params")))
   assert m.enabled is True
   hdr = (ROOT / "common/nap_params_keys.h").read_text()
-  assert '{"NAPMutedIconAutoBrightness", {PERSISTENT, BOOL, "1"}}' in hdr
+  assert '{"EVMutedIconAutoBrightness", {PERSISTENT, BOOL, "1"}}' in hdr
 
 
 def test_toggle_is_reread_at_most_once_a_second():

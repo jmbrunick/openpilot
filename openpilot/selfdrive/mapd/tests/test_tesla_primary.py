@@ -1,4 +1,4 @@
-"""NAPTeslaLimitPrimary: Tesla base limit as the current limit (Oct 23 2026)."""
+"""EVTeslaLimitPrimary: Tesla base limit as the current limit (Oct 23 2026)."""
 from openpilot.selfdrive.mapd.tesla_limit import (
   HOLD_S, MPH_TO_MS, PRIMARY_HOLD_S, ROAD_CHANGE_HOLD_S, SOURCE_LEARNED, SOURCE_TESLA, TeslaLimitFusion, TeslaPrimary,
   next_for_published, select_current,

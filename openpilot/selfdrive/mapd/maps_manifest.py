@@ -58,8 +58,8 @@ SQLITE_SHA256 = ""
 
 USER_AGENT = "NotAutopilot-mapd/1.0 (OSM ODbL; https://github.com/jmbrunick/openpilot)"
 
-PARAM_REVISION = "NAPMapSpeedDbRevision"
-PARAM_SHA256 = "NAPMapSpeedDbSha256"
+PARAM_REVISION = "EVMapSpeedDbRevision"
+PARAM_SHA256 = "EVMapSpeedDbSha256"
 REVISION_SIDECAR = "maps-revision.json"
 
 

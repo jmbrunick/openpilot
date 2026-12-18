@@ -1,6 +1,6 @@
 """Early slow for sharp, low-speed turns: the model starts the slowdown, our curve ceiling stays the backstop.
 
-Pre-AP, NAPTurnModelEarlySlow (default On), part of the NAP model-speed blend path (NAPModelSpeed on).
+Pre-AP, EVTurnModelEarlySlow (default On), part of the NAP model-speed blend path (EVModelSpeed on).
 
 Dec 4-8 drives (109 segments, 146 km, comma "Crumbly Cheddar" model): the model sees a sharp low-speed
 turn 7-8 s ahead and its plan matches the speed Justin carries through it, while our curve ceiling only
@@ -21,14 +21,14 @@ Output is a ceiling <= 0 that is only ever min()'d with the command (never adds 
   * no firmer than A_MAX (-1.0 m/s^2: all regen on this car; regen is ~-1.5 at 10-22 mph and fades below);
   * jerk limited, JERK_IN 0.7 m/s^3 in, JERK_OUT 1.0 m/s^3 out;
   * never below the corner speed of our own bend table (curve_speed_for_curvature, floor 6 m/s, which
-    follows NAPCurveSpeedScale) for the tightest point of the path: the model may start the slowdown
+    follows EVCurveSpeedScale) for the tightest point of the path: the model may start the slowdown
     earlier, it may not take the car lower than our own corner speed. The curve ceiling (curve follow /
     preview, emergency tier) is unchanged and still min()'d separately, so it is always the backstop.
 
 It releases when the gate closes (path straight again), when the filtered accel is above A_EXIT for
 EXIT_S, or at the floor, ramping the ceiling back up at JERK_OUT.
 
-Off (NAPTurnModelEarlySlow = 0) is the previous behavior exactly. ``step()`` never raises.
+Off (EVTurnModelEarlySlow = 0) is the previous behavior exactly. ``step()`` never raises.
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ from dataclasses import dataclass
 
 from openpilot.selfdrive.controls.lib.curve_max_hold import curve_speed_for_curvature
 
-PARAM_KEY = "NAPTurnModelEarlySlow"
+PARAM_KEY = "EVTurnModelEarlySlow"
 
 V_MAX_MS = 15.0             # 33.6 mph: the three sharp turns in the data were driven at 5-31 mph
 K_TIGHT = 0.01              # 1/m: radius <= 100 m

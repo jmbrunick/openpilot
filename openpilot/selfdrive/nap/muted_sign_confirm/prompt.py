@@ -1,4 +1,4 @@
-"""Muted-screen speed-sign approval prompt: one large centered Confirm button (param NAPMutedSignConfirm, default 1).
+"""Muted-screen speed-sign approval prompt: one large centered Confirm button (param EVMutedSignConfirm, default 1).
 
 While the screen is muted (nap/screen_muting) and a speed-sign Yes/No prompt is open, the muted view draws a
 centered "SIGN 50 - is this accurate?" plate and one large Confirm button. Confirm does exactly what Yes does on the
@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import time
 
-PARAM = "NAPMutedSignConfirm"
+PARAM = "EVMutedSignConfirm"
 PARAM_PERIOD_S = 5.0
 
 # Layout at 1.0 scale (comma 3X 2160x1080). Comma four passes a smaller scale.

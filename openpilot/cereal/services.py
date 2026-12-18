@@ -109,9 +109,9 @@ _services: dict[str, tuple] = {
   # Stoplight-green chime. ~4 Hz while stopped in Drive, 1 Hz otherwise.
   # Frequency 0 is not health-checked; decimation 1 keeps it all in the qlog.
   "stoplightNAP": (True, 0., 1),
-  # Stop verification: ~5 Hz only while the blend has a stop request up (NAPModelSpeed).
+  # Stop verification: ~5 Hz only while the blend has a stop request up (EVModelSpeed).
   "stopVerifyNAP": (True, 0., 1),
-  # Stop-sign map: 5 Hz while NAPModelSpeed is on; every 10th message in the qlog.
+  # Stop-sign map: 5 Hz while EVModelSpeed is on; every 10th message in the qlog.
   "stopMapNAP": (True, 0., 10),
   "customReservedRawData0": (True, 0.),
 }

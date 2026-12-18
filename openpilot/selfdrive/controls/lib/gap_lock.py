@@ -14,7 +14,7 @@ already on. An up/down tip while locked steps the meters 1 m instead
 A radar track-id swap at the same gap is the same lead: the new id is
 adopted and the locked meters stay, with no toast. If nothing plausible
 is there, the meters stay for about two seconds and then clear (four
-seconds while gap_lock_authority.py is on, NAPGapLockAuthority).
+seconds while gap_lock_authority.py is on, EVGapLockAuthority).
 
 Stock DI still sees the physical pull (0x45 is relayed). After 0.5 s of
 a qualified hold, the openpilot overlay repeats CANCEL on the existing
@@ -54,7 +54,7 @@ HUD_ENGAGED = 1
 HUD_UNAVAILABLE = 2
 HUD_LOST = 3
 
-_PARAM_KEY = "NAPGapLock"
+_PARAM_KEY = "EVGapLock"
 _param_cache = {"t": 0.0, "v": False}
 
 

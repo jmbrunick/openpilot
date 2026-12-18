@@ -20,18 +20,18 @@ class _ManeuverParams:
 
   def get(self, key, return_default=False):
     assert return_default
-    if key in ("NAPFollowDistance", "NAPFollowDistanceCity", "NAPFollowDistanceHwy"):
+    if key in ("NAPFollowDistance", "EVFollowDistanceCity", "EVFollowDistanceHwy"):
       return self.nap_follow_dist
-    if key in ("NAPMapSpeedMode", "NAPMapSpeedOffsetMph", "NAPMapSpeedLookahead", "NAPMapSpeedAccel"):
-      return {"NAPMapSpeedMode": 0, "NAPMapSpeedOffsetMph": 0, "NAPMapSpeedLookahead": 2, "NAPMapSpeedAccel": 5}[key]
+    if key in ("EVMapSpeedMode", "EVMapSpeedOffsetMph", "EVMapSpeedLookahead", "EVMapSpeedAccel"):
+      return {"EVMapSpeedMode": 0, "EVMapSpeedOffsetMph": 0, "EVMapSpeedLookahead": 2, "EVMapSpeedAccel": 5}[key]
     raise AssertionError(key)
 
   def get_bool(self, key):
-    if key == "NAPAdaptiveAccel":
+    if key == "EVAdaptiveAccel":
       return False
-    if key == "NAPModelSpeed":
+    if key == "EVModelSpeed":
       return self.model_speed
-    if key == "NAPFollowDistanceSplitMigrated":
+    if key == "EVFollowDistanceSplitMigrated":
       return self.migrated
     raise AssertionError(key)
 
@@ -39,7 +39,7 @@ class _ManeuverParams:
     pass
 
   def put_bool(self, key, value):
-    if key == "NAPFollowDistanceSplitMigrated":
+    if key == "EVFollowDistanceSplitMigrated":
       self.migrated = bool(value)
 
 

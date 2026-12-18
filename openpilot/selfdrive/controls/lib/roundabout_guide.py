@@ -1,4 +1,4 @@
-"""Roundabout Steering Assist (Pre-AP, NAPRoundaboutAssist, default Off).
+"""Roundabout Steering Assist (Pre-AP, EVRoundaboutAssist, default Off).
 
 Sep 28 (R126, R128): through the Soco / Dellwood / Jonathan Creek ring the model's curvature was a wide, slow S. Sep 29 the
 curvature blend curled left at 1.8x the model and the driver overrode it. Sep 30: once latched the car FOLLOWS THE MAP'S LANE
@@ -30,7 +30,7 @@ from openpilot.selfdrive.mapd.roundabout import roundabout_target_ms
 from openpilot.selfdrive.mapd.roundabout_map import RingGeometry, local_xy, roundabout_comfort_speed_ms
 import itertools
 
-PARAM_ROUNDABOUT_ASSIST = "NAPRoundaboutAssist"
+PARAM_ROUNDABOUT_ASSIST = "EVRoundaboutAssist"
 
 GPS_LATENCY_S = 0.66         # qcom gpsLocation vs logMonoTime, measured on the Sep 29 route (R126/R128 xcorr gave 0.9–1.0 s)
 GPS_EXT_LATENCY_S = 0.2      # ublox gpsLocationExternal (not in the Sep 28 logs; unvalidated)

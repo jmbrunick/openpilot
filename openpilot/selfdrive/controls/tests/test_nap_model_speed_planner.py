@@ -1,9 +1,9 @@
-"""Planner wiring of the NAP model-speed blend (Pre-AP, NAPModelSpeed).
+"""Planner wiring of the NAP model-speed blend (Pre-AP, EVModelSpeed).
 
-- NAPModelSpeed off: the blend is never called and the published plan
+- EVModelSpeed off: the blend is never called and the published plan
   carries zeros (the byte-identical A/B against nap-alpha is
   tools/nap/model_speed_ab.py).
-- NAPModelSpeed on (Pre-AP): no raw min(model, MPC); the model is a
+- EVModelSpeed on (Pre-AP): no raw min(model, MPC); the model is a
   smoothed ceiling; a lead hands everything to lead follow unchanged.
 - Other cars always take min(model, MPC), like comma 0.11.3 (no Experimental Mode).
 """
@@ -26,7 +26,7 @@ def _long_on(inputs):
 
 
 def _exp(planner, inputs, on=True, a_model=0.0, v_plan=None):
-  # NAPModelSpeed replaces comma's removed ExperimentalMode gate.
+  # EVModelSpeed replaces comma's removed ExperimentalMode gate.
   planner._params.model_speed = on
   planner._model_speed_on = on
   inputs["modelV2"].action.desiredAcceleration = float(a_model)
@@ -48,7 +48,7 @@ def test_exp_off_never_calls_the_blend(monkeypatch):
   _exp(planner, inputs, on=False, a_model=-2.0)
 
   def _boom(*a, **k):
-    raise AssertionError("blend called with NAPModelSpeed off")
+    raise AssertionError("blend called with EVModelSpeed off")
   monkeypatch.setattr(planner, "_apply_model_blend", _boom)
   _steps(planner, inputs, 60)
   _own_lead(inputs, 40.0, 22.0)

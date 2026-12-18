@@ -166,7 +166,7 @@ def test_param_default_off():
   assert read_digit_param(SimpleNamespace(get_bool=lambda k: k == dr.PARAM)) is True
   here = os.path.dirname(os.path.abspath(__file__))
   keys = open(os.path.join(here, "../../../../common/nap_params_keys.h")).read()
-  assert '{"NAPSignDigitReader", {PERSISTENT, BOOL, "0"}}' in keys
+  assert '{"EVSignDigitReader", {PERSISTENT, BOOL, "0"}}' in keys
 
 
 def test_onnx_smoke(tmp_path):

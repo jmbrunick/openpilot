@@ -269,8 +269,8 @@ def test_single_hook_in_desire_helper():
 
 
 def test_param_default_on_and_ci_wired():
-  assert PARAM_ENABLED == "NAPLaneChangeFadeHold"
-  assert '{"NAPLaneChangeFadeHold", {PERSISTENT, BOOL, "1"}}' in _read("openpilot/common/nap_params_keys.h")
+  assert PARAM_ENABLED == "EVLaneChangeFadeHold"
+  assert '{"EVLaneChangeFadeHold", {PERSISTENT, BOOL, "1"}}' in _read("openpilot/common/nap_params_keys.h")
   wf = _read(".github/workflows/tests.yaml")
   assert "openpilot/selfdrive/nap/lc_fade_hold/tests/test_fade_hold.py" in wf
   assert "run: python .github/ci/nap_lc_fade_hold_mutations.py" in wf

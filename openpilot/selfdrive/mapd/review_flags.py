@@ -15,7 +15,7 @@ event is decided READ_AFTER_S after its last change:
   * otherwise (one map only / maps disagree)    -> review_single.jsonl
 A spot (DEDUPE_M, same heading, same new value) is logged once per 7 days.
 
-Tesla-learned sections (tesla_learned.py, NAPTeslaLimitPrimary): when a
+Tesla-learned sections (tesla_learned.py, EVTeslaLimitPrimary): when a
 section where the Tesla base map disagrees with OSM becomes ACTIVE (same
 value on 2 passes), note_disagree() writes kind "disagree", reason
 tesla_osm_disagree_tesla_<t>_osm_<o>, into review_flags.jsonl with the same

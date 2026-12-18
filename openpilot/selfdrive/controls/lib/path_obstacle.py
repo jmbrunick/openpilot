@@ -98,8 +98,8 @@ from dataclasses import dataclass, replace
 from openpilot.selfdrive.controls.lib.radar_path_gate import RADAR_TO_CAMERA_M, path_y_at_x
 import itertools
 
-PARAM_OBSTACLE_LOG = "NAPObstacleLog"
-PARAM_OBSTACLE_CHIME = "NAPObstacleChime"
+PARAM_OBSTACLE_LOG = "EVObstacleLog"
+PARAM_OBSTACLE_CHIME = "EVObstacleChime"
 
 # radard runs the scan. One iteration past this is the most a cycle may run.
 BUDGET_S = 0.004

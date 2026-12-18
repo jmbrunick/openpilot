@@ -2721,7 +2721,7 @@ def test_put_wiper_status_uses_exact_nap_wiper_rain_status_key():
   src = inspect.getsource(_put_wiper_status)
   assert src.count('"NAPWiperRainStatus"') >= 1
   assert "NAPWiperRain" in src
-  assert "NAPWiperSpeed" not in src
+  assert "EVWiperSpeed" not in src
   # First write must block so the key exists for Connect / qlog digs.
   assert "block=block" in src or "block=True" in src
   assert "_status_disk_once" in src
@@ -2785,10 +2785,10 @@ def test_register_defaults_stay_off():
   register_nap_body_params()
   assert NAPParamKeys.WIPER_SPEED == NAP_WIPER_SPEED
   assert NAPParamKeys.HIGH_LOW_BEAM == NAP_HIGH_LOW_BEAM
-  assert NAPParamKeys.WIPER_SENSITIVITY == "NAPWiperSensitivity"
+  assert NAPParamKeys.WIPER_SENSITIVITY == "EVWiperSensitivity"
   assert DEFAULTS[NAP_WIPER_SPEED] == 0
   assert DEFAULTS[NAP_HIGH_LOW_BEAM] == 0
-  assert DEFAULTS["NAPWiperSensitivity"] == 2
+  assert DEFAULTS["EVWiperSensitivity"] == 2
 
 
 def test_das_body_controls_stays_zero_when_settings_on():

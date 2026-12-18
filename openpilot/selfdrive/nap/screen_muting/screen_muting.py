@@ -22,7 +22,7 @@ from __future__ import annotations
 import math
 import time
 
-PARAM_ENABLED = "NAPScreenMuting"  # BOOL, default On
+PARAM_ENABLED = "EVScreenMuting"  # BOOL, default On
 WAKE_SECONDS = 40.0  # a tap shows the normal UI for this long
 PARAM_PERIOD_S = 1.0  # the toggle is reread at most this often
 

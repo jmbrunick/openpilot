@@ -7,7 +7,7 @@ radar association** for long lead when:
   2. radar is reliable (no hardware fault / stream timeout / erratic
      track kinematics)
 
-NAPWiperSpeed==3 was a temporary rain gate. It is not required.
+EVWiperSpeed==3 was a temporary rain gate. It is not required.
 
 If radar is disabled, unhealthy, or the track is not path-associated,
 fall back to stock vision-radar fusion. Off-path / oncoming are always
@@ -41,7 +41,7 @@ from openpilot.selfdrive.controls.lib.radar_path_gate import (
 )
 
 # Keep in sync with preap_body_controls / nap_params.
-NAP_WIPER_SPEED = "NAPWiperSpeed"
+NAP_WIPER_SPEED = "EVWiperSpeed"
 WIPER_SETTING_AUTO = 3
 NAP_RADAR_ENABLED = "NAPRadarEnabled"
 NAP_RADAR_IGNORE_HW_FAIL = "NAPRadarIgnoreHwFail"
@@ -351,7 +351,7 @@ class RadarReliability:
 class RadarPreferGate:
   """Default path-gated prefer. Requires Radar Enabled + reliability.
 
-  NAPWiperSpeed is not consulted. Tests inject params, set_override(),
+  EVWiperSpeed is not consulted. Tests inject params, set_override(),
   or set_enabled_override().
   """
 

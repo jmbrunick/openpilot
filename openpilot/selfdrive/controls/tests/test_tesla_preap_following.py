@@ -90,43 +90,43 @@ class _MutablePlannerParams:
     assert return_default
     if key == "NAPFollowDistance":
       return self.nap_follow_dist
-    if key == "NAPFollowDistanceCity":
+    if key == "EVFollowDistanceCity":
       return self.city
-    if key == "NAPFollowDistanceHwy":
+    if key == "EVFollowDistanceHwy":
       return self.hwy
-    if key == "NAPMapSpeedAccel":
+    if key == "EVMapSpeedAccel":
       return self.map_speed_accel
-    if key == "NAPMapSpeedMode":
+    if key == "EVMapSpeedMode":
       return 0
-    if key == "NAPMapSpeedOffsetMph":
+    if key == "EVMapSpeedOffsetMph":
       return 0
-    if key == "NAPMapSpeedLookahead":
+    if key == "EVMapSpeedLookahead":
       return 2
     raise AssertionError(key)
 
   def get_bool(self, key):
-    if key == "NAPAdaptiveAccel":
+    if key == "EVAdaptiveAccel":
       return self.adaptive_accel
-    if key == "NAPHypermile":
+    if key == "EVHypermile":
       return False
-    if key == "NAPHypermileHillClimb":
+    if key == "EVHypermileHillClimb":
       return True
-    if key == "NAPFollowDistanceSplitMigrated":
+    if key == "EVFollowDistanceSplitMigrated":
       return self.migrated
     raise AssertionError(key)
 
   def put(self, key, value):
     if key == "NAPFollowDistance":
       self.nap_follow_dist = value
-    elif key == "NAPFollowDistanceCity":
+    elif key == "EVFollowDistanceCity":
       self.city = value
-    elif key == "NAPFollowDistanceHwy":
+    elif key == "EVFollowDistanceHwy":
       self.hwy = value
 
   def put_bool(self, key, value):
-    if key == "NAPFollowDistanceSplitMigrated":
+    if key == "EVFollowDistanceSplitMigrated":
       self.migrated = bool(value)
-    elif key == "NAPAdaptiveAccel":
+    elif key == "EVAdaptiveAccel":
       self.adaptive_accel = bool(value)
 
 

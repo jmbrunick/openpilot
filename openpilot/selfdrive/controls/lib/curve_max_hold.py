@@ -100,7 +100,7 @@ def curve_speed_for_curvature(kappa: float) -> float | None:
 
   v²·|κ| = A(v) has one root because A falls with speed; a few fixed-point
   steps converge. None for a straight road. A(v) is the stock table scaled by
-  NAPCurveSpeedScale (nap/curve_speed/scale.py), capped at its steering ceiling.
+  EVCurveSpeedScale (nap/curve_speed/scale.py), capped at its steering ceiling.
   """
   k = abs(float(kappa))
   if not math.isfinite(k) or k <= 1e-6:

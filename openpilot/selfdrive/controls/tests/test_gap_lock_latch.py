@@ -194,7 +194,7 @@ def test_param_reader_ignores_mocks_and_missing_keys():
 
   class Missing:
     def get_bool(self, _key):
-      raise KeyError("NAPGapLock")
+      raise KeyError("EVGapLock")
 
   class Off:
     def get_bool(self, _key):

@@ -20,7 +20,7 @@ from openpilot.selfdrive.stoplightd.detect import find_lamps
 from openpilot.selfdrive.stoplightd.gate import StoppedInDrive, speed_from_pose
 from openpilot.selfdrive.stoplightd.tracker import REF_WIDTH, StoplightTracker
 
-PARAM = "NAPStoplightChime"
+PARAM = "EVStoplightChime"
 HZ = 4.0
 IDLE_HZ = 1.0
 RECV_TIMEOUT_MS = 20

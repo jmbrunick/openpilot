@@ -77,12 +77,12 @@ def _clamp_accel_level(level: int) -> int:
 def read_map_speed_params(params) -> tuple[int, float, int, int]:
   """Return (mode, offset_kph, lookahead, accel). Unknown keys → off / 0 / normal / 5."""
   try:
-    mode = int(params.get("NAPMapSpeedMode", return_default=True) or 0)
-    offset_mph = float(params.get("NAPMapSpeedOffsetMph", return_default=True) or 0)
-    lookahead = int(params.get("NAPMapSpeedLookahead", return_default=True) or LOOKAHEAD_NORMAL)
+    mode = int(params.get("EVMapSpeedMode", return_default=True) or 0)
+    offset_mph = float(params.get("EVMapSpeedOffsetMph", return_default=True) or 0)
+    lookahead = int(params.get("EVMapSpeedLookahead", return_default=True) or LOOKAHEAD_NORMAL)
     if lookahead not in LOOKAHEAD_TUNING:
       lookahead = LOOKAHEAD_NORMAL
-    accel = _clamp_accel_level(int(params.get("NAPMapSpeedAccel", return_default=True) or ACCEL_DEFAULT))
+    accel = _clamp_accel_level(int(params.get("EVMapSpeedAccel", return_default=True) or ACCEL_DEFAULT))
     return mode, offset_mph * CV.MPH_TO_KPH, lookahead, accel
   except Exception:
     return MODE_OFF, 0.0, LOOKAHEAD_NORMAL, ACCEL_DEFAULT
@@ -113,7 +113,7 @@ def anticipatory_limit_ms(
   if horizon_m <= 0:
     return None
   # Brake / anticipatory decreases are locked at Accel 5. `accel` is unused
-  # (climb-only); kept so call sites can pass NAPMapSpeedAccel unchanged.
+  # (climb-only); kept so call sites can pass EVMapSpeedAccel unchanged.
   _ = accel
   a_comfort = map_brake_a_ms2(lookahead)
   if a_comfort <= 0:

@@ -26,5 +26,5 @@ fires inside a hold.
 Nothing else changes: emergency yank, opposite pull, opposite stalk, driver turn, slow-down and
 the 12 s lock timeout still cancel exactly as before. No steering command is added.
 
-Param NAPLaneChangeFadeHold (BOOL, default On). Off = the original 1 s fade cancel.
+Param EVLaneChangeFadeHold (BOOL, default On). Off = the original 1 s fade cancel.
 """

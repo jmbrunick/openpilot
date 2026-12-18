@@ -17,11 +17,11 @@ from openpilot.selfdrive.mapd.map_speed_policy import (
 )
 
 # Params
-PARAM_HYPERMILE = "NAPHypermile"
+PARAM_HYPERMILE = "EVHypermile"
 PARAM_FOLLOW_DISTANCE = "NAPFollowDistance"
 PARAM_FOLLOW_HUD_PENDING = "NAPFollowHudPending"
-PARAM_SAVED = "NAPHypermileSaved"
-PARAM_STEP_DOWN = "NAPHypermileStepDown"
+PARAM_SAVED = "EVHypermileSaved"
+PARAM_STEP_DOWN = "EVHypermileStepDown"
 
 # Mileage defer: same 50→80 posted scale as eco, larger drop. Does not
 # stack with eco. Hard cap — never more than this under posted.
@@ -42,20 +42,20 @@ NAP_FOLLOW_DISTANCE_RANGE = range(FOLLOW_DISTANCE_MIN, FOLLOW_DISTANCE_MAX + 1)
 # Map offset is *not* snapped to a flat −5 (that forced town 30→25).
 # Live eco offset is posted-scaled: 0 at/under 50, −8 at 80, cap −8 above.
 ECO_ADAPTIVE_ACCEL = True
-ECO_MAP_MODE_FOLLOW = 3  # NAPMapSpeedMode Follow
+ECO_MAP_MODE_FOLLOW = 3  # EVMapSpeedMode Follow
 ECO_MAP_MODE_CAP = 2
 ECO_MAP_OFFSET_MPH = -8  # highway cap; interpolated from 50→80 posted
 ECO_OFFSET_START_MPH = 50.0  # posted at/below: no eco drop
 ECO_OFFSET_FULL_MPH = 80.0  # posted at/above: full −8
-ECO_MAP_LOOKAHEAD_EARLY = 3  # NAPMapSpeedLookahead Early
+ECO_MAP_LOOKAHEAD_EARLY = 3  # EVMapSpeedLookahead Early
 ECO_MAP_ACCEL = 1  # laziest Follow climb (lower peak a / jerk)
 
 SNAPSHOT_KEYS = (
-  "NAPAdaptiveAccel",
-  "NAPMapSpeedMode",
-  "NAPMapSpeedOffsetMph",
-  "NAPMapSpeedLookahead",
-  "NAPMapSpeedAccel",
+  "EVAdaptiveAccel",
+  "EVMapSpeedMode",
+  "EVMapSpeedOffsetMph",
+  "EVMapSpeedLookahead",
+  "EVMapSpeedAccel",
 )
 
 
@@ -260,11 +260,11 @@ def stepped_map_target_kph(
 
 def read_snapshot_values(params) -> dict:
   return {
-    "NAPAdaptiveAccel": _get_bool(params, "NAPAdaptiveAccel", True),
-    "NAPMapSpeedMode": _get_int(params, "NAPMapSpeedMode", 0),
-    "NAPMapSpeedOffsetMph": _get_int(params, "NAPMapSpeedOffsetMph", 0),
-    "NAPMapSpeedLookahead": _get_int(params, "NAPMapSpeedLookahead", 2),
-    "NAPMapSpeedAccel": _get_int(params, "NAPMapSpeedAccel", 5),
+    "EVAdaptiveAccel": _get_bool(params, "EVAdaptiveAccel", True),
+    "EVMapSpeedMode": _get_int(params, "EVMapSpeedMode", 0),
+    "EVMapSpeedOffsetMph": _get_int(params, "EVMapSpeedOffsetMph", 0),
+    "EVMapSpeedLookahead": _get_int(params, "EVMapSpeedLookahead", 2),
+    "EVMapSpeedAccel": _get_int(params, "EVMapSpeedAccel", 5),
   }
 
 
@@ -272,18 +272,18 @@ def eco_preset_from(current: dict) -> dict:
   """Comfort-biased eco knobs. Keep Cap if already Cap; Off/Display → Follow.
 
   Always Early lookahead + Accel 1. Do not keep Late (late hard regen).
-  Do not write NAPMapSpeedOffsetMph — a flat −5 drops town 30→25.
+  Do not write EVMapSpeedOffsetMph — a flat −5 drops town 30→25.
   Live eco offset is posted-scaled in map_target_offset_kph. Soft-lat / DM
   not included.
   """
-  mode = int(current.get("NAPMapSpeedMode", 0) or 0)
+  mode = int(current.get("EVMapSpeedMode", 0) or 0)
   if mode not in (ECO_MAP_MODE_CAP, ECO_MAP_MODE_FOLLOW):
     mode = ECO_MAP_MODE_FOLLOW
   return {
-    "NAPAdaptiveAccel": ECO_ADAPTIVE_ACCEL,
-    "NAPMapSpeedMode": mode,
-    "NAPMapSpeedLookahead": ECO_MAP_LOOKAHEAD_EARLY,
-    "NAPMapSpeedAccel": ECO_MAP_ACCEL,
+    "EVAdaptiveAccel": ECO_ADAPTIVE_ACCEL,
+    "EVMapSpeedMode": mode,
+    "EVMapSpeedLookahead": ECO_MAP_LOOKAHEAD_EARLY,
+    "EVMapSpeedAccel": ECO_MAP_ACCEL,
   }
 
 

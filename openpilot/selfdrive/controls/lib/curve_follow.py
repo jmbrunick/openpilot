@@ -37,7 +37,7 @@ Reliability (how much to believe the forecast, per point and overall):
   funnel fade the term out (it never steps); below 8 m/s only a turn with
   the blinker on is anticipated, and only out to ~3 s.
 
-Shadow: with NAPCurveFollow = 1 the planner computes and logs this every
+Shadow: with EVCurveFollow = 1 the planner computes and logs this every
 cycle and applies nothing. 0 = off, 2 = active (replaces the old preview and
 retires the CurveMaxHold MAX cap).
 """
@@ -51,7 +51,7 @@ from openpilot.selfdrive.controls.lib.curve_preview import (
 )
 from openpilot.selfdrive.controls.lib.unified_lead import _smooth01, _softplus, speed_ceiling_accel
 
-PARAM_KEY = "NAPCurveFollow"
+PARAM_KEY = "EVCurveFollow"
 MODE_OFF = 0
 MODE_SHADOW = 1
 MODE_ACTIVE = 2
@@ -179,7 +179,7 @@ SNAP_EPS_MS2 = 0.01
 
 
 def read_curve_follow_mode(params) -> int:
-  """NAPCurveFollow 0 off / 1 shadow / 2 active. Unknown or unreadable = shadow."""
+  """EVCurveFollow 0 off / 1 shadow / 2 active. Unknown or unreadable = shadow."""
   try:
     mode = int(params.get(PARAM_KEY, return_default=True))
   except Exception:

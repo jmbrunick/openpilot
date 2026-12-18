@@ -158,7 +158,7 @@ def test_wiring_model_speed_only_and_optional():
   line = next(ln for ln in pc.splitlines() if '"stopverifyd"' in ln)
   assert "nap_model_speed" in line and "optional=True" in line
   gate = pc[pc.index("def nap_model_speed"):].split("\n\n")[0]
-  assert 'params.get_bool("NAPModelSpeed")' in gate and "started" in gate and "TESLA_MODEL_S_PREAP" in gate
+  assert 'params.get_bool("EVModelSpeed")' in gate and "started" in gate and "TESLA_MODEL_S_PREAP" in gate
   from openpilot.system.manager.optional_procs import OPTIONAL_PROCESS_NAMES
   assert "stopverifyd" in OPTIONAL_PROCESS_NAMES
   from openpilot.cereal.services import SERVICE_LIST

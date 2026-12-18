@@ -1,6 +1,6 @@
 """Curve-follow wiring in the longitudinal planner (Pre-AP).
 
-NAPCurveFollow: 0 off, 1 shadow (compute and log only), 2 active.
+EVCurveFollow: 0 off, 1 shadow (compute and log only), 2 active.
 """
 import json
 
@@ -170,14 +170,14 @@ def _long_on(inputs):
 
 def _arm_gap_lock(planner, inputs, gap_m, track=1):
   _long_on(inputs)
-  # The planner rereads NAPGapLock every frame from params (unknown keys
+  # The planner rereads EVGapLock every frame from params (unknown keys
   # stay off on the test double). Keep the param true so the latch is not
   # cleared mid-drive, same as MAX being skipped while the lock is on.
   params = planner._params
   if not getattr(params, "_gap_lock_param", False):
     orig = params.get_bool
     def get_bool(key):
-      if key == "NAPGapLock":
+      if key == "EVGapLock":
         return True
       return orig(key)
     params.get_bool = get_bool
@@ -263,7 +263,7 @@ def _authority_off(planner):
   orig = planner._params.get_bool
 
   def get_bool(key):
-    if key == "NAPGapLockAuthority":
+    if key == "EVGapLockAuthority":
       return False
     return orig(key)
   planner._params.get_bool = get_bool
@@ -287,7 +287,7 @@ def test_gap_lock_through_a_curve_owns_the_command():
 
 
 def test_gap_lock_authority_off_keeps_the_curve_ceiling():
-  """NAPGapLockAuthority = 0: the old behavior, the curve still caps the locked command."""
+  """EVGapLockAuthority = 0: the old behavior, the curve still caps the locked command."""
 
   def hook(k, planner, inputs):
     if k == 0:

@@ -41,7 +41,7 @@ LEAD_LAT_MAX_M = 15.0
 LEAD_REACH_A = 0.45         # m/s^2: reach = the distance to slow from v at about this, plus a margin
 LEAD_REACH_PAD_M = 40.0
 
-LEARNED_PATH = "/data/media/0/nap/stop_signs_learned.json"
+LEARNED_PATH = "/data/media/0/ev/stop_signs_learned.json"
 
 
 def lead_reach(v: float) -> float:

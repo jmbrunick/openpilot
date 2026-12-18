@@ -23,7 +23,7 @@ jerk-limited accel CEILING (``min()`` with the lead-free command only):
   confirmed stop), both on the way down and on the way back up.
 - The model never adds positive accel: every ceiling is <= 0 and is only
   ever min()'d with NAP's command. Recovery to the limit is NAP's own
-  climb (map limit / MAX tracking, NAPMapSpeedAccel unchanged).
+  climb (map limit / MAX tracking, EVMapSpeedAccel unchanged).
 - Corroboration gate, below the active limit (MAX after the map overlay):
   * none (no verified stop, curve or limit drop): at most 5 mph under the
     limit, no firmer than -0.5 m/s^2, then hold;
@@ -198,11 +198,11 @@ class BlendOutput:
   extra: dict = field(default_factory=dict)
 
 
-MODEL_SPEED_PARAM = "NAPModelSpeed"
+MODEL_SPEED_PARAM = "EVModelSpeed"
 
 
 def model_speed_param_enabled(params) -> bool:
-  """NAPModelSpeed (default On, replaces comma's removed ExperimentalMode gate).
+  """EVModelSpeed (default On, replaces comma's removed ExperimentalMode gate).
 
   True only for a real bool True. MagicMock and a missing key stay off, same
   as gap_lock_param_enabled.

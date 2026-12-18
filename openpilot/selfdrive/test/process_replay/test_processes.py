@@ -425,7 +425,7 @@ segments = [(c.car_brand, c.source) for c in ACTIVE_CASES]
 
 NAP_PREAP_PEDAL_PARAMS: dict[str, ParamValue] = {
   "NAPForcePreAP": True,
-  "NAPAdaptiveAccel": True,
+  "EVAdaptiveAccel": True,
   "NAPPedalEnabled": True,
   "NAPFollowDistance": 7,
   "NAPPedalProfile": 4,

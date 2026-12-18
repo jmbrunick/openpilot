@@ -5,7 +5,7 @@ Hold the on-screen LIMIT plate for 2 s:
     as the limit for this road segment (same as Save with that value).
   * up / down arrows change the value in 5 mph steps; Save writes it.
   * Clear removes the saved limit where the car is now (NAPSpeedSignClearOverride).
-  * Source: TESLA / OSM flips the global source toggle (NAPSpeedLimitPreferOsm).
+  * Source: TESLA / OSM flips the global source toggle (EVSpeedLimitPreferOsm).
 Saved values go to mapd as NAPSpeedLimitManual and become a confirmed override row
 from the car's spot on, both directions, never behind (#387); they stick until cleared.
 Touches outside the panel close it. The model is pyray-free so it can be unit tested.

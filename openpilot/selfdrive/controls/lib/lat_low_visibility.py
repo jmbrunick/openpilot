@@ -7,7 +7,7 @@ toward the driver's current steering and raise one alert: "Low visibility".
 Openpilot stays engaged. This module does not touch longitudinal control
 and does not clear latActive — it only scales how far the lateral command
 may sit from the wheel. Settings → NAP → Driving Mannerisms can turn it
-Off (NAPLowVisBackoff, default On). Off is identity: authority stays 1
+Off (EVLowVisBackoff, default On). Off is identity: authority stays 1
 and the alert stays down.
 
 Enter (model): the model is unsure where to go, held 0.40 s. All of
@@ -110,7 +110,7 @@ CAMERA_BACKSTOP_S = 3.0
 # Any lateral degrade latched this long raises the louder prolonged alert.
 PROLONGED_S = 45.0
 
-PARAM_LOW_VIS_BACKOFF = "NAPLowVisBackoff"
+PARAM_LOW_VIS_BACKOFF = "EVLowVisBackoff"
 
 
 @dataclass(frozen=True)

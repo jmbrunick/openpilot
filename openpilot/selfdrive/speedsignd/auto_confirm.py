@@ -1,4 +1,4 @@
-"""Auto-confirm a located sign read when a map independently agrees (NAPSignAutoConfirm).
+"""Auto-confirm a located sign read when a map independently agrees (EVSignAutoConfirm).
 
 Default off. While a Yes/No prompt is open, each tick checks liveMapDataNAP:
   * the read is located: way_id > 0 and a GPS fix at the read
@@ -22,7 +22,7 @@ import math
 import os
 import time
 
-PARAM = "NAPSignAutoConfirm"
+PARAM = "EVSignAutoConfirm"
 MIN_CONF = 0.85
 HEADING_DEG = 60.0
 AFTER_READ_M = 60.0

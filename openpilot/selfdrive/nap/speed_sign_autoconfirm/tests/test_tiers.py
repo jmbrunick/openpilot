@@ -249,7 +249,7 @@ def test_confirmed_override_mph_rounds_the_stored_limit():
   assert T.confirmed_override_mph(None, 7) is None
 
 
-# ---- Dec 13 2026: NAPSpeedSignAutoConfirmNight (allow_night), default off
+# ---- Dec 13 2026: EVSpeedSignAutoConfirmNight (allow_night), default off
 def test_allow_night_default_keeps_night_and_unknown_manual():
   for conf, m in ((0.97, None), (0.90, md(osm=50, tesla=50))):
     for day in (False, None):

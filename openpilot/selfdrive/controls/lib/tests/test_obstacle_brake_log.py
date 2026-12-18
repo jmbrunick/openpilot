@@ -12,7 +12,7 @@ class _Params:
     self.on = on
 
   def get_bool(self, key):
-    assert key == "NAPObstacleBrake"
+    assert key == "EVObstacleBrake"
     return self.on
 
 
@@ -58,7 +58,7 @@ def test_gates():
 
 def test_toggle_defaults_log_only_and_is_reported():
   keys = (ROOT / "common/params_keys.h").read_text() + (ROOT / "common/nap_params_keys.h").read_text()
-  assert '{"NAPObstacleBrake", {PERSISTENT, BOOL, "0"}}' in keys
+  assert '{"EVObstacleBrake", {PERSISTENT, BOOL, "0"}}' in keys
   assert _log(_SM(_obs()), on=True)[2] == 1
 
 

@@ -24,8 +24,8 @@ def test_process_config_registers_optional_python_process():
   assert "restart_if_crash=True" in snippet
   assert "optional=True" in snippet
   optional_src = (ROOT / "system" / "manager" / "optional_procs.py").read_text(encoding="utf-8")
-  assert "NAPDashEnabled" in optional_src
-  assert "NAPDashEnabled" in params_keys_text(ROOT)
+  assert "EVDashEnabled" in optional_src
+  assert "EVDashEnabled" in params_keys_text(ROOT)
 
 
 def test_docs_cover_hotspot_and_mannerisms():
@@ -40,7 +40,7 @@ def test_docs_cover_hotspot_and_mannerisms():
   assert "panda" in docs.lower()
   assert "optional" in docs.lower()
   assert "processNotRunning" in docs
-  assert "NAPDashEnabled" in docs
+  assert "EVDashEnabled" in docs
   assert "https://installer.comma.ai/jmbrunick/openpilot/cursor/mcu-web-ui-c588" in docs
   assert "/api/software" in docs
   assert "no high-rate sockets" in docs.lower()
@@ -220,7 +220,7 @@ def test_nap_dash_is_optional_and_ignored_by_process_not_running():
     def get(self, key):
       return None
     def get_bool(self, key):
-      raise AssertionError("missing NAPDashEnabled must fail open")
+      raise AssertionError("missing EVDashEnabled must fail open")
   assert nap_dash_enabled(True, _P(), None) is True
 
   class _Off:

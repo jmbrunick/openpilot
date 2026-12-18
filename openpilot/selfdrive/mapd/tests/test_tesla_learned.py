@@ -1,4 +1,4 @@
-"""Tesla-learned lookahead sections (NAPTeslaLimitPrimary, Oct 23 2026)."""
+"""Tesla-learned lookahead sections (EVTeslaLimitPrimary, Oct 23 2026)."""
 import json
 import os
 from types import SimpleNamespace

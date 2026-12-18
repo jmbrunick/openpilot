@@ -226,7 +226,7 @@ def main():
   ap = argparse.ArgumentParser()
   ap.add_argument("--offset", type=float, default=0.0, help="misplace the mapped ring by this many m (east)")
   ap.add_argument("--json", type=str, default="")
-  ap.add_argument("--ring-cap", action="store_true", help="NAPRoundaboutCap20: 4.0 m/s^2 and its ~20 mph gate")
+  ap.add_argument("--ring-cap", action="store_true", help="EVRoundaboutCap20: 4.0 m/s^2 and its ~20 mph gate")
   a = ap.parse_args()
   rows = []
   for p in load_passes():

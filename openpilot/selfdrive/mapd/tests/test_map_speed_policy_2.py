@@ -472,9 +472,9 @@ def test_map_speed_submenu_wires_params():
   nap = (root / "selfdrive/ui/layouts/settings/nap.py").read_text()
   nap_mici = (root / "selfdrive/ui/mici/layouts/settings/nap.py").read_text()
   for src in (tici, mici):
-    for key in ("NAPMapSpeedMode", "NAPMapSpeedOffsetMph", "NAPMapSpeedLookahead"):
+    for key in ("EVMapSpeedMode", "EVMapSpeedOffsetMph", "EVMapSpeedLookahead"):
       assert key in src
-    assert "NAPMapSpeedAccel" not in src
+    assert "EVMapSpeedAccel" not in src
   content = (root / "selfdrive/ui/layouts/settings/nap_content.py").read_text()
   docs = (root.parent / "docs-nap/map-speed.md").read_text()
   assert "self._scroller.add_widgets" in mici
@@ -492,12 +492,14 @@ def test_map_speed_submenu_wires_params():
   assert "A higher limit ahead never raises MAX early" not in tici
   assert "A higher limit ahead never raises MAX early" not in content
   assert tici.index("_all_items.append(self._refresh_btn)") < tici.index("_all_items.append(self._db_status)")
-  assert "Map Speed Limit" in nap
+  assert "Speed Limits & Signs" in nap
   assert "Radar Settings" in nap
-  assert "Driving Mannerisms" in nap
-  assert "map speed limit" in nap_mici
+  assert "Speed & Following" in nap
+  assert "Steering" in nap
+  assert "Alerts & Display" in nap
+  assert "speed limits & signs" in nap_mici
   assert "radar settings" in nap_mici
-  assert "driving mannerisms" in nap_mici
+  assert "speed & following" in nap_mici
   manner = (root / "selfdrive/ui/layouts/settings/driving_mannerisms.py").read_text()
   manner_mici = (root / "selfdrive/ui/mici/layouts/settings/driving_mannerisms.py").read_text()
   assert "FOLLOW_DISTANCE_CITY_DESCRIPTION" in manner
@@ -515,7 +517,7 @@ def test_map_speed_submenu_wires_params():
   assert "follow distance" in manner_mici
   assert "Adaptive Accel Limits" not in nap
   assert "Follow Distance" not in nap
-  assert "Soft Lateral Handoff" not in nap
+  assert 'toggle_item("Soft Lateral Handoff"' not in nap
   assert "adaptive accel limits" not in nap_mici
   assert "follow distance" not in nap_mici
   assert "soft lateral handoff" not in nap_mici
@@ -530,9 +532,9 @@ def test_map_speed_submenu_wires_params():
   assert tici.index("_all_items.append(self._refresh_btn)") < tici.index("_all_items.append(self._download_btn)")
   mici_widgets = mici.split("self._scroller.add_widgets", 1)[1]
   assert mici_widgets.index("refresh_maps_btn") < mici_widgets.index("download_maps_btn")
-  assert "NAPMapSpeedAccel" in params_keys_text(root)
-  assert "NAPMapSpeedDbRevision" in params_keys_text(root)
-  assert "NAPMapSpeedDbSha256" in params_keys_text(root)
+  assert "EVMapSpeedAccel" in params_keys_text(root)
+  assert "EVMapSpeedDbRevision" in params_keys_text(root)
+  assert "EVMapSpeedDbSha256" in params_keys_text(root)
 
 
 def test_driving_mannerisms_submenu_wires_params():
@@ -544,8 +546,8 @@ def test_driving_mannerisms_submenu_wires_params():
   nap = (root / "selfdrive/ui/layouts/settings/nap.py").read_text()
   nap_mici = (root / "selfdrive/ui/mici/layouts/settings/nap.py").read_text()
   for src in (tici, mici):
-    for key in ("ADAPTIVE_ACCEL", "FOLLOW_DISTANCE", "NAP_DRIVER_LAT_HANDOFF", "NAP_ONE_PEDAL_LONG",
-                "NAP_HYPERMILE", "NAP_HYPERMILE_STEP_DOWN", "NAPMapSpeedAccel"):
+    for key in ("EVAdaptiveAccel", "FOLLOW_DISTANCE", "NAP_DRIVER_LAT_HANDOFF", "NAP_ONE_PEDAL_LONG",
+                "NAP_HYPERMILE", "NAP_HYPERMILE_STEP_DOWN", "EVMapSpeedAccel"):
       assert key in src
   content = (root / "selfdrive/ui/layouts/settings/nap_content.py").read_text()
   assert "Hypermile" in tici
@@ -564,8 +566,7 @@ def test_driving_mannerisms_submenu_wires_params():
   assert tici.index("self._accel_buttons") < tici.index("self._adaptive_accel")
   assert tici.index("self._adaptive_accel") < tici.index("self._follow_city_buttons")
   assert tici.index("self._follow_city_buttons") < tici.index("self._follow_hwy_buttons")
-  assert tici.index("self._follow_hwy_buttons") < tici.index("self._lat_handoff")
-  assert tici.index("self._lat_handoff") < tici.index("self._one_pedal")
+  assert tici.index("self._follow_hwy_buttons") < tici.index("self._one_pedal")
   assert tici.index("self._one_pedal") < tici.index("self._hypermile")
   assert "City Follow Distance" in tici
   assert "Highway Follow Distance" in tici
@@ -575,18 +576,17 @@ def test_driving_mannerisms_submenu_wires_params():
   assert "NAP_DM_SIMULATE_LOOKING" not in tici
   assert "NAP_DM_FALSE_ALERT_IGNORE" not in tici
   assert '"Back To"' in tici
-  assert "Return to NAP settings." in tici
+  assert "Return to Endless Voyage settings." in tici
   assert "hypermile" in mici
   assert "one-pedal long" in mici
   assert "adaptive accel" in mici
   assert '"acceleration"' in mici
-  assert "NAPMapSpeedAccel" in mici
+  assert "EVMapSpeedAccel" in mici
   mici_widgets = mici.split("self._scroller.add_widgets", 1)[1]
   assert mici_widgets.index("self._accel") < mici_widgets.index("adaptive_accel")
   assert mici_widgets.index("adaptive_accel") < mici_widgets.index("self._follow_distance_city")
   assert mici_widgets.index("self._follow_distance_city") < mici_widgets.index("self._follow_distance_hwy")
-  assert mici_widgets.index("self._follow_distance_hwy") < mici_widgets.index("lat_handoff")
-  assert mici_widgets.index("lat_handoff") < mici_widgets.index("one_pedal")
+  assert mici_widgets.index("self._follow_distance_hwy") < mici_widgets.index("one_pedal")
   assert mici_widgets.index("one_pedal") < mici_widgets.index("hypermile")
   assert "city follow distance" in mici
   assert "highway follow distance" in mici
@@ -595,14 +595,16 @@ def test_driving_mannerisms_submenu_wires_params():
   assert "false alert ignore" not in mici
   assert "self._scroller.add_widgets" in mici
   assert "self._accel.refresh()" in mici
-  assert "DrivingMannerismsLayout" in nap
-  assert "Accel feel, follow, soft lat" in nap
-  assert "one-pedal" in nap
+  assert "SpeedFollowingLayout" in nap
+  assert "SteeringLayout" in nap
+  assert "AlertsDisplayLayout" in nap
+  assert "One-Pedal Long" in nap
   assert "lookahead, acceleration" not in nap
-  assert "_open_driving_mannerisms" in nap
-  assert "_close_driving_mannerisms" in nap
-  assert 'self._page = "driving_mannerisms"' in nap
-  assert "self._driving_mannerisms_page.render" in nap
+  assert "_open_speed_following" in nap
+  assert "_open_steering" in nap
+  assert "_open_alerts_display" in nap
+  assert 'self._page = "speed_following"' in nap
+  assert "self._speed_following_page.render" in nap
   defaults = (root / "selfdrive/ui/layouts/settings/nap_content.py").read_text()
   assert "def apply_nap_factory_defaults" in defaults
   assert "apply_nap_factory_defaults(self._params)" in nap
@@ -611,13 +613,13 @@ def test_driving_mannerisms_submenu_wires_params():
   keys = params_keys_text(root)
   assert "NAPDmSimulateLooking" not in keys
   assert "NAPDmFalseAlertIgnore" not in keys
-  assert "NAPVisionCheck" in keys
+  assert "EVVisionCheck" in keys
   assert "put_bool(NAP_VISION_CHECK, True)" in defaults
-  assert "DrivingMannerismsLayoutMici" in nap_mici
-  assert "driving mannerisms" in nap_mici
-  # Map Speed Limit submenu must stay on the main NAP list.
-  assert "Map Speed Limit" in nap
-  assert "map speed limit" in nap_mici
+  assert "SpeedFollowingLayoutMici" in nap_mici
+  assert "speed & following" in nap_mici
+  # Speed Limits & Signs submenu must stay on the main EV list.
+  assert "Speed Limits & Signs" in nap
+  assert "speed limits & signs" in nap_mici
 
 
 def test_planner_and_mpc_keep_radar_after_map_cap():

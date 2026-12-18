@@ -410,8 +410,8 @@ def test_planner_and_ui_wire_city_hwy_follow():
   nap_params = (root.parent / "opendbc_repo/opendbc/car/tesla/preap/nap_params.py").read_text()
   assert "FollowDistanceBlend" in planner
   assert "v_cruise=follow_max_ms" in planner
-  assert "NAPFollowDistanceCity" in keys
-  assert "NAPFollowDistanceHwy" in keys
+  assert "EVFollowDistanceCity" in keys
+  assert "EVFollowDistanceHwy" in keys
   assert "FOLLOW_DISTANCE_CITY" in nap_params
   assert "City Follow Distance" in tici
   assert "Highway Follow Distance" in tici

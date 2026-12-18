@@ -20,5 +20,5 @@ What still holds: a stopped car in our lane that the camera also sees (camera le
 the track, or camera lead not moving faster), any track while camera confidence is low (rain, spray),
 every moving track, and the standstill / <4 m/s low-speed stop (it reads the unfiltered track list).
 
-Param NAPRadarVisionSplit (BOOL, default On). Off = previous behaviour.
+Param EVRadarVisionSplit (BOOL, default On). Off = previous behaviour.
 """

@@ -135,7 +135,7 @@ def test_unlocked_tip_with_lead_still_steps_follow_distance():
   _frame(h, CRUISE_STALK_UP_1ST, MAX_MPH + 1)
   _frame(h, CRUISE_STALK_IDLE, MAX_MPH)
   assert PARAM_GAP_LOCK_BUMP not in h.params.d
-  assert h.params.d.get("NAPFollowDistanceHwy") == 3
+  assert h.params.d.get("EVFollowDistanceHwy") == 3
 
 
 def test_unlocked_tip_without_lead_still_steps_max():

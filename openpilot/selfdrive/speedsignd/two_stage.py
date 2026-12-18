@@ -121,16 +121,16 @@ REREAD_CONF = 0.85
 REREAD_GROW = 1.25
 # v2.2: planned reads. Range from the proposer box: d ~= FOCAL_PX * H / h.
 # After TRACK_MIN_HITS, range + closing speed (GPS / modelV2, else the fit)
-# give the time the sign reaches NAPSignReadDistM. No read before that; then a
+# give the time the sign reaches EVSignReadDistM. No read before that; then a
 # burst of BURST_READS full-res reads on consecutive scheduled frames, placed
 # so it ends at least one frame before the predicted strip / frame exit. The
 # value needs 2 agreeing reads, or 1 read >= STRONG_CONF on a box >= STRONG_PX.
 # One fallback read only if the whole burst was empty and the sign is in view.
 FOCAL_PX = 2648.0
 SIGN_H_M = 0.76
-READ_DIST_PARAM = "NAPSignReadDistM"
+READ_DIST_PARAM = "EVSignReadDistM"
 READ_DIST_DEFAULT_M = 40.0
-# Per-track read distance = max(NAPSignReadDistM, exit distance + margin).
+# Per-track read distance = max(EVSignReadDistM, exit distance + margin).
 # Exit distance: where the sign (mount height / lateral offset recovered from
 # its image position and range) leaves the strip top or the right edge.
 # Margin: EXIT_MARGIN_FRAMES scheduled frames at the current speed.
@@ -359,7 +359,7 @@ class SignTracker:
     self.tracks: list[Track] = []
     self._next = 1
     # v2.2: None keeps the v2.1 px triggers; a distance enables planned bursts.
-    self.target_m: float | None = target_m      # NAPSignReadDistM (floor); None = v2.1 px triggers
+    self.target_m: float | None = target_m      # EVSignReadDistM (floor); None = v2.1 px triggers
     self.read_s = READ_S_DEFAULT
 
   @property
@@ -367,7 +367,7 @@ class SignTracker:
     return self.target_m is not None
 
   def target_for(self, tr: Track, d_now: float, closing: float, v_ego: float | None, strip=None) -> float:
-    """max(NAPSignReadDistM, exit distance + margin of 1.5 scheduled frames)."""
+    """max(EVSignReadDistM, exit distance + margin of 1.5 scheduled frames)."""
     d_exit = exit_distance_m(tr.box, d_now, strip)
     margin = closing * self.read_spacing_s(v_ego) * EXIT_MARGIN_FRAMES
     return max(float(self.target_m or READ_DIST_DEFAULT_M), d_exit + margin)
@@ -389,7 +389,7 @@ class SignTracker:
     sp = self.read_spacing_s(v_ego)
     # Burst ENDS at the read distance: the closest point still inside the
     # strip / frame with margin (largest box, least blur). The
-    # NAPSignReadDistM floor keeps it from going nearer than that.
+    # EVSignReadDistM floor keeps it from going nearer than that.
     start = t_target - sp * (BURST_READS - 1)
     # Geometric exit time too (the read distance already clears it by the margin).
     d_exit = exit_distance_m(tr.box, d1, strip)

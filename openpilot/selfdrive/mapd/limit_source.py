@@ -1,6 +1,6 @@
 """Speed limit source selection (PR #391 design).
 
-A) NAPSpeedLimitPreferOsm: global source toggle. Off (default) keeps the
+A) EVSpeedLimitPreferOsm: global source toggle. Off (default) keeps the
    existing order: confirmed sign > Tesla-learned > live Tesla > OSM.
    On: confirmed sign > OSM (Tesla is still read and shown, never used).
    Per road: the driver's manual override from the LIMIT popup (B / C).
@@ -9,7 +9,7 @@ B/C) NAPSpeedLimitManual {"mph", "seq"} from the LIMIT-plate long-press popup
    heading the car is on now and stores it as a confirmed override row starting
    at the car (both directions from there on, never behind; #387). Clear uses
    NAPSpeedSignClearOverride.
-Optional rule: NAPSpeedLimitOsmFallback (default On). When the Tesla value
+Optional rule: EVSpeedLimitOsmFallback (default On). When the Tesla value
    that would win (learned or live) and the tagged OSM limit differ by more
    than FALLBACK_DIFF_MPH, OSM is used and the spot goes on the sign review
    list. Estimated (road-type default) OSM never triggers it.
@@ -20,8 +20,8 @@ import json
 
 from openpilot.selfdrive.mapd.tesla_limit import MPH_TO_MS, SOURCE_LEARNED, SOURCE_TESLA, select_current
 
-PARAM_PREFER_OSM = "NAPSpeedLimitPreferOsm"
-PARAM_OSM_FALLBACK = "NAPSpeedLimitOsmFallback"
+PARAM_PREFER_OSM = "EVSpeedLimitPreferOsm"
+PARAM_OSM_FALLBACK = "EVSpeedLimitOsmFallback"
 PARAM_MANUAL = "NAPSpeedLimitManual"
 FALLBACK_DIFF_MPH = 20
 SOURCE_OSM_FALLBACK = "osm_fallback"

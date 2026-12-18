@@ -15,10 +15,10 @@ from __future__ import annotations
 
 import math
 
-PARAM_ENABLED = "NAPQuietChimes"  # BOOL, default On
-# Volume presets for NAPQuietChimesLevel (INT 0..3):
+PARAM_ENABLED = "EVQuietChimes"  # BOOL, default On
+# Volume presets for EVQuietChimesLevel (INT 0..3):
 #   0 Ninja 15%, 1 Whisper 35% (default), 2 Polite 55%, 3 Nag 75%.
-PARAM_LEVEL = "NAPQuietChimesLevel"
+PARAM_LEVEL = "EVQuietChimesLevel"
 PRESET_SCALES = (0.15, 0.35, 0.55, 0.75)
 PRESET_LABELS = ("Ninja", "Whisper", "Polite", "Nag")
 DEFAULT_LEVEL = 1  # Whisper

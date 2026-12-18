@@ -54,13 +54,13 @@ class Params:
     self.map_mode, self.accel, self.follow = map_mode, accel, follow
 
   def get(self, key, return_default=False):
-    return {"NAPFollowDistance": self.follow, "NAPFollowDistanceCity": self.follow, "NAPFollowDistanceHwy": self.follow,
-            "NAPMapSpeedAccel": self.accel, "NAPMapSpeedMode": self.map_mode, "NAPMapSpeedOffsetMph": 0,
-            "NAPMapSpeedLookahead": 2, "NAPCurveFollow": 2, "NAPSightCap": 1}.get(key)
+    return {"NAPFollowDistance": self.follow, "EVFollowDistanceCity": self.follow, "EVFollowDistanceHwy": self.follow,
+            "EVMapSpeedAccel": self.accel, "EVMapSpeedMode": self.map_mode, "EVMapSpeedOffsetMph": 0,
+            "EVMapSpeedLookahead": 2, "EVCurveFollow": 2, "EVSightCap": 1}.get(key)
 
   def get_bool(self, key):
-    return {"NAPAdaptiveAccel": False, "NAPHypermile": False, "NAPHypermileHillClimb": True,
-            "NAPFollowDistanceSplitMigrated": True, "NAPGapLock": True, "NAPObstacleBrake": False}.get(key, False)
+    return {"EVAdaptiveAccel": False, "EVHypermile": False, "EVHypermileHillClimb": True,
+            "EVFollowDistanceSplitMigrated": True, "EVGapLock": True, "EVObstacleBrake": False}.get(key, False)
 
   def put_bool(self, key, value):
     pass
@@ -146,7 +146,7 @@ def drive(rng, frames, exp_mode):
     ctl.longControlState = LongCtrlState.pid if engaged and gas_t == 0 else LongCtrlState.off
     ctl.curvature = curv
     sd = messaging.new_message("selfdriveState").selfdriveState
-    # comma 0.11.3 removed SelfdriveState.experimentalMode; NAPModelSpeed is a param now,
+    # comma 0.11.3 removed SelfdriveState.experimentalMode; EVModelSpeed is a param now,
     # so exp_mode only selects the case label here.
     sd.personality = log.LongitudinalPersonality.standard
     sd.enabled = engaged

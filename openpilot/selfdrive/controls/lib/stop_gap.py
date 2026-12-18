@@ -35,7 +35,7 @@ lead obstacle STOP_DISTANCE_M (6 m) back and would otherwise end the
 approach there. FCW and force-decel keep their deeper command. The law's
 own hard-decel floor, trust bound, MAX, map and curve ceilings are applied
 unchanged, a leaving lead fades the regime with the law's leave fade, and
-Gap Lock keeps its meters (the regime is off while locked). NAPStopGap
+Gap Lock keeps its meters (the regime is off while locked). EVStopGap
 (default on) turns it off; with it off, or w at 0, the command is the
 existing law exactly. STOP_DISTANCE_M itself is not changed.
 """
@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import math
 
-STOP_GAP_PARAM = "NAPStopGap"
+STOP_GAP_PARAM = "EVStopGap"
 
 # Settle distance behind a stopped lead, used only for this target (~10 ft).
 STOP_GAP_SETTLE_M = 3.0

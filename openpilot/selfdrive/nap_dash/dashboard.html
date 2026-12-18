@@ -553,7 +553,7 @@ function renderMain() {
     root.appendChild(renderControl(ctrls[i]));
   }
   for (i = 0; i < ctrls.length; i++) {
-    if (ctrls[i].param === "NAPTeslaLimitEnable") { appendReviewFlags(root); break; }
+    if (ctrls[i].param === "EVTeslaLimitEnable") { appendReviewFlags(root); break; }
   }
   if (linkDown) lockActions(true);
   fitPane();

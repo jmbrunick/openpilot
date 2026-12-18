@@ -474,7 +474,7 @@ class Car:
     last_hud_kph = float(self.v_cruise_helper.v_cruise_kph)
     steer_deg = float(getattr(CS, 'steeringAngleDeg', 0.0) or 0.0)
     curve_kappa, curve_yaw = self._curve_cornering()
-    # NAPCurveFollow = 2: the planner's continuous curve term owns bends and MAX
+    # EVCurveFollow = 2: the planner's continuous curve term owns bends and MAX
     # is never touched. CurveMaxHold is fed engaged=False, which resets it and
     # passes posted / HUD MAX straight through (no cap, snapshot, restore or
     # posted freeze). 0 / 1 (shadow): CurveMaxHold runs exactly as before.
@@ -987,7 +987,7 @@ class Car:
 
   def _refresh_map_speed_params(self):
     self._curve_follow_mode = read_curve_follow_mode(self.params)
-    refresh_curve_speed_scale(self.params)  # NAPCurveSpeedScale (nap/curve_speed/scale.py)
+    refresh_curve_speed_scale(self.params)  # EVCurveSpeedScale (nap/curve_speed/scale.py)
     mode, offset, lookahead, accel = read_map_speed_params(self.params)
     hm_on = read_hypermile_params(self.params)
     self._map_speed_mode = mode

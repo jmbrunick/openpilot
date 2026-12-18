@@ -96,7 +96,7 @@ class MutedRoadView:
     alert_renderer.render(hud_rect)
     rl.end_scissor_mode()
 
-    # NAP Muted Sign Confirm (param NAPMutedSignConfirm, default 1): centered prompt + one large Confirm.
+    # NAP Muted Sign Confirm (param EVMutedSignConfirm, default 1): centered prompt + one large Confirm.
     # Drawn after the alert, and only when no alert is on screen (the alert has priority).
     try:
       sc = self._sign_confirm

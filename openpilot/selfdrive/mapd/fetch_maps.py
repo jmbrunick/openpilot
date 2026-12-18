@@ -128,7 +128,7 @@ def load_installed_revision(dest: str | None = None) -> tuple[str, str]:
   """Return (revision, zst sha256) recorded after a successful install.
 
   Prefers the sidecar next to the sqlite so the check works without a
-  params rebuild. Falls back to NAPMapSpeedDbRevision / NAPMapSpeedDbSha256.
+  params rebuild. Falls back to EVMapSpeedDbRevision / EVMapSpeedDbSha256.
   """
   dest = os.path.abspath(dest or default_db_path())
   sidecar = _sidecar_path(dest)

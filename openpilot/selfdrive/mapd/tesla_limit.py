@@ -1,4 +1,4 @@
-"""Tesla Pre-AP map speed limit from the chassis CAN (NAPTeslaLimitEnable).
+"""Tesla Pre-AP map speed limit from the chassis CAN (EVTeslaLimitEnable).
 
 Two IC messages on bus 0 (opendbc tesla_preap.dbc):
   0x238 UI_driverAssistRoadSign, mux UI_roadSign == 3: UI_baseMapSpeedLimitMPS
@@ -10,8 +10,8 @@ Two IC messages on bus 0 (opendbc tesla_preap.dbc):
         was always 0 on this US car (mph); 1 is treated as kph. Display /
         unknown fallback only; it NEVER confirms.
 
-NAPTeslaLimitEnable alone is log-only (liveMapDataNAP tesla* fields + the
-both-maps review notes). NAPTeslaLimitPrimary (default on) runs the same CAN
+EVTeslaLimitEnable alone is log-only (liveMapDataNAP tesla* fields + the
+both-maps review notes). EVTeslaLimitPrimary (default on) runs the same CAN
 read by itself and changes what mapd publishes:
   current limit (speedLimit, MAX = limit + offset):
       confirmed sign > active Tesla-learned section (tesla_learned.py) >
@@ -30,7 +30,7 @@ read by itself and changes what mapd publishes:
 Auto-confirm still compares a read with raw OSM (osmRawMph) and the plain
 debounced Tesla value (teslaBaseMph / teslaValid), never the published value,
 and learned sections never count as confirmations. MPP is never used for a limit.
-The learned layer and its review notes ride on NAPTeslaLimitPrimary (no
+The learned layer and its review notes ride on EVTeslaLimitPrimary (no
 separate param): learning only makes sense while Tesla is the primary source.
 """
 from __future__ import annotations
@@ -161,14 +161,14 @@ class TeslaCanReader:
         self.fusion.add_mpp(t, mpp_mph(float(raw), units_kph=bool(units)))
 
 
-PARAM_ENABLE = "NAPTeslaLimitEnable"
+PARAM_ENABLE = "EVTeslaLimitEnable"
 FLAG_PERIOD_S = 1.0
 
-# NAPTeslaLimitPrimary (default on): the Tesla base limit is the CURRENT limit
+# EVTeslaLimitPrimary (default on): the Tesla base limit is the CURRENT limit
 # mapd publishes when no confirmed sign covers the spot. It needs the CAN
 # read, so mapd runs the reader while either param is on; review notes stay
-# with NAPTeslaLimitEnable only.
-PARAM_PRIMARY = "NAPTeslaLimitPrimary"
+# with EVTeslaLimitEnable only.
+PARAM_PRIMARY = "EVTeslaLimitPrimary"
 SOURCE_TESLA = "tesla"
 SOURCE_LEARNED = "tesla_learned"   # active Tesla-learned section (tesla_learned.py); beats live Tesla
 MPH_TO_MS = 0.44704
@@ -187,7 +187,7 @@ SEEN_GRACE_S = 1.0    # a Tesla value seen this recently still counts through on
 
 
 class TeslaPrimary:
-  """Current limit from the Tesla base map for NAPTeslaLimitPrimary.
+  """Current limit from the Tesla base map for EVTeslaLimitPrimary.
 
   Priority (mapd): confirmed sign override > active learned section > this
   value > raw OSM.
@@ -378,7 +378,7 @@ def cap_town_tesla(tesla_mph: int, osm_ms: float, osm_estimated: bool) -> int:
 def select_current(sign_ms: float | None, tesla_mph: int, osm_ms: float,
                    learned_ms: float | None = None, hold_ms: float | None = None,
                    osm_estimated: bool = True) -> tuple[float, str | None]:
-  """(published current limit m/s, source) for NAPTeslaLimitPrimary.
+  """(published current limit m/s, source) for EVTeslaLimitPrimary.
 
   Priority (Justin, Oct 23 + Oct 27): confirmed sign section > held Yes
   (SignHold) > active learned section > live (or held) Tesla > OSM. Tesla beats
@@ -417,7 +417,7 @@ def next_for_published(nxt: tuple[float, float] | None, published_ms: float) -> 
 
 
 class MapdTeslaHook:
-  """mapd side of NAPTeslaLimitEnable / NAPTeslaLimitPrimary: drains `can`, fuses,
+  """mapd side of EVTeslaLimitEnable / EVTeslaLimitPrimary: drains `can`, fuses,
   picks the Tesla current limit (primary) and runs review flags (enable only).
 
   Only exists while either param is on, so the `can` subscription (100 Hz) costs
@@ -434,8 +434,8 @@ class MapdTeslaHook:
     self.learned = None       # TeslaLearned, created on first use while primary_on
     self._learn_drive = int(time.time())  # noqa: TID251  one mapd start = one drive (only_onroad)
     # Set by mapd from the params each reload.
-    self.flags_on = True      # NAPTeslaLimitEnable: review notes
-    self.primary_on = False   # NAPTeslaLimitPrimary: Tesla sets the current limit
+    self.flags_on = True      # EVTeslaLimitEnable: review notes
+    self.primary_on = False   # EVTeslaLimitPrimary: Tesla sets the current limit
     self._flag_t = -1e9
     self._prop_seq = None
     self._sign_seq = None
@@ -465,14 +465,14 @@ class MapdTeslaHook:
       pass
 
   def primary_mph(self, now: float, road=None) -> int:
-    """Tesla mph for the published limit (0 = use OSM); 0 while NAPTeslaLimitPrimary is off."""
+    """Tesla mph for the published limit (0 = use OSM); 0 while EVTeslaLimitPrimary is off."""
     if not self.primary_on:
       self.primary.reset()
       return 0
     return self.primary.update(self.reader.fusion, now, road)
 
   def learned_store(self):
-    """The Tesla-learned table (loaded once), or None while NAPTeslaLimitPrimary is off."""
+    """The Tesla-learned table (loaded once), or None while EVTeslaLimitPrimary is off."""
     if not self.primary_on:
       return None
     if self.learned is None:

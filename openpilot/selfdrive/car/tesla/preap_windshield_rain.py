@@ -39,7 +39,7 @@ can rewipe without waiting for heavy≈9; Drier light gap is ~5–8 s,
 Dry ~8–12 s. Below acquire, a thin-rain floor (THIN_ON≈HOLD_ON) still
 fires an occasional INTERVAL1 after thin_gap_s (Drier ~18 s, Dry ~22 s,
 Mid ~36 s) so light mist does not sit quiet for minutes. Drier acquires
-on one wet look (park / v≈0 still suppress TX). NAPWiperSensitivity
+on one wet look (park / v≈0 still suppress TX). EVWiperSensitivity
 (0–4, mid=2) scales acquire, repeat, looks, the light gap, and the
 thin gap. Park / v≈0 suppress is in body controls; scoring still runs.
 Off still leaves the real stalk.
@@ -49,7 +49,7 @@ log showed bokeh=49165 — wrong Y scale or a bandpass blowup. Impossible
 magnitudes are invalid/dry (they must not latch HOLD or look like rain
 returning after a wipe). Real heavy-rain scores above ~12 are still wet.
 
-VisionIpc runs only while NAPWiperSpeed is Auto. Off stops the
+VisionIpc runs only while EVWiperSpeed is Auto. Off stops the
 helper, drop HOLD, and do not recv ROAD. The helper is SCHED_OTHER
 (nice 10): blocking recv, conflate
 ROAD then WIDE. Numpy scoring while idle runs once per SCORE_PERIOD_S
@@ -181,7 +181,7 @@ HEAVY_ON = 9.0
 # applies unless the score is truly HEAVY_ON — do not 4 s-thrash.
 REWIPE_ON = HEAVY_ON
 # 0 = wipe sooner / more often (more dry). 4 = tolerate more film (more wet).
-NAP_WIPER_SENSITIVITY = "NAPWiperSensitivity"
+NAP_WIPER_SENSITIVITY = "EVWiperSensitivity"
 WIPER_SENSITIVITY_MIN = 0
 WIPER_SENSITIVITY_MAX = 4
 WIPER_SENSITIVITY_DEFAULT = 2
@@ -267,7 +267,7 @@ def clip_sensitivity(index: int) -> int:
 
 
 def set_wiper_sensitivity(index: int | None) -> None:
-  """Tests inject 0–4. None returns to NAPWiperSensitivity / mid default."""
+  """Tests inject 0–4. None returns to EVWiperSensitivity / mid default."""
   global _sensitivity_override
   _sensitivity_override = None if index is None else clip_sensitivity(index)
 

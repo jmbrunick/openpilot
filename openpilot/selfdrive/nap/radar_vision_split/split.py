@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-PARAM_ENABLED = "NAPRadarVisionSplit"  # BOOL, default On
+PARAM_ENABLED = "EVRadarVisionSplit"  # BOOL, default On
 
 MIN_VISION_PROB = 0.7      # camera must be confident about its lead
 MIN_GAP_M = 12.0           # camera lead at least this far beyond the radar track

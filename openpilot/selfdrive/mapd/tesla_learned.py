@@ -1,6 +1,6 @@
 """Tesla-learned limits: remember where the Tesla base map disagrees with OSM.
 
-Gated by NAPTeslaLimitPrimary (default on). Tesla gives only the limit where
+Gated by EVTeslaLimitPrimary (default on). Tesla gives only the limit where
 the car is now, so on its own it cannot drive the early slowdown. This file
 records, per OSM way section, the debounced Tesla base limit (0x238 mux 3)
 wherever it disagrees with raw OSM, so a later drive can look ahead with it.
@@ -56,12 +56,12 @@ W, B, MPH, OSM, N, FIRST, LAST, DRIVE, ACTIVE, DRIVES = range(10)
 
 
 def learned_path() -> str:
-  env = os.environ.get("NAP_TESLA_LEARNED")
+  env = os.environ.get("EV_TESLA_LEARNED") or os.environ.get("NAP_TESLA_LEARNED")
   if env:
     return env
-  base = "/data/media/0/nap" if os.path.isdir("/data/media/0") else os.path.join(
-    os.path.expanduser("~"), ".comma", "media", "0", "nap")
-  return os.path.join(base, FILENAME)
+  from openpilot.selfdrive.ev.settings_backup import ev_data_dir, migrate_nap_map_data
+  migrate_nap_map_data()
+  return os.path.join(ev_data_dir(), FILENAME)
 
 
 def bin_of(s: float) -> int:

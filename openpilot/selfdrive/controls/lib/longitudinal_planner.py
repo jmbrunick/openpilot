@@ -204,7 +204,7 @@ class LongitudinalPlanner:
                        and CP.openpilotLongitudinalControl and not CP.pcmCruise)
     self._params = Params() if params is None else params
     self.nap_follow_dist = self._params.get("NAPFollowDistance", return_default=True) if self._is_preap else None
-    self.nap_adaptive_accel = self._params.get_bool("NAPAdaptiveAccel") if self._is_preap else False
+    self.nap_adaptive_accel = self._params.get_bool("EVAdaptiveAccel") if self._is_preap else False
     self._model_speed_on = model_speed_param_enabled(self._params) if self._is_preap else False
     self._stop_gap_on = stop_gap_param_enabled(self._params) if self._is_preap else False
     self._hypermile_on = read_hypermile_params(self._params) if self._is_preap else False
@@ -228,7 +228,7 @@ class LongitudinalPlanner:
     self._corner_curvature = 0.0
     self._curve_preview = CurvePreview()
     self.curve_preview_a = PREVIEW_FREE_A_MS2
-    # Curve-follow (NAPCurveFollow 0 off / 1 shadow / 2 active). Shadow computes
+    # Curve-follow (EVCurveFollow 0 off / 1 shadow / 2 active). Shadow computes
     # and logs only; the old preview and CurveMaxHold stay in force.
     self._cf_mode = read_curve_follow_mode(self._params) if self._is_preap else MODE_OFF
     self._curve_follow = CurveFollow()
@@ -236,7 +236,7 @@ class LongitudinalPlanner:
     self._cf_trusted = False
     self._cf_faulted = False
     self._cf_cycle = 0
-    # Sight-distance cap (NAPSightCap 0 off / 1 shadow). LOG ONLY: nothing reads it.
+    # Sight-distance cap (EVSightCap 0 off / 1 shadow). LOG ONLY: nothing reads it.
     self._sc_mode = read_sight_cap_mode(self._params) if self._is_preap else SIGHT_MODE_OFF
     self._sight_cap = SightCap()
     self._sc_faulted = False
@@ -270,9 +270,9 @@ class LongitudinalPlanner:
     self._unified_fault_count = 0
     self._unified_fault_logged = False
     self._cycle_log = CycleTimeLog()
-    # NAP model-speed blend (Pre-AP, NAPModelSpeed on only; nap_model_speed.py).
+    # NAP model-speed blend (Pre-AP, EVModelSpeed on only; nap_model_speed.py).
     self._model_blend = ModelSpeedBlend()
-    self._turn_slow = TurnEarlySlow()  # NAPTurnModelEarlySlow (nap/turn_model/early_slow.py)
+    self._turn_slow = TurnEarlySlow()  # EVTurnModelEarlySlow (nap/turn_model/early_slow.py)
     self._turn_slow_on = turn_param_enabled(self._params) if self._is_preap else False
     self._turn_slow_last_log = -1e9
     self._model_blend_faulted = False
@@ -355,13 +355,13 @@ class LongitudinalPlanner:
       self.nap_follow_dist = self._params.get("NAPFollowDistance", return_default=True)
       self._hypermile_on = read_hypermile_params(self._params)
       self._hypermile_hill_climb = read_hypermile_hill_climb(self._params)
-      self.nap_adaptive_accel = self._params.get_bool("NAPAdaptiveAccel")
+      self.nap_adaptive_accel = self._params.get_bool("EVAdaptiveAccel")
       self._map_speed_mode, self._map_speed_offset_kph, self._map_speed_lookahead, self._map_speed_accel = (
         read_map_speed_params(self._params)
       )
       self._follow_blend.read_setpoints(self._params)
       self._cf_mode = read_curve_follow_mode(self._params)
-      refresh_curve_speed_scale(self._params)  # NAPCurveSpeedScale (nap/curve_speed/scale.py)
+      refresh_curve_speed_scale(self._params)  # EVCurveSpeedScale (nap/curve_speed/scale.py)
       self._turn_slow_on = turn_param_enabled(self._params)
       self._sc_mode = read_sight_cap_mode(self._params)
       self._gap_lock_enabled = gap_lock_param_enabled(self._params)
@@ -554,7 +554,7 @@ class LongitudinalPlanner:
     # always min()'d in (the old Experimental Mode path).
     # Pre-AP: the raw model is not min()'d here (that ratchets speed down).
     # The NAP model-speed blend below takes the model as one input
-    # (NAPModelSpeed, default on).
+    # (EVModelSpeed, default on).
     if not self._is_preap:
       output_a_target = min(output_a_target_e2e, output_a_target_mpc)
       self.output_should_stop = output_should_stop_e2e or output_should_stop_mpc
@@ -665,7 +665,7 @@ class LongitudinalPlanner:
                                                 rb_hint is not None or rb_v is not None, a_y_now, a_y_ahead,
                                                 curve_path=curve_path)
     elif self.model_blend_state or self.model_blend_stop or self.model_blend_verify_req:
-      # NAPModelSpeed turned off: forget the blend (state fields only; the command is untouched).
+      # EVModelSpeed turned off: forget the blend (state fields only; the command is untouched).
       self._model_blend.reset()
       self.model_blend_state = self.model_blend_why = self.model_blend_stop = 0
       self.model_blend_a = 0.0
@@ -679,7 +679,7 @@ class LongitudinalPlanner:
 
   def _apply_model_blend(self, sm, v_ego: float, a_cmd: float, reset_state: bool, rb_live: bool,
                          a_y_now, a_y_ahead, curve_path=None) -> float:
-    """NAP model-speed blend (NAPModelSpeed on). Returns the lead-free command.
+    """NAP model-speed blend (EVModelSpeed on). Returns the lead-free command.
 
     The model's request is a jerk-limited ceiling (<= 0) on NAP's own command,
     gated by corroboration; see nap_model_speed.py. A fault latches it off
@@ -768,7 +768,7 @@ class LongitudinalPlanner:
 
   def _turn_early_slow(self, model, v_ego: float, a_cmd: float, a_out: float, blocked: str, curve_path,
                        t_plan, v_plan) -> float:
-    """The one hook of NAPTurnModelEarlySlow: a sharp low-speed turn may start its slowdown from the model's
+    """The one hook of EVTurnModelEarlySlow: a sharp low-speed turn may start its slowdown from the model's
     filtered braking (nap/turn_model/early_slow.py). min() only; the curve ceiling is already in a_cmd."""
     if not self._turn_slow_on:
       if self._turn_slow.ceiling is not None or self._turn_slow.on:
@@ -1373,7 +1373,7 @@ class LongitudinalPlanner:
     from openpilot.selfdrive.controls.lib.path_object_response import brake_decel, confirmed_from_msg, gates_ok
     if self._frame % 20 == 0 or not hasattr(self, "_obstacle_brake_mode"):
       try:
-        self._obstacle_brake_mode = 1 if self._params.get_bool("NAPObstacleBrake") else 0
+        self._obstacle_brake_mode = 1 if self._params.get_bool("EVObstacleBrake") else 0
       except Exception:
         self._obstacle_brake_mode = 0
     try:

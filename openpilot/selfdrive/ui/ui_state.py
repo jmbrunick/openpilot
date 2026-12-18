@@ -314,7 +314,7 @@ class UIState:
     except Exception:
       self.radar_hud = False
     try:
-      self.speed_sign_log = self.params.get_bool("NAPSpeedSignLog")
+      self.speed_sign_log = self.params.get_bool("EVSpeedSignLog")
     except Exception:
       self.speed_sign_log = False
 

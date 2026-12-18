@@ -44,8 +44,8 @@ from dataclasses import dataclass
 
 from openpilot.selfdrive.controls.lib.radar_path_gate import path_y_at_x
 
-PARAM_CONE_LINE_HOLD = "NAPConeLineHold"
-PARAM_CONE_LINE_LOG = "NAPConeLineLog"
+PARAM_CONE_LINE_HOLD = "EVConeLineHold"
+PARAM_CONE_LINE_LOG = "EVConeLineLog"
 
 PUSH_ARM_S = 0.85
 PUSH_NM = 0.55

@@ -41,13 +41,13 @@ def test_old_saved_values_are_cleared_at_manager_start():
   for key in REMOVED_KEYS:
     assert not os.path.exists(os.path.join(path, key)), key
   # Kept NAP settings survive the migration.
-  params.put_bool("NAPConeLineLog", True, block=True)
+  params.put_bool("EVConeLineLog", True, block=True)
   params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
-  assert params.get_bool("NAPConeLineLog") is True
+  assert params.get_bool("EVConeLineLog") is True
 
 
 def test_legacy_vision_check_is_copied_before_clear_all():
-  """A saved legacy value is copied to NAPVisionCheck, then the old file is dropped."""
+  """A saved legacy value is copied to EVVisionCheck, then the old file is dropped."""
   from openpilot.selfdrive.monitoring.nap_vision_check import (
     PARAM_VISION_CHECK,
     migrate_vision_check_param,
@@ -63,7 +63,7 @@ def test_legacy_vision_check_is_copied_before_clear_all():
   assert params.get_bool(PARAM_VISION_CHECK) is False
   assert not os.path.exists(os.path.join(path, "NAPDmSimulateLooking"))
 
-  # Already-set NAPVisionCheck is not overwritten, and the legacy file is still dropped.
+  # Already-set EVVisionCheck is not overwritten, and the legacy file is still dropped.
   params.put_bool(PARAM_VISION_CHECK, True, block=True)
   with open(os.path.join(path, "NAPDmSimulateLooking"), "wb") as f:
     f.write(b"0")
@@ -71,7 +71,7 @@ def test_legacy_vision_check_is_copied_before_clear_all():
   assert params.get_bool(PARAM_VISION_CHECK) is True
   assert not os.path.exists(os.path.join(path, "NAPDmSimulateLooking"))
 
-  # clear_all after the migration leaves NAPVisionCheck in place.
+  # clear_all after the migration leaves EVVisionCheck in place.
   params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
   assert params.get_bool(PARAM_VISION_CHECK) is True
 

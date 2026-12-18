@@ -6,7 +6,7 @@ model's plan turns toward a stop. While a request is up, stopverifyd reads
 the road camera at RATE_HZ and answers with what it sees over the planned
 path: a lit red, yellow or green signal head (lights.scan) and a stop sign,
 from the red-octagon finder (selfdrive/nap_stopsign) on the same frame or
-from the optional other-sign reader (speedsignd NAPSignOthers) when it is
+from the optional other-sign reader (speedsignd EVSignOthers) when it is
 installed and confirms one. With no request the camera is not read at all.
 
 This module only reports; the planner decides (time to the line, the late

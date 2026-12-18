@@ -1,4 +1,4 @@
-"""NAP roundabout template (NAPRoundaboutTemplate): template shape, gates, exits, caps, takeover hold, limits."""
+"""NAP roundabout template (EVRoundaboutTemplate): template shape, gates, exits, caps, takeover hold, limits."""
 import math
 import re
 from pathlib import Path
@@ -328,7 +328,7 @@ def test_output_respects_accel_jerk_rate_and_panda(radius):
 
 def test_steering_only_no_longitudinal_outputs():
   src = (REPO / "selfdrive/controls/lib/nap_roundabout_template.py").read_text()
-  for word in ("accel =", "aTarget", "longitudinal", "vCruise", "NAPMapSpeedAccel"):
+  for word in ("accel =", "aTarget", "longitudinal", "vCruise", "EVMapSpeedAccel"):
     assert word not in src.split('"""', 2)[2], word
 
 
@@ -392,8 +392,8 @@ def test_controlsd_single_hook_and_order():
 
 def test_param_cereal_and_events_present():
   keys = (REPO / "common/nap_params_keys.h").read_text()
-  assert '{"NAPRoundaboutTemplate", {PERSISTENT, BOOL, "1"}}' in keys
-  assert '{"NAPRoundaboutAssist", {PERSISTENT, BOOL, "0"}}' in keys
+  assert '{"EVRoundaboutTemplate", {PERSISTENT, BOOL, "1"}}' in keys
+  assert '{"EVRoundaboutAssist", {PERSISTENT, BOOL, "0"}}' in keys
   capnp = (REPO / "cereal/log.capnp").read_text()
   for f in ("ringTemplateState @80 :UInt8", "ringTemplateAlert @81 :UInt8", "ringTemplateExitM @82 :Float32",
             "ringTemplateHold @83 :Bool", "roundaboutTemplateLap @124", "roundaboutTemplateHandback @125",  # renumbered on the 0.11.3 rebase

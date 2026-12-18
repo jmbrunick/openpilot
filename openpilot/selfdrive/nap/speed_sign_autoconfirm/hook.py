@@ -14,12 +14,12 @@ Decision gates added Dec 13 2026 (all inside tiers.decide; daytime auto-confirm 
   confirmed     -> the prompt closes quietly, outcome "already_confirmed", nothing stored (only while enabled)
 
 Params (daytime master switch default on; others default off / data-derived; see tiers.py):
-  NAPSpeedSignAutoConfirm        BOOL  1     tiered auto-confirm master switch (daytime; default ON since Dec 17 2026)
-  NAPSpeedSignAutoConfirmHigh    FLOAT 0.95  T_high (tier 1, sign alone)
-  NAPSpeedSignAutoConfirmLow     FLOAT 0.85  T_low  (tier 2 floor, map window)
-  NAPSpeedSignAutoConfirmWindowMph INT 5     tier-2 window: sign within this many mph of the limit OSM and Tesla agree on (both known and equal)
-  NAPSpeedSignConstructionTemp   BOOL  0     apply solid construction reads as Temp (never saved)
-  NAPSpeedSignAutoConfirmNight   BOOL  0     allow tier 1 / 2 auto-confirm at night / unknown daylight too
+  EVSpeedSignAutoConfirm        BOOL  1     tiered auto-confirm master switch (daytime; default ON since Dec 17 2026)
+  EVSpeedSignAutoConfirmHigh    FLOAT 0.95  T_high (tier 1, sign alone)
+  EVSpeedSignAutoConfirmLow     FLOAT 0.85  T_low  (tier 2 floor, map window)
+  EVSpeedSignAutoConfirmWindowMph INT 5     tier-2 window: sign within this many mph of the limit OSM and Tesla agree on (both known and equal)
+  EVSpeedSignConstructionTemp   BOOL  0     apply solid construction reads as Temp (never saved)
+  EVSpeedSignAutoConfirmNight   BOOL  0     allow tier 1 / 2 auto-confirm at night / unknown daylight too
 
 Every prompt is logged on close (always, ~300 B per prompt, capped) to
 speedsign_feedback/prompts.jsonl: mph, conf, agreeing reads, school / construction flags,
@@ -37,12 +37,12 @@ from openpilot.selfdrive.nap.speed_sign_autoconfirm import daylight, tiers
 from openpilot.selfdrive.nap.speed_sign_autoconfirm.daylight import gps_unix_ms  # noqa: F401  (speedsignd calls it)
 from openpilot.selfdrive.nap.speed_sign_autoconfirm.context import ContextBook
 
-PARAM = "NAPSpeedSignAutoConfirm"
-PARAM_HIGH = "NAPSpeedSignAutoConfirmHigh"
-PARAM_LOW = "NAPSpeedSignAutoConfirmLow"
-PARAM_CONSTR = "NAPSpeedSignConstructionTemp"
-PARAM_WINDOW = "NAPSpeedSignAutoConfirmWindowMph"
-PARAM_NIGHT = "NAPSpeedSignAutoConfirmNight"
+PARAM = "EVSpeedSignAutoConfirm"
+PARAM_HIGH = "EVSpeedSignAutoConfirmHigh"
+PARAM_LOW = "EVSpeedSignAutoConfirmLow"
+PARAM_CONSTR = "EVSpeedSignConstructionTemp"
+PARAM_WINDOW = "EVSpeedSignAutoConfirmWindowMph"
+PARAM_NIGHT = "EVSpeedSignAutoConfirmNight"
 PARAM_PERIOD_S = 5.0
 HEADING_DEG = 60.0
 AFTER_READ_M = 60.0

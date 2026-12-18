@@ -55,9 +55,9 @@ class FakeParams:
 
 
 def test_param_name_and_defaults():
-  assert PARAM_ENABLED == "NAPQuietChimes"
+  assert PARAM_ENABLED == "EVQuietChimes"
   assert QUIET_SCALE == 0.35
-  assert PARAM_LEVEL == "NAPQuietChimesLevel"
+  assert PARAM_LEVEL == "EVQuietChimesLevel"
   assert PRESET_SCALES == (0.15, 0.35, 0.55, 0.75)
   assert PRESET_LABELS == ("Ninja", "Whisper", "Polite", "Nag")
   assert DEFAULT_LEVEL == 1
@@ -198,9 +198,9 @@ def test_immediate_and_collision_ids_match_capnp_and_soundd():
 def test_wired_into_settings_params_soundd_and_ci():
   repo = Path(__file__).resolve().parents[5]
   keys = (repo / "openpilot/common/nap_params_keys.h").read_text()
-  assert '{"NAPQuietChimes", {PERSISTENT, BOOL, "1"}}' in keys
+  assert '{"EVQuietChimes", {PERSISTENT, BOOL, "1"}}' in keys
   content = (repo / "openpilot/selfdrive/ui/layouts/settings/nap_content.py").read_text()
-  assert 'NAP_QUIET_CHIMES = "NAPQuietChimes"' in content
+  assert 'NAP_QUIET_CHIMES = "EVQuietChimes"' in content
   assert "Joe Mode" in content
   assert "collision" in content.lower() or "Brake" in content
   tici = (repo / "openpilot/selfdrive/ui/layouts/settings/driving_mannerisms.py").read_text()
@@ -288,9 +288,9 @@ def test_quiet_chimes_level_change_picked_up_on_next_periodic_read():
 def test_level_param_and_preset_row_wired_into_settings():
   repo = Path(__file__).resolve().parents[5]
   keys = (repo / "openpilot/common/nap_params_keys.h").read_text()
-  assert '{"NAPQuietChimesLevel", {PERSISTENT, INT, "1"}}' in keys
+  assert '{"EVQuietChimesLevel", {PERSISTENT, INT, "1"}}' in keys
   content = (repo / "openpilot/selfdrive/ui/layouts/settings/nap_content.py").read_text()
-  assert 'NAP_QUIET_CHIMES_LEVEL = "NAPQuietChimesLevel"' in content
+  assert 'NAP_QUIET_CHIMES_LEVEL = "EVQuietChimesLevel"' in content
   assert 'QUIET_CHIMES_LEVEL_LABELS = ["Ninja", "Whisper", "Polite", "Nag"]' in content
   for pct in ("15%", "35%", "55%", "75%"):
     assert pct in content

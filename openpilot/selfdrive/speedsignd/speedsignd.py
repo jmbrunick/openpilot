@@ -102,7 +102,7 @@ from openpilot.selfdrive.speedsignd.paths import (
   OTHER_SIGNS_PARAM, PARAM_KEY, default_log_path, default_onnx_path, default_other_signs_path, default_proposer_path,
 )
 from openpilot.selfdrive.speedsignd import two_stage
-from openpilot.selfdrive.nap.speed_sign_digit import digit_reader as nap_digit   # NAPSignDigitReader, shadow, default off
+from openpilot.selfdrive.nap.speed_sign_digit import digit_reader as nap_digit   # EVSignDigitReader, shadow, default off
 from openpilot.selfdrive.speedsignd.detect_types import SpeedSign
 from openpilot.selfdrive.speedsignd.yolo import REFINE_OVERRIDE_CONF, SIGN_LIKE_CONF
 
@@ -803,7 +803,7 @@ def read_others_param(params) -> bool:
 
 
 def read_digit_param(params) -> bool:
-  """NAPSignDigitReader (shadow digit reader). Missing / bad -> off."""
+  """EVSignDigitReader (shadow digit reader). Missing / bad -> off."""
   try:
     return bool(params.get_bool(nap_digit.PARAM))
   except Exception:
@@ -811,7 +811,7 @@ def read_digit_param(params) -> bool:
 
 
 def read_plan_params(params) -> float:
-  """NAPSignReadDistM clamped to 15-60 m; bad / missing -> default."""
+  """EVSignReadDistM clamped to 15-60 m; bad / missing -> default."""
   try:
     v = params.get(two_stage.READ_DIST_PARAM)
     if v is None or v == "" or v == b"":
@@ -1554,14 +1554,14 @@ def main():
   two_period_s = 1.0 / two_stage.PROPOSER_HZ
   last_speed_ms = None
   scan_i = 0
-  # Other signs (NAPSignOthers, default Off): same proposer / tracker / crop,
+  # Other signs (EVSignOthers, default Off): same proposer / tracker / crop,
   # optional classifier, display / log only. Never touches longitudinal.
   from openpilot.common.params import Params
   others_params = Params()
   apply_plan_params(tracker, read_plan_params(others_params))
   others = other_signs_mod.OtherSigns(other_signs_mod.OnnxFamilyReader(default_other_signs_path()))
   others.set_enabled(read_others_param(others_params))
-  digit_rd = nap_digit.DigitReader()   # NAPSignDigitReader shadow digit reader, default off
+  digit_rd = nap_digit.DigitReader()   # EVSignDigitReader shadow digit reader, default off
   digit_rd.set_enabled(read_digit_param(others_params))
   others_param_t = time.monotonic()
   others_pub_t = 0.0
@@ -1628,8 +1628,8 @@ def main():
   sign_seq = 0
   sign_loc: dict | None = None
   plate = confirm.PlateState()
-  auto_conf = AutoConfirm()   # NAPSignAutoConfirm, default off
-  ss_auto = SpeedSignAutoConfirm()   # NAPSpeedSignAutoConfirm (tiers) / daytime default on; NAPSpeedSignConstructionTemp default off
+  auto_conf = AutoConfirm()   # EVSignAutoConfirm, default off
+  ss_auto = SpeedSignAutoConfirm()   # EVSpeedSignAutoConfirm (tiers) / daytime default on; EVSpeedSignConstructionTemp default off
   answer_t = 0.0
   exempt_next = 0.0
   # Proposer CPU seconds since the last reader sample. Subtracted from the

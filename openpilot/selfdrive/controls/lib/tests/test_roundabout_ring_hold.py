@@ -1,5 +1,5 @@
 """Roundabout ring hold (Oct 1 pm, 0000013c): cap against the map circle, exit-window floor, driver-press debounce, earlier latch, exit blinker.
-NAPRoundaboutAssist stays default Off (Off bit-identical: test_roundabout_guide.py). Curvature + = right; the Sep 29 ring is CCW (circulation < 0)."""
+EVRoundaboutAssist stays default Off (Off bit-identical: test_roundabout_guide.py). Curvature + = right; the Sep 29 ring is CCW (circulation < 0)."""
 import json
 import math
 from pathlib import Path

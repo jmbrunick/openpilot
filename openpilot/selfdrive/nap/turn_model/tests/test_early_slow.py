@@ -1,4 +1,4 @@
-"""NAPTurnModelEarlySlow (nap/turn_model/early_slow.py): the model's filtered braking may start the slowdown
+"""EVTurnModelEarlySlow (nap/turn_model/early_slow.py): the model's filtered braking may start the slowdown
 for a sharp, low-speed turn; our curve ceiling stays the backstop (planner tests: controls/tests)."""
 import itertools
 import json
@@ -51,14 +51,14 @@ class _P:
     self.value, self.raises = value, raises
 
   def get_bool(self, key):
-    assert key == "NAPTurnModelEarlySlow"
+    assert key == "EVTurnModelEarlySlow"
     if self.raises:
       raise RuntimeError("no such key")
     return self.value
 
 
 def test_param_is_on_by_default_and_only_an_explicit_zero_turns_it_off():
-  assert es.PARAM_KEY == "NAPTurnModelEarlySlow"
+  assert es.PARAM_KEY == "EVTurnModelEarlySlow"
   assert turn_param_enabled(_P(True)) is True
   assert turn_param_enabled(_P(False)) is False
   assert turn_param_enabled(_P(raises=True)) is True
@@ -68,7 +68,7 @@ def test_param_is_on_by_default_and_only_an_explicit_zero_turns_it_off():
 def test_param_key_is_declared_on_by_default():
   import pathlib
   hdr = (pathlib.Path(__file__).resolve().parents[4] / "common/nap_params_keys.h").read_text()
-  assert '{"NAPTurnModelEarlySlow", {PERSISTENT, BOOL, "1"}}' in hdr
+  assert '{"EVTurnModelEarlySlow", {PERSISTENT, BOOL, "1"}}' in hdr
 
 
 def test_straight_road_is_a_no_op_whatever_the_model_asks():

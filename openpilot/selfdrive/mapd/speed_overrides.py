@@ -104,12 +104,12 @@ STRAIGHT_DEG = 30.0    # straight-through continuation at a way end (name change
 
 
 def overrides_path() -> str:
-  env = os.environ.get("NAP_MAP_SPEED_OVERRIDES")
+  env = os.environ.get("EV_MAP_SPEED_OVERRIDES") or os.environ.get("NAP_MAP_SPEED_OVERRIDES")
   if env:
     return env
-  base = "/data/media/0/nap" if os.path.isdir("/data/media/0") else os.path.join(
-    os.path.expanduser("~"), ".comma", "media", "0", "nap")
-  return os.path.join(base, FILENAME)
+  from openpilot.selfdrive.ev.settings_backup import ev_data_dir, migrate_nap_map_data
+  migrate_nap_map_data()
+  return os.path.join(ev_data_dir(), FILENAME)
 
 
 EARTH_R = 6371000.0
@@ -451,8 +451,8 @@ def parse_confirmed(raw) -> dict | None:
   return out
 
 
-# Auto-confirm sources (NAPSignAutoConfirm). The stored row says which map agreed.
-AUTO_SOURCES = ("tesla", "osm", "sign")   # "sign": tiered tier-1 (NAPSpeedSignAutoConfirm, sign alone)
+# Auto-confirm sources (EVSignAutoConfirm). The stored row says which map agreed.
+AUTO_SOURCES = ("tesla", "osm", "sign")   # "sign": tiered tier-1 (EVSpeedSignAutoConfirm, sign alone)
 MANUAL_SOURCE = "manual"   # driver-entered limit from the LIMIT-plate long-press popup
 
 
@@ -762,7 +762,7 @@ def request_override(mph: int, rec: dict | None, seq: float, params=None,
                      auto: str | None = None) -> bool:
   """HUD YES: hand the confirmed mph (+ the way / heading it was READ on) to mapd.
 
-  auto="tesla" / "osm" marks a speedsignd auto-confirm (NAPSignAutoConfirm):
+  auto="tesla" / "osm" marks a speedsignd auto-confirm (EVSignAutoConfirm):
   same override path, the row is stored with source sign_auto_<auto>.
   """
   payload: dict = {"mph": int(mph), "seq": float(seq)}
@@ -874,7 +874,7 @@ def effective_next(entries, db, way_id: int, coords, lat: float, lon: float, bea
   osm_next is mapd's OSM next (limit, distance) or None. lead_m is the GNSS-lag
   lead mapd already subtracts from OSM next distances; override events get the same.
 
-  learned (NAPTeslaLimitPrimary, Oct 23 2026) is an optional callable
+  learned (EVTeslaLimitPrimary, Oct 23 2026) is an optional callable
   (way_id, s) -> m/s or None: an ACTIVE Tesla-learned section. Priority at each
   point ahead: confirmed sign section > learned section > OSM. A learned value
   is an event like a sign section (start / end / change); it never masks a

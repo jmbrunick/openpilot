@@ -1,4 +1,4 @@
-"""Gap Lock authority (gap_lock_authority.py, NAPGapLockAuthority default On).
+"""Gap Lock authority (gap_lock_authority.py, EVGapLockAuthority default On).
 
 While Gap Lock holds a solid radar target it owns longitudinal: no curve
 ceilings, no MAX, no model-confidence / model-path terms. Target lost:
@@ -67,14 +67,14 @@ class _P:
 def test_param_is_on_by_default_and_only_an_explicit_zero_turns_it_off():
   assert gla.authority_param_enabled(_P(True))
   assert gla.authority_param_enabled(_P(None))  # unset / missing key
-  assert gla.authority_param_enabled(_P(KeyError("NAPGapLockAuthority")))
+  assert gla.authority_param_enabled(_P(KeyError("EVGapLockAuthority")))
   assert not gla.authority_param_enabled(_P(False))
 
 
 def test_param_default_on_in_the_keys_header():
   import pathlib
   hdr = (pathlib.Path(__file__).resolve().parents[3] / "common/nap_params_keys.h").read_text()
-  assert '{"NAPGapLockAuthority", {PERSISTENT, BOOL, "1"}}' in hdr
+  assert '{"EVGapLockAuthority", {PERSISTENT, BOOL, "1"}}' in hdr
 
 
 def test_mode_needs_the_locked_radar_track():
@@ -211,7 +211,7 @@ def test_lock_accelerates_in_a_turn_like_on_a_straight(monkeypatch):
 
 @pytest.mark.parametrize("speed_scale", [1.0, 1.12, 1.25])
 def test_lock_ignores_the_scaled_curve_ceilings(speed_scale, monkeypatch):
-  """NAPCurveSpeedScale (#440) scales curve follow, the curve cap and the turn +a limit. While the
+  """EVCurveSpeedScale (#440) scales curve follow, the curve cap and the turn +a limit. While the
   lock owns, none of them apply, so the locked command in a bend is the same at every scale and the
   same as on a straight. With authority off the scale does reach the command (the ceilings bind)."""
   from openpilot.selfdrive.controls.lib import longitudinal_planner as lp

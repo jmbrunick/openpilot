@@ -84,7 +84,7 @@ class Controls:
 
     self.steer_limited_by_safety = False
     self._is_preap = is_preap_car(self.CP)
-    # Roundabout Steering Assist (NAPRoundaboutAssist, Pre-AP only, default Off).
+    # Roundabout Steering Assist (EVRoundaboutAssist, Pre-AP only, default Off).
     self.rb_assist = RoundaboutAssist(self._is_preap, self.params)
     self.rb_template = RoundaboutTemplateHook(self._is_preap, self.params)  # NAP roundabout template
     self.curvature = 0.0
@@ -94,7 +94,7 @@ class Controls:
     # Lane change -> driver turn: blinker hold + manual-turn lat pause.
     self._lane_change_turn = LaneChangeTurnHold()
     self._lat_active_prev = False
-    # Default On (NAPDriverLatHandoff=1) for Pre-AP. Re-read each cycle so
+    # Default On (EVDriverLatHandoff=1) for Pre-AP. Re-read each cycle so
     # Settings → NAP can turn it Off immediately if gravel/wind misbehave.
     self.lat_handoff = DriverLateralHandoff(
       enabled=handoff_enabled(
@@ -256,7 +256,7 @@ class Controls:
     # else branch below, i.e. only when the cone zone was inactive, so it was
     # always 0 exactly when needed. Read it unconditionally and log it. It stays
     # log-only: the legacy shift is NOT passed to the hold (cone_shift stays 0);
-    # actuation belongs to selfdrive/nap/cone_avoid behind NAPConeAvoid.
+    # actuation belongs to selfdrive/nap/cone_avoid behind EVConeAvoid.
     try:
       self._legacy_cone_shift_log = float(getattr(cone, "wouldSteer", 0.0)) if cone is not None else 0.0
     except (TypeError, ValueError):

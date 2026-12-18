@@ -29,9 +29,9 @@ def test_stock_toggles_come_from_device_source():
   assert enable["needs_restart"] is True
   assert "attention is required" in enable["description"]
 
-  # comma removed Experimental Mode in 0.11.3; NAPModelSpeed (NAP mannerisms) replaces it.
+  # comma removed Experimental Mode in 0.11.3; EVModelSpeed (NAP mannerisms) replaces it.
   assert not [c for c in manifest["controls"] if c.get("param") == "ExperimentalMode"]
-  model_speed = _by_param(manifest, "NAPModelSpeed")
+  model_speed = _by_param(manifest, "EVModelSpeed")
   assert model_speed["panel"] == "nap_mannerisms"
   assert model_speed["writer"] == "bool"
 
@@ -47,22 +47,22 @@ def test_stock_toggles_come_from_device_source():
 
 def test_mannerisms_and_map_speed_are_discovered_not_hand_listed():
   manifest = discover_manifest(ROOT)
-  handoff = _by_param(manifest, "NAPDriverLatHandoff")
+  handoff = _by_param(manifest, "EVDriverLatHandoff")
   assert handoff["panel"] == "nap_mannerisms"
   assert handoff["title"] == "Soft Lateral Handoff"
-  hyper = _by_param(manifest, "NAPHypermile")
+  hyper = _by_param(manifest, "EVHypermile")
   assert hyper["writer"] == "hypermile"
-  mode = _by_param(manifest, "NAPMapSpeedMode")
+  mode = _by_param(manifest, "EVMapSpeedMode")
   assert mode["panel"] == "nap_map"
   assert mode["choices"] == ["Off", "Display", "Cap", "Follow"]
   assert mode["values"] == [0, 1, 2, 3]
-  sign = _by_param(manifest, "NAPSpeedSignLog")
+  sign = _by_param(manifest, "EVSpeedSignLog")
   assert sign["writer"] == "bool"
-  assert sign["panel"] == "nap"
+  assert sign["panel"] == "nap_map"
   panels = [panel["title"] for panel in manifest["panels"]]
-  assert panels[:5] == ["Device", "Network", "Toggles", "Software", "NAP"]
-  assert "Driving Mannerisms" in panels
-  assert "Map Speed Limit" in panels
+  assert panels[:5] == ["Device", "Network", "Toggles", "Software", "EV"]
+  assert "Driving Mannerisms" in panels or "Speed & Following" in panels
+  assert "Map Speed Limit" in panels or "Speed Limits & Signs" in panels
 
 
 def test_new_toggle_in_device_ui_source_shows_up_in_manifest():
@@ -118,9 +118,9 @@ def test_nap_param_keys_resolve_when_opendbc_source_is_present(tmp_path):
     '''\
 class NAPParamKeys:
   PEDAL_ENABLED = "NAPPedalEnabled"
-  ADAPTIVE_ACCEL = "NAPAdaptiveAccel"
-  FOLLOW_DISTANCE_CITY = "NAPFollowDistanceCity"
-  FOLLOW_DISTANCE_HWY = "NAPFollowDistanceHwy"
+  ADAPTIVE_ACCEL = "EVAdaptiveAccel"
+  FOLLOW_DISTANCE_CITY = "EVFollowDistanceCity"
+  FOLLOW_DISTANCE_HWY = "EVFollowDistanceHwy"
   PEDAL_CAN_BUS = "NAPPedalCanBus"
   PEDAL_CALIB_DONE = "NAPPedalCalibDone"
   IBOOSTER_ENABLED = "NAPiBoosterEnabled"
@@ -139,7 +139,7 @@ class NAPParamKeys:
   assert pedal["title"] == "Pedal Interceptor"
   assert pedal["lock_onroad"] is True
   assert pedal["reboot_hint"] is True
-  city = _by_param(manifest, "NAPFollowDistanceCity")
+  city = _by_param(manifest, "EVFollowDistanceCity")
   assert city["values"] == [1, 2, 3, 4, 5, 6, 7]
 
 
@@ -171,7 +171,7 @@ class NAPParamKeys:
   manifest = discover_manifest(ROOT, sources={"nap.py": text}, extra_module_dirs=[tmp_path])
   nap = [ctrl for ctrl in manifest["controls"] if ctrl.get("panel") == "nap"]
   assert nap[0]["title"] == "Speed Sign Logger"
-  assert nap[0]["param"] == "NAPSpeedSignLog"
+  assert nap[0]["param"] == "EVSpeedSignLog"
   assert nap[0]["section"] == "Speed Sign"
   assert nap[0]["writer"] == "bool"
   titles = [ctrl["title"] for ctrl in nap]
@@ -182,7 +182,7 @@ class NAPParamKeys:
 def test_hidden_and_developer_rules():
   manifest = discover_manifest(ROOT)
   assert not any(c.get("param") in ("NAPDmSimulateLooking", "NAPDmFalseAlertIgnore") for c in manifest["controls"])
-  vision = _by_param(manifest, "NAPVisionCheck")
+  vision = _by_param(manifest, "EVVisionCheck")
   assert vision["writer"] == "vision_check"
   assert vision["panel"] == "nap_hidden"
   offroad = _by_param(manifest, "NAPForceOffroad")
