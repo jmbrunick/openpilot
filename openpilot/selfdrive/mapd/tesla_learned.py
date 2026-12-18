@@ -36,6 +36,8 @@ from __future__ import annotations
 
 import collections
 import json
+
+from openpilot.selfdrive.nap import speed_units
 import os
 
 FILENAME = "tesla_learned_limits.json"
@@ -53,6 +55,7 @@ VERSION = 1
 
 # row: [way_id, bin, mph, osm_mph, passes, first_wall, last_wall, drive, active, drives]
 W, B, MPH, OSM, N, FIRST, LAST, DRIVE, ACTIVE, DRIVES = range(10)
+UNIT = 10   # optional 11th item: 1 = mph column holds km/h (rows learned while IsMetric)
 
 
 def learned_path() -> str:
@@ -94,11 +97,15 @@ class TeslaLearned:
     out = {}
     for r in rows:
       try:
+        unit = int(r[UNIT]) if len(r) > UNIT else 0
         r = [int(r[W]), int(r[B]), int(r[MPH]), int(r[OSM]), int(r[N]), int(r[FIRST]), int(r[LAST]),
              r[DRIVE], int(r[ACTIVE]), int(r[DRIVES])]
+        if unit == 1:
+          r.append(1)
       except (TypeError, ValueError, IndexError):
         continue
-      if 5 <= r[MPH] <= 85:
+      kph_row = len(r) > UNIT and int(r[UNIT]) == 1   # learned in km/h (IsMetric)
+      if (5 <= r[MPH] <= 150) if kph_row else (5 <= r[MPH] <= 85):
         out[(r[W], r[B])] = r
     self.rows = out
     self._recount()
@@ -128,6 +135,8 @@ class TeslaLearned:
     r = self.rows.get((int(way_id), bin_of(s)))
     if r is None or not r[ACTIVE]:
       return None
+    if len(r) > UNIT and int(r[UNIT]) == 1:
+      return r[MPH] * speed_units.KPH_TO_MS
     return r[MPH] * MPH_TO_MS
 
   def has_active(self) -> bool:
@@ -138,11 +147,12 @@ class TeslaLearned:
 
   # ---- learning ----
   def observe(self, way_id: int | None, s: float | None, tesla_mph: int, osm_mph: int, speed_ms: float,
-              wall: float) -> list | None:
+              wall: float, metric: bool = False) -> list | None:
     """One mapd tick. tesla_mph = live debounced base (0 when not valid).
     Returns a row that just became ACTIVE (for a review note), else None."""
     key = (int(way_id), bin_of(s)) if way_id and s is not None else None
     promoted = None
+    self._metric = bool(metric)   # tesla_mph / osm_mph are km/h in km/h mode
     if key != self._cur:
       promoted = self._commit()
       self._cur, self._counts = key, collections.Counter()
@@ -164,10 +174,15 @@ class TeslaLearned:
     v, c = self._counts.most_common(1)[0]
     if total < MIN_TICKS or c < MAJORITY * total:
       return None
-    return self.commit_section(self._cur, v, self._osm, self._cur_wall)
+    return self.commit_section(self._cur, v, self._osm, self._cur_wall, metric=getattr(self, "_metric", False))
 
-  def commit_section(self, key: tuple[int, int], mph: int, osm_mph: int, wall: float) -> list | None:
+  def commit_section(self, key: tuple[int, int], mph: int, osm_mph: int, wall: float,
+                     metric: bool = False) -> list | None:
     r = self.rows.get(key)
+    if r is not None and (len(r) > UNIT and int(r[UNIT]) == 1) != bool(metric):
+      del self.rows[key]          # learned in the other units: start over in the current ones
+      self.rows_changed_units = True
+      r = None
     if mph == osm_mph:
       if r is not None:
         del self.rows[key]        # Tesla agrees with OSM again: retire
@@ -176,6 +191,8 @@ class TeslaLearned:
       return None
     if r is None or r[MPH] != mph:
       self.rows[key] = [key[0], key[1], int(mph), int(osm_mph), 1, int(wall), int(wall), self.drive, 0, 1]
+      if metric:
+        self.rows[key].append(1)
       self.dirty = True
       self._cap()
       self._recount()

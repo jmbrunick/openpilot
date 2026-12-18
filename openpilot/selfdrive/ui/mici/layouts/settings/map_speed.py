@@ -1,5 +1,6 @@
 """mici EV submenu: Speed Limits & Signs (merged Map Speed Limit + Speed Sign Reader)."""
 from openpilot.common.params import Params
+from openpilot.selfdrive.nap import speed_units
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ev.settings_backup import save_ev_settings_backup
@@ -67,7 +68,7 @@ class SpeedLimitsSignsLayoutMici(NavScroller):
     tesla_limit_first = BigParamControl("tesla map limit first", NAP_TESLA_LIMIT_PRIMARY, toggle_callback=on_save)
     prefer_osm = BigParamControl("speed limit source: osm", NAP_SPEED_LIMIT_PREFER_OSM, toggle_callback=on_save)
     prefer_osm.set_value("Off — Tesla first; On — OSM instead")
-    osm_fallback = BigParamControl("osm when maps differ > 20", NAP_SPEED_LIMIT_OSM_FALLBACK, toggle_callback=on_save)
+    self._osm_fallback = osm_fallback = BigParamControl("osm when maps differ > 20", NAP_SPEED_LIMIT_OSM_FALLBACK, toggle_callback=on_save)
     osm_fallback.set_value("On — OSM if Tesla and OSM differ by > 20 mph")
     sign_others = BigParamControl("other signs (display only)", NAP_SIGN_OTHERS, toggle_callback=on_save)
 
@@ -117,10 +118,22 @@ class SpeedLimitsSignsLayoutMici(NavScroller):
       install_weights_btn,
     ])
 
+  def _refresh_units(self):
+    # km/h mode (IsMetric): offset steps and the OSM-fallback text read in km/h.
+    metric = speed_units.ui_metric()
+    unit = speed_units.unit_label(metric)
+    opts = self._map_offset._options
+    opts[0], opts[2] = f"-5 {unit}", f"+5 {unit}"
+    v = str(self._map_offset.value)
+    idx = 0 if v.startswith("-5") else (2 if v.startswith("+5") else 1)
+    self._map_offset.set_value(opts[idx])
+    self._osm_fallback.set_value(f"On — OSM if Tesla and OSM differ by > {30 if metric else 20} {unit}")
+
   def show_event(self):
     super().show_event()
     self._map_mode.refresh()
     self._map_offset.refresh()
+    self._refresh_units()
     self._map_lookahead.refresh()
     for toggle in self._toggles:
       toggle.refresh()

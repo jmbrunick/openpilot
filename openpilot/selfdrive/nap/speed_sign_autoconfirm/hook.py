@@ -154,6 +154,12 @@ class SpeedSignAutoConfirm:
     self._param_t = now
     try:
       self.enabled = bool(params.get_bool(PARAM))
+      try:
+        metric = bool(params.get_bool("IsMetric"))
+      except Exception:
+        metric = False
+      if self.enabled and metric:
+        self.enabled = False   # US reader off in km/h mode
     except Exception:
       self.enabled = False
     try:

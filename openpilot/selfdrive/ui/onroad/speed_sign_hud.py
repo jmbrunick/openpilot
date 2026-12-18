@@ -206,7 +206,8 @@ def draw_accuracy_overlay(
   pressed_temp: bool = False,
 ) -> None:
   font_size = TICI_CONFIRM_FONT if tici else MICI_CONFIRM_FONT
-  prompt = f"{int(proposed)} mph {HUD_CONFIRM_PROMPT}" if proposed else HUD_CONFIRM_PROMPT
+  unit = "km/h" if ui_state.is_metric else "mph"
+  prompt = f"{int(proposed)} {unit} {HUD_CONFIRM_PROMPT}" if proposed else HUD_CONFIRM_PROMPT
   if not tici and proposed:
     yes_label = f"{HUD_CONFIRM_YES} {int(proposed)}"
   else:
