@@ -16,6 +16,7 @@ from openpilot.selfdrive.locationd.calibrationd import MIN_SPEED_FILTER
 from openpilot.common.hardware import HARDWARE
 from openpilot.system.micd import SAMPLE_RATE, SAMPLE_BUFFER
 from openpilot.selfdrive.nap.bookmark.bookmarkd import FEEDBACK_MAX_DURATION
+from openpilot.selfdrive.nap.blinker_turn_desire.cancel_reminder import blinker_cancel_chime_stage
 from openpilot.system.manager.optional_procs import missing_required_processes
 
 AlertSize = log.SelfdriveState.AlertSize
@@ -1323,15 +1324,23 @@ if _nap_stop_sign is not None:
       Priority.LOW, VisualAlert.none, AudibleAlert.none, 0.2),
   }
 
-# EV blinker turn auto-cancel fallback: visual only, no chime, no disengage.
+# EV blinker turn auto-cancel reminder: no disengage. Stage 1 (turn just
+# finished, blinker still on) is visual only; stage 2 (still on 3.5 s later)
+# adds one gentle ding. the stage comes from BlinkerCancelReminder.chime.
+def blinker_cancel_reminder_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool,
+                                  soft_disable_time: int, personality) -> Alert:
+  chime = blinker_cancel_chime_stage()
+  return Alert(
+    "Cancel Turn Signal",
+    "Turn signal still on",
+    AlertStatus.normal, AlertSize.mid,
+    Priority.LOW, VisualAlert.none, AudibleAlert.preAlert if chime else AudibleAlert.none, 0.2)
+
+
 _blinker_cancel_reminder = getattr(EventName, "blinkerCancelReminder", None)
 if _blinker_cancel_reminder is not None:
   EVENTS[_blinker_cancel_reminder] = {
-    ET.WARNING: Alert(
-      "Cancel Turn Signal",
-      "Turn signal still on",
-      AlertStatus.normal, AlertSize.mid,
-      Priority.LOW, VisualAlert.none, AudibleAlert.none, 0.2),
+    ET.WARNING: blinker_cancel_reminder_alert,
   }
 
 # NAP lane-center trim: correction near its cap. No sound, no disengage.

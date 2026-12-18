@@ -236,15 +236,16 @@ def test_reminder_never_for_alc_tip():
 
 # ---------------- reminder ----------------
 
-def test_reminder_after_grace_when_blinker_stays_latched_and_clears_on_off():
+def test_reminder_shows_right_away_when_blinker_stays_latched_and_clears_on_off():
   s = Sim()
   turn90(s, 1)
   assert s.turn.completed
-  i = len(s.alerts)
-  s.step(REMINDER_GRACE_S - 1.5, lamp=1)   # ~0.8 s of grace already elapsed
-  assert not any(s.alerts[i:])                # still inside the grace period
-  s.step(1.0, lamp=1)
-  assert s.alerts[-1]                         # reminder up
+  s.step(0.2, lamp=1)
+  assert s.alerts[-1]                         # stage 1: reminder up right away
+  assert not s.rem.chime                      # silent until REMINDER_GRACE_S
+  s.step(REMINDER_GRACE_S, lamp=1)
+  assert s.alerts[-1]
+  assert s.rem.chime                          # stage 2: gentle ding
   s.step(0.7, lamp=0, flash=False)            # driver cancels the blinker (dark > 0.6 s flash-gap window)
   assert not s.alerts[-1]
   s.step(3.0, lamp=0, flash=False)
@@ -255,9 +256,10 @@ def test_no_reminder_when_blinker_turns_off_within_grace():
   s = Sim()
   offramp(s, lever=2)
   assert s.turn.completed
-  s.step(1.5, lamp=0, flash=False)            # Tesla / driver cancelled in time
+  s.step(1.5, lamp=0, flash=False)            # Tesla / driver cancelled promptly
   s.step(6.0, lamp=0, flash=False)
-  assert not any(s.alerts)
+  assert not any(s.alerts[-int(6.0 / DT_MDL):])
+  assert not s.rem.chime
 
 
 def test_reminder_clears_on_disengage():

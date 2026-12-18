@@ -23,7 +23,7 @@ from openpilot.selfdrive.controls.lib.blinker_lateral_pause import (
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.selfdrive.selfdrived.events import Events, ET
 from openpilot.selfdrive.nap.blinker_turn_desire.cancel_reminder import (
-  BlinkerCancelReminder, lane_change_state_from_model,
+  BlinkerCancelReminder, lane_change_state_from_model, set_chime_stage,
 )
 from openpilot.selfdrive.controls.lib.lat_low_visibility import PROLONGED_S as LOW_VIS_PROLONGED_S
 from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck, preap_not_in_drive_clears_mismatch
@@ -525,6 +525,7 @@ class SelfdriveD:
           self.events.add(ev)
     elif not self.enabled:
       self.blinker_cancel_reminder.reset()
+    set_chime_stage(self.blinker_cancel_reminder.chime)
 
     # Animal or person chime. Permanent, so it sounds engaged or not.
     # It does not enter the state machine as a disable or a no-entry.
