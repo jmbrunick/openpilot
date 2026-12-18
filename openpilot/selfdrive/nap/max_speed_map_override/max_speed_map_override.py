@@ -32,6 +32,7 @@ import math
 from dataclasses import dataclass
 
 from openpilot.common.constants import CV
+from openpilot.selfdrive.nap import speed_units
 
 PARAM_MAX_SPEED_UPDATES_MAP = "EVMaxSpeedUpdatesMap"
 SETTLE_S = 10.0
@@ -67,8 +68,15 @@ def is_stalk_step(prev_kph: float | None, cur_kph: float) -> bool:
   return any(abs(delta - s) < STEP_EPS_KPH for s in STALK_STEPS_KPH)
 
 
-def limit_mph_for_max(max_kph: float, offset_kph: float) -> int | None:
-  """Raw map limit (mph, nearest 5) that makes limit + offset equal MAX."""
+def limit_mph_for_max(max_kph: float, offset_kph: float, metric: bool = False) -> int | None:
+  """Raw map limit (mph, nearest 5) that makes limit + offset equal MAX.
+  metric: km/h, nearest 5, 5..150."""
+  if metric:
+    raw_kph = float(max_kph) - float(offset_kph)
+    kph = int(math.floor(raw_kph / speed_units.STEP + 0.5)) * speed_units.STEP
+    if not (speed_units.KPH_MIN <= kph <= speed_units.KPH_MAX):
+      return None
+    return kph
   raw_mph = (float(max_kph) - float(offset_kph)) * CV.KPH_TO_MPH
   mph = int(math.floor(raw_mph / MANUAL_STEP_MPH + 0.5)) * MANUAL_STEP_MPH
   if not (MANUAL_MIN_MPH <= mph <= MANUAL_MAX_MPH):
@@ -123,6 +131,7 @@ class MaxSpeedMapOverride:
     self_wrote_pedal: bool = False,
     stalk_routed_elsewhere: bool = False,
     take_speed_now: bool = False,
+    metric: bool = False,
   ) -> MaxSpeedMapResult:
     """One card cycle. raw_posted_kph is the raw map limit (no offset)."""
     maps_control = mode in (MODE_CAP, MODE_FOLLOW)
@@ -166,18 +175,19 @@ class MaxSpeedMapOverride:
     if self.pending and posted_ok and float(now) - self.pending_since >= SETTLE_S:
       self._cancel_pending()
       if self.hold_kph is not None:
-        mph = limit_mph_for_max(self.hold_kph, offset_kph)
-        cur_mph = int(round(float(raw_posted_kph) * CV.KPH_TO_MPH))
+        mph = limit_mph_for_max(self.hold_kph, offset_kph, metric)
+        cur_mph = int(round(float(raw_posted_kph) * (1.0 if metric else CV.KPH_TO_MPH)))
         if mph is not None and mph != cur_mph:
           save_mph = mph
 
     return MaxSpeedMapResult(self.hold_kph, adjust, save_mph)
 
 
-def save_manual_limit(mph: int, seq: float, params=None) -> bool:
-  """Save through the LIMIT-popup manual override path (NAPSpeedLimitManual)."""
+def save_manual_limit(mph: int, seq: float, params=None, metric: bool = False) -> bool:
+  """Save through the LIMIT-popup manual override path (NAPSpeedLimitManual).
+  mph is in display units (km/h when metric)."""
   try:
     from openpilot.selfdrive.mapd.limit_source import request_manual
-    return bool(request_manual(int(mph), float(seq), params))
+    return bool(request_manual(int(mph), float(seq), params, metric=metric))
   except Exception:
     return False

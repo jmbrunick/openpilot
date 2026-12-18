@@ -87,6 +87,8 @@ import os
 import re
 import time
 
+from openpilot.selfdrive.nap import speed_units
+
 PARAM = "NAPSpeedSignConfirmed"
 CLEAR_PARAM = "NAPSpeedSignClearOverride"
 ENTRY_VERSION = 2
@@ -426,13 +428,29 @@ def parse_confirmed(raw) -> dict | None:
     return None
   try:
     d = json.loads(raw) if isinstance(raw, (str, bytes, bytearray)) else dict(raw)
-    mph = int(d["mph"])
     seq = float(d["seq"])
   except Exception:
     return None
-  if not (5 <= mph <= 85) or mph % 5:
-    return None
+  kph_req = speed_units.record_is_kph(d)
+  if kph_req:
+    # km/h request (IsMetric): "kph" is the exact 5 km/h value, "mph" its nearest mph.
+    try:
+      kph = int(d["kph"])
+    except (TypeError, ValueError):
+      return None
+    if not speed_units.valid_unit(kph, True):
+      return None
+    mph = speed_units.kph_to_mph_int(kph)
+  else:
+    try:
+      mph = int(d["mph"])
+    except Exception:
+      return None
+    if not (5 <= mph <= 85) or mph % 5:
+      return None
   out = {"mph": mph, "seq": seq}
+  if kph_req:
+    out["kph"], out["unit"] = kph, "kph"
   try:
     if d.get("way_id") is not None and int(d["way_id"]) > 0:
       out["way_id"] = int(d["way_id"])
@@ -612,7 +630,7 @@ class SpeedOverrides:
   def limit_ms(self, way_id: int, bearing: float | None, lat: float | None = None, lon: float | None = None,
                coords=None) -> float | None:
     e = self.find(way_id, bearing, lat, lon, coords)
-    return None if e is None else int(e["mph"]) * MPH_TO_MS
+    return None if e is None else speed_units.record_ms(e)
 
   def span(self, heading: float, conf: dict, coords) -> tuple[float | None, int]:
     """(from_s, dir) for a sign at conf lat/lon read while heading `heading`."""
@@ -690,9 +708,9 @@ class SpeedOverrides:
                   and heading_delta(e.get("heading", 0.0), heading) <= HEADING_MATCH_DEG)
         return int(e["way_id"]) in ways   # older span rows on ways this section now covers
       self._drop([e for e in self.entries if replaced(e)])   # legacy rows are not in entries: kept
-      e = {"v": ENTRY_VERSION, "way_id": int(way_id), "heading": round(float(heading), 1), "mph": int(conf["mph"]),
+      e = speed_units.stamp_record({"v": ENTRY_VERSION, "way_id": int(way_id), "heading": round(float(heading), 1), "mph": int(conf["mph"]),
            "both": True, "from_s": from_s, "dir": d, "chain": [[sp[0]] + [round(float(x), 1) for x in sp[1:]] for sp in chain],
-           "lat": _r6(sign_pt[0]), "lon": _r6(sign_pt[1]), "road": road, "t": round(now, 1), "source": row_source(conf)}
+           "lat": _r6(sign_pt[0]), "lon": _r6(sign_pt[1]), "road": road, "t": round(now, 1), "source": row_source(conf)}, conf)
       e["sign_at"] = sign_at
       if back_m is not None:
         e["back_m"] = round(back_m, 1)
@@ -713,9 +731,9 @@ class SpeedOverrides:
         return True
       return e.get("from_s") is not None and int(e.get("dir", 1)) == d and (float(e["from_s"]) - from_s) * d >= -1.0
     self._drop([e for e in self.entries if covered(e)])
-    e = {"v": ENTRY_VERSION, "way_id": int(way_id), "heading": round(float(heading), 1), "mph": int(conf["mph"]),
+    e = speed_units.stamp_record({"v": ENTRY_VERSION, "way_id": int(way_id), "heading": round(float(heading), 1), "mph": int(conf["mph"]),
          "both": True, "from_s": from_s, "dir": d,
-         "lat": conf.get("lat"), "lon": conf.get("lon"), "road": road, "t": round(now, 1), "source": row_source(conf)}
+         "lat": conf.get("lat"), "lon": conf.get("lon"), "road": road, "t": round(now, 1), "source": row_source(conf)}, conf)
     self._append(e)
     self.save()
     return e
@@ -891,7 +909,7 @@ def effective_next(entries, db, way_id: int, coords, lat: float, lon: float, bea
   def at(w, s, osm_ms):
     e = chain_at(entries, int(w["way_id"]), s) if has_chain else None
     if e is not None:
-      return int(e["mph"]) * MPH_TO_MS, True
+      return speed_units.record_ms(e), True
     if learned is not None:
       lm = learned(int(w["way_id"]), s)
       if lm is not None:

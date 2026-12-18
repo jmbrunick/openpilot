@@ -1,5 +1,6 @@
 """TICI EV submenu: Speed Limits & Signs (merged Map Speed Limit + Speed Sign Reader)."""
 from openpilot.common.params import Params
+from openpilot.selfdrive.nap import speed_units
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.list_view import toggle_item, multiple_button_item, button_item, text_item
 from openpilot.system.ui.widgets.scroller_tici import Scroller
@@ -89,7 +90,7 @@ class SpeedLimitsSignsLayout(Widget):
     self._offset_buttons = multiple_button_item(
       "Map Speed Offset",
       MAP_SPEED_OFFSET_DESCRIPTION,
-      buttons=["-5 mph", "0", "+5 mph"],
+      buttons=[speed_units.units_text("-5 mph", "-5 km/h"), "0", speed_units.units_text("+5 mph", "+5 km/h")],
       button_width=150,
       selected_index=self._offset_index(offset_mph),
       callback=self._on_offset,
@@ -146,7 +147,7 @@ class SpeedLimitsSignsLayout(Widget):
 
     self._add_toggle(
       NAP_SPEED_LIMIT_OSM_FALLBACK,
-      "OSM When Maps Differ > 20 mph",
+      speed_units.units_text("OSM When Maps Differ > 20 mph", "OSM When Maps Differ > 30 km/h"),
       SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION,
     )
 
@@ -206,13 +207,17 @@ class SpeedLimitsSignsLayout(Widget):
     self._weights_status = text_item(
       "Speed Sign Weights",
       install_status_summary,
-      description=(
+      description=speed_units.units_text(
         "YOLO ONNX at /data/media/0/nap/speed_sign.onnx. "
         + "Missing → onroad SIGN shows NO WT and will not read roadside signs. "
         + "runtime missing — tap Install weights means the plate shows NO RT. "
         + "Install weights unpacks onnxruntime into /data/media/0/nap/pylib. "
-        + "Installed → blank plate until a confirmed mph."
-      ),
+        + "Installed → blank plate until a confirmed mph.",
+        "YOLO ONNX at /data/media/0/nap/speed_sign.onnx. "
+        + "Missing → onroad SIGN shows NO WT and will not read roadside signs. "
+        + "runtime missing — tap Install weights means the plate shows NO RT. "
+        + "Install weights unpacks onnxruntime into /data/media/0/nap/pylib. "
+        + "Installed → blank plate until a confirmed speed."),
     )
     self._all_items.append(self._weights_status)
 
@@ -256,6 +261,11 @@ class SpeedLimitsSignsLayout(Widget):
     self._lookahead_buttons.action_item.set_selected_button(self._lookahead_index(lookahead))
     for key, item in self._toggle_map.items():
       item.action_item.set_state(self._params.get_bool(key))
+    if speed_units.ui_metric():
+      # US sign reader + its auto-confirm stay off while Use Metric System is on.
+      for key in (NAP_SPEED_SIGN_LOG, NAP_SPEED_SIGN_AUTO_CONFIRM):
+        if key in self._toggle_map:
+          self._toggle_map[key].action_item.set_state(False)
     self._refresh_btn.action_item.set_enabled(ui_state.is_offroad)
     self._download_btn.action_item.set_enabled(ui_state.is_offroad)
     self._install_weights_btn.action_item.set_enabled(ui_state.is_offroad)

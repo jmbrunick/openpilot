@@ -1,5 +1,6 @@
 """TICI EV Driving submenus: Speed & Following, Steering, and Alerts & Display."""
 from openpilot.common.params import Params
+from openpilot.selfdrive.nap import speed_units
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.list_view import toggle_item, multiple_button_item, button_item
 from openpilot.system.ui.widgets.scroller_tici import Scroller
@@ -332,7 +333,7 @@ class SteeringLayout(Widget):
     self._all_items.append(self._rb_template)
 
     self._rb_cap20 = toggle_item(
-      "Roundabout 20 mph Cap",
+      speed_units.units_text("Roundabout 20 mph Cap", "Roundabout 30 km/h Cap"),
       description=ROUNDABOUT_CAP20_DESCRIPTION,
       initial_state=self._params.get_bool(NAP_ROUNDABOUT_CAP20),
       callback=self._on_rb_cap20,

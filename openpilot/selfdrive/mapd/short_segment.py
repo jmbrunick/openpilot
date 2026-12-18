@@ -24,6 +24,7 @@ from __future__ import annotations
 import math
 
 from openpilot.selfdrive.mapd import speed_overrides as so
+from openpilot.selfdrive.nap import speed_units
 
 SHORT_SEG_M = 91.44            # 100 yd
 SHORT_JUMP_MPH = 15.0
@@ -54,8 +55,8 @@ class FreshYes:
     self.sign_ll: tuple[float, float] | None = None
     self.heading: float | None = None
 
-  def start(self, mph: int, now: float, sign_lat=None, sign_lon=None, heading=None) -> None:
-    self.ms = int(mph) * so.MPH_TO_MS
+  def start(self, mph: int, now: float, sign_lat=None, sign_lon=None, heading=None, limit_ms: float | None = None) -> None:
+    self.ms = int(mph) * so.MPH_TO_MS if limit_ms is None else float(limit_ms)
     self.t = float(now)
     self.sign_ll = (float(sign_lat), float(sign_lon)) if sign_lat is not None and sign_lon is not None else None
     self.heading = float(heading) if heading is not None else None
@@ -104,7 +105,7 @@ def limit_profile(entries, db, way_id: int, coords, lat: float, lon: float, bear
       s = s_from + d * k * so.NEXT_STEP_M
       e = so.chain_at(entries, int(w["way_id"]), s) if has_chain else None
       if e is not None:
-        ms = int(e["mph"]) * so.MPH_TO_MS
+        ms = speed_units.record_ms(e)
       else:
         lm = learned(int(w["way_id"]), s) if learned is not None else None
         ms = float(lm) if lm is not None else osm_ms
@@ -161,10 +162,10 @@ class ShortSegmentHold:
     self.yes_ms: float | None = None
     self.yes_t = 0.0
 
-  def note_yes(self, mph: int, now: float) -> None:
+  def note_yes(self, mph: int, now: float, limit_ms: float | None = None) -> None:
     """A driver Yes: start over (no hold carried from before it) and never hold its value back."""
     self.reset()
-    self.yes_ms, self.yes_t = int(mph) * so.MPH_TO_MS, float(now)
+    self.yes_ms, self.yes_t = (int(mph) * so.MPH_TO_MS if limit_ms is None else float(limit_ms)), float(now)
 
   def update(self, raw_ms: float, src: str | None, odo_m: float, prof=None, walked: float = 0.0,
              now: float | None = None) -> float:

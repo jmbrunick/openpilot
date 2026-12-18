@@ -67,7 +67,8 @@ def livestream(started: bool, params: Params, CP: car.CarParams) -> bool:
 
 def speed_sign_log(started: bool, params: Params, CP: car.CarParams) -> bool:
   # Default-off MUTCD JSONL logger. Does not start unless EVSpeedSignLog is on.
-  return started and params.get_bool("EVSpeedSignLog")
+  # km/h mode (IsMetric): the US mph sign reader stays off.
+  return started and params.get_bool("EVSpeedSignLog") and not params.get_bool("IsMetric")
 
 def nap_model_speed(started: bool, params: Params, CP: car.CarParams) -> bool:
   # NAP model-speed blend inputs (stop verification camera check, stop-sign map).

@@ -9,6 +9,7 @@ from openpilot.selfdrive.ui.onroad.limit_popup import LimitPopupModel, hit_name,
 from openpilot.system.ui.lib.application import FontWeight, MousePos, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
+from openpilot.selfdrive.ui.ui_state import ui_state
 
 PANEL_BG = rl.Color(20, 20, 20, 235)
 BTN_BG = rl.Color(60, 60, 60, 255)
@@ -73,6 +74,7 @@ class LimitPopupHud(Widget):
         pass
     if self._sign is None and not self.model.is_open:
       self.model.release()
+    self.model.metric = bool(ui_state.is_metric)
     self.model.tick(self.is_pressed and not self.model.is_open, self.current_mph, self.tesla_mph, self.osm_mph,
                     self.model.prefer_osm if self.model.is_open else self._prefer_osm)
 
@@ -127,7 +129,8 @@ class LimitPopupHud(Widget):
     self._btn("tesla", str(m.tesla_mph) if m.tesla_mph > 0 else "--", num, "TESLA")
     self._btn("osm", str(m.osm_mph) if m.osm_mph > 0 else "--", num, "OSM")
     self._btn("down", "-5", 54)
-    self._btn("value", f"{m.value}" if compact else f"{m.value} mph", num)
+    unit = "km/h" if m.metric else "mph"
+    self._btn("value", f"{m.value}" if compact else f"{m.value} {unit}", num)
     self._btn("up", "+5", 54)
     self._btn("save", "Save", 40, hot=True)
     self._btn("clear", "Clear", 40)
