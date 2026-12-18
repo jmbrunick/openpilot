@@ -17,6 +17,12 @@ re-pulsed with a one-frame Desire.none gap every TURN_REPULSE_S while the
 blinker stays latched, the same way DesireHelper re-pulses a stalled lane
 change.
 
+Turn / off-ramp auto-cancel: TurnCompletion watches the latched turn and,
+once the turn or off-ramp is finished, the turn desire stops (no more
+pulses) for the rest of this blinker latch, so the model is not asked to
+take a second turn while the stalk is still latched. The latch itself stays
+active until the blinker turns off, as before.
+
 Runs inside DesireHelper.update (modeld, 20 Hz). Reads its own StalkTipTurn
 so DesireHelper's tip / ALC classification is untouched.
 """
@@ -25,6 +31,7 @@ from __future__ import annotations
 from openpilot.cereal import log
 from openpilot.selfdrive.controls.lib.blinker_lateral_pause import LAMP_OFF_DEBOUNCE_S
 from openpilot.selfdrive.controls.lib.stalk_tip_turn import StalkTipTurn
+from openpilot.selfdrive.nap.blinker_turn_desire.turn_completion import TurnCompletion, model_turn_prob
 
 TURN_REPULSE_S = 1.0
 
@@ -40,6 +47,7 @@ def _lamp_dir(left, right) -> int:
 class BlinkerTurnDesire:
   def __init__(self):
     self._tip_turn = StalkTipTurn()
+    self.completion = TurnCompletion()
     self.reset()
 
   def reset(self) -> None:
@@ -49,12 +57,18 @@ class BlinkerTurnDesire:
     self._gap = False
     self._alc_dir = 0
     self._tip_turn.reset()
+    self.completion.reset()
+
+  @property
+  def completed(self) -> bool:
+    """Turn / off-ramp finished while this blinker latch is still on."""
+    return self.active and self.completion.complete
 
   @property
   def active(self) -> bool:
     return self.direction in (1, 2)
 
-  def update(self, carstate, *, engaged: bool, lane_change_state, dt: float) -> int:
+  def update(self, carstate, *, engaged: bool, lane_change_state, dt: float, model=None) -> int:
     """Returns the Desire to send (turnLeft / turnRight / none)."""
     left = bool(getattr(carstate, "leftBlinker", False))
     right = bool(getattr(carstate, "rightBlinker", False))
@@ -71,6 +85,7 @@ class BlinkerTurnDesire:
       self._on_s = 0.0
       self._gap = False
       self._alc_dir = 0
+      self.completion.reset()
       return log.Desire.none
 
     # Same tip-vs-turn rule BlinkerLateralHold uses: 0.40 s from idle, but a
@@ -107,6 +122,19 @@ class BlinkerTurnDesire:
         self._dark_s = 0.0
 
     if not self.active or lc_on:
+      self._on_s = 0.0
+      self._gap = False
+      self.completion.reset()
+      return log.Desire.none
+
+    done = self.completion.update(
+      direction=self.direction,
+      steering_angle_deg=getattr(carstate, "steeringAngleDeg", 0.0),
+      v_ego=getattr(carstate, "vEgo", 0.0),
+      model_prob=model_turn_prob(model, self.direction),
+      dt=dt)
+    if done:
+      # Turn / off-ramp finished: stop asking for the turn until the blinker is off.
       self._on_s = 0.0
       self._gap = False
       return log.Desire.none

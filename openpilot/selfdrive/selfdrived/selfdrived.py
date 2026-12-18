@@ -22,6 +22,9 @@ from openpilot.selfdrive.controls.lib.blinker_lateral_pause import (
 )
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.selfdrive.selfdrived.events import Events, ET
+from openpilot.selfdrive.nap.blinker_turn_desire.cancel_reminder import (
+  BlinkerCancelReminder, lane_change_state_from_model,
+)
 from openpilot.selfdrive.controls.lib.lat_low_visibility import PROLONGED_S as LOW_VIS_PROLONGED_S
 from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck, preap_not_in_drive_clears_mismatch
 from openpilot.selfdrive.controls.lib.preap_driver_brake import (
@@ -135,6 +138,7 @@ class SelfdriveD:
     openpilot_enabled = self.params.get_bool("OpenpilotEnabledToggle")
     self.one_pedal_long = self.params.get_bool("EVOnePedalLong")
     self.nap_model_speed = self.params.get_bool("EVModelSpeed")  # replaces the ExperimentalMode gate (Pre-AP blend alerts)
+    self.blinker_cancel_reminder = BlinkerCancelReminder()  # EV: "Cancel Turn Signal" after a finished turn / off-ramp
     self.obstacle_chime = True
     try:
       self.obstacle_chime = bool(self.params.get_bool("EVObstacleChime"))
@@ -508,6 +512,18 @@ class SelfdriveD:
       mb_ev = getattr(EventName, mb_ev, None) if mb_ev else None
       if mb_ev is not None:
         self.events.add(mb_ev)
+
+    # EV blinker turn auto-cancel fallback: turn / off-ramp finished but the blinker is still on.
+    if self.enabled and self.sm.seen['modelV2']:
+      model_v2 = self.sm['modelV2']
+      if self.blinker_cancel_reminder.update(
+          self.sm['carState'], engaged=True, lane_change_state=lane_change_state_from_model(model_v2),
+          dt=DT_CTRL, model=model_v2):
+        ev = getattr(EventName, 'blinkerCancelReminder', None)
+        if ev is not None:
+          self.events.add(ev)
+    elif not self.enabled:
+      self.blinker_cancel_reminder.reset()
 
     # Animal or person chime. Permanent, so it sounds engaged or not.
     # It does not enter the state machine as a disable or a no-entry.
