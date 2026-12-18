@@ -153,6 +153,9 @@
     // Manual: LIMIT-plate long-press popup -> mapd (confirmed row from the car's spot, both directions, never behind).
     {"EVSpeedLimitPreferOsm", {PERSISTENT, BOOL, "0"}},
     {"EVSpeedLimitOsmFallback", {PERSISTENT, BOOL, "1"}},
+    // Max Speed Updates Map Limit: On = a stalk MAX change is the cruise target now (Cap too) and,
+    // after MAX is unchanged for 10 s, is saved as this road's manual map limit. Default On (alpha test).
+    {"EVMaxSpeedUpdatesMap", {PERSISTENT, BOOL, "1"}},
     {"NAPSpeedLimitManual", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},
     {"NAPSpeedSignClearOverride", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},  // remove the Yes override where the car is now
     {"NAPSpeedSignAnswer", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},  // v2.3 HUD Yes/No -> speedsignd plate

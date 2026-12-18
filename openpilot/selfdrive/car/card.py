@@ -30,6 +30,9 @@ from openpilot.selfdrive.mapd.map_speed_policy import (
   MapCruiseHold, apply_map_speed_kph, decide_map_cruise, effective_map_limit_ms,
   map_slew_a_ms2, read_map_speed_params, should_write_preap_pedal, slew_map_speed_ms,
 )
+from openpilot.selfdrive.nap.max_speed_map_override.max_speed_map_override import (
+  MaxSpeedMapOverride, read_enabled as read_max_speed_map_enabled, save_manual_limit,
+)
 from openpilot.selfdrive.mapd.roundabout import (
   RB_EXIT_RESTORE_MS2,
   RingExitGate,
@@ -301,6 +304,8 @@ class Car:
 
     self.v_cruise_helper = VCruiseHelper(self.CP)
     self._map_hold = MapCruiseHold()
+    self._max_speed_map = MaxSpeedMapOverride()  # EVMaxSpeedUpdatesMap
+    self._max_speed_map_on = True
     self._curve_max = CurveMaxHold()
     self._map_slew_ms: float | None = None
     self._last_pedal_kph: float | None = None
@@ -593,10 +598,38 @@ class Car:
       self._map_slew_ms = None
     elif not map_valid:
       self._map_slew_ms = None
+    # EVMaxSpeedUpdatesMap: stalk MAX change holds now; save to map after 10 s.
+    if not hasattr(self, "_max_speed_map"):
+      self._max_speed_map = MaxSpeedMapOverride()
+    msm = self._max_speed_map.update(
+      enabled=bool(getattr(self, "_max_speed_map_on", False)),
+      engaged=session_engaged,
+      mode=self._map_speed_mode,
+      raw_kph=raw_kph,
+      raw_posted_kph=raw_posted_kph,
+      offset_kph=map_offset_kph,
+      now=time.monotonic(),
+      long_active=soft_long,
+      self_wrote_pedal=self_wrote_pedal,
+      stalk_routed_elsewhere=bool(follow_stalk),
+      take_speed_now=bool(take_speed_now),
+    )
+    if msm.save_mph is not None:
+      if save_manual_limit(msm.save_mph, time.monotonic(), self.params):
+        cloudlog.warning("card: max speed saved as map limit mph=%s", msm.save_mph)
+    msm_seed = None
+    if msm.hold_kph is not None:
+      self._map_hold.held_max_kph = float(msm.hold_kph)
+      if msm.adjust or abs(float(raw_kph) - float(msm.hold_kph)) > MANUAL_SET_EPS_KPH:
+        msm_seed = float(msm.hold_kph)
     # seed_kph is a one-shot write (engage, posted raise, stalk step).
     # Sticky hold uses driver_kph / follow_override — do not write pedal
     # every frame or CI.update's stalk step is undone.
-    if dec.seed_kph is not None:
+    if msm.hold_kph is not None:
+      preap_v_cruise_kph = float(msm.hold_kph)
+      if msm_seed is not None:
+        self._map_slew_ms = map_slew_from_displayed_kph(msm_seed, map_offset_kph)
+    elif dec.seed_kph is not None:
       preap_v_cruise_kph = dec.seed_kph
       self._map_slew_ms = map_slew_from_displayed_kph(dec.seed_kph, map_offset_kph)
     else:
@@ -641,6 +674,8 @@ class Car:
     preap_v_cruise_kph = float(curve_out.hud_kph)
     restore_seed_kph = curve_out.restore_seed_kph
     seed_kph = dec.seed_kph if restore_seed_kph is None else float(restore_seed_kph)
+    if msm_seed is not None and restore_seed_kph is None:
+      seed_kph = msm_seed
     if restore_seed_kph is not None:
       self._map_slew_ms = map_slew_from_displayed_kph(float(restore_seed_kph), map_offset_kph)
     if exiting_ring:
@@ -1007,6 +1042,7 @@ class Car:
     self._map_step_down_on = read_hypermile_step_down(self.params)
     self._map_speed_lookahead = lookahead
     self._map_speed_accel = accel
+    self._max_speed_map_on = read_max_speed_map_enabled(self.params)
 
   def _live_map_offset_kph(self, raw_posted_kph: float | None,
                            maps_posted: bool | None = None) -> float:

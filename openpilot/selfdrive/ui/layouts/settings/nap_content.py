@@ -127,6 +127,7 @@ NAP_SPEED_SIGN_AUTO_CONFIRM_NIGHT = "EVSpeedSignAutoConfirmNight"
 NAP_SPEED_SIGN_CONSTRUCTION_TEMP = "EVSpeedSignConstructionTemp"
 NAP_SPEED_LIMIT_PREFER_OSM = "EVSpeedLimitPreferOsm"
 NAP_SPEED_LIMIT_OSM_FALLBACK = "EVSpeedLimitOsmFallback"
+EV_MAX_SPEED_UPDATES_MAP = "EVMaxSpeedUpdatesMap"
 NAP_DRIVER_LAT_HANDOFF = "EVDriverLatHandoff"
 EV_LAT_HANDOFF_MODE = "EVLatHandoffMode"  # 0 = Release, 1 = Blend
 LAT_HANDOFF_MODE_DEFAULT = 1  # Blend
@@ -306,6 +307,12 @@ SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION = (
   + "OSM is used (LIMIT shows OSM*) and the spot is added to the sign review list "
   + "(/data/media/0/nap/review_flags.jsonl). Road-type default (estimated) OSM limits never trigger it. "
   + "Confirmed signs and popup limits still win. Applies within 15 s."
+)
+MAX_SPEED_UPDATES_MAP_DESCRIPTION = (
+  "Default On. On: changing MAX with the cruise stalk uses that speed right away (in Cap too). "
+  + "If MAX stays unchanged for 10 seconds, it is saved as this road's speed limit in the map data, "
+  + "minus your speed limit offset, rounded to 5 mph. The save is cancelled if you disengage, "
+  + "turn this Off, or the road's limit changes first. Off: MAX changes never save to map data."
 )
 
 SPEED_SIGN_LOG_DESCRIPTION = (
@@ -749,6 +756,7 @@ def apply_nap_factory_defaults(params) -> None:
   params.put_bool(NAP_TESLA_LIMIT_PRIMARY, True)
   params.put_bool(NAP_SPEED_LIMIT_PREFER_OSM, False)
   params.put_bool(NAP_SPEED_LIMIT_OSM_FALLBACK, True)
+  params.put_bool(EV_MAX_SPEED_UPDATES_MAP, True)  # Max Speed Updates Map Limit: On
   params.put_bool(NAP_SIGN_AUTO_CONFIRM, False)
   params.put_bool(NAP_SIGN_OTHERS, False)
   params.put_bool(NAP_DRIVER_LAT_HANDOFF, True)
