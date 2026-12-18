@@ -318,7 +318,7 @@ class NAPLayoutMici(NavScroller):
     emergency_disable_btn = BigButton("emergency disable", "disable")
     emergency_disable_btn.set_click_callback(self._on_emergency_disable)
 
-    reset_defaults_btn = BigButton("reset to defaults", "reset")
+    reset_defaults_btn = BigButton("reset to defaults", "keeps hardware setup")
     reset_defaults_btn.set_click_callback(self._on_reset_defaults)
     reset_defaults_btn.set_enabled(ui_state.is_offroad)
 
@@ -373,7 +373,7 @@ class NAPLayoutMici(NavScroller):
 
     icon = gui_app.texture("icons_mici/buttons/button_circle_red.png", 180, 180)
     gui_app.push_widget(BigConfirmationDialog(
-      "slide to\nreset ev", icon, confirm, red=True,
+      "slide to reset\nev settings\n(keeps hardware)", icon, confirm, red=True,
     ))
 
   def _refresh_live(self) -> None:
