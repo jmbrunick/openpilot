@@ -262,6 +262,10 @@ class SteerBlendHook:
     self._tick = 0
     self._mode = MODE_DEFAULT
     self._handoff_on = True
+    # Past-the-cap escape: Blend hands off to the Release lat_handoff.
+    self.escape = False
+    self._escape_enter = False
+    self._theta_op_prev: float | None = None
 
   def _read_params(self) -> None:
     if self.params is None:
@@ -283,9 +287,56 @@ class SteerBlendHook:
     return self.is_preap and blend_mode_active(self._handoff_on, self._mode)
 
   def suppress_release(self) -> bool:
-    """True when Blend is selected: controlsd keeps lat_yield from yielding."""
+    """True when Blend is selected: controlsd keeps lat_yield from yielding.
+
+    False while the past-the-cap escape is running, so lat_handoff
+    (Release) owns the yield and the smooth bleed-in.
+    """
     self._read_params()
-    return self.blend_selected
+    return self.blend_selected and not self.escape
+
+  def check_escape(self, CS, *, engaged: bool) -> None:
+    """Start of the controlsd cycle: trip the escape as soon as the wheel is
+    past the cap, so Release frees the wheel in this same cycle."""
+    self._read_params()
+    if (self.blend_selected and engaged and not self.escape
+        and self._theta_op_prev is not None and self._past_cap(self._theta_op_prev, CS)):
+      self.escape = True
+      self._escape_enter = True
+      self.blend.reset()
+      self._theta_op_prev = None
+
+  def escape_entered(self) -> bool:
+    """True once, on the first cycle after the escape triggered."""
+    e = self._escape_enter
+    self._escape_enter = False
+    return e and self.blend_selected
+
+  def note_handoff(self, *, engaged: bool, yielded: bool, authority: float) -> None:
+    """End the escape once lat_handoff is back at full authority."""
+    if not self.escape:
+      return
+    if not self.blend_selected or not engaged:
+      self.escape = False
+      return
+    if not yielded and float(authority) >= 1.0 - 1e-6:
+      self.escape = False
+
+  def _past_cap(self, theta_op: float, CS) -> bool:
+    # Blending, driver still pushing, and the wheel is >= 15 deg past
+    # openpilot's own command in the push direction.
+    b = self.blend
+    if b.mode != "blend" or b.push_sign == 0.0:
+      return False
+    if abs(b.tau_f) < TAU_HOLD_NM:
+      return False
+    try:
+      theta = float(getattr(CS, "steeringAngleDeg", 0.0) or 0.0)
+    except (TypeError, ValueError):
+      return False
+    if not math.isfinite(theta):
+      return False
+    return (theta - theta_op) * b.push_sign >= OFFSET_MAX_DEG - 1e-6
 
   def apply(self, theta_op: float, CS, *, engaged: bool, lat_active: bool,
             lat_authority: float, lat_handoff_paused: bool, rest_bias: float = 0.0,
@@ -293,6 +344,12 @@ class SteerBlendHook:
     if not self.blend_selected or not angle_control:
       if self.blend.active:
         self.blend.reset()
+      return float(theta_op)
+    if self.escape:
+      # Release owns the wheel until it has bled back to full authority.
+      if self.blend.active:
+        self.blend.reset()
+      self._theta_op_prev = None
       return float(theta_op)
     allowed = (bool(engaged) and bool(lat_active) and float(lat_authority) >= 1.0 - 1e-6
                and not bool(lat_handoff_paused))
@@ -302,4 +359,6 @@ class SteerBlendHook:
     except (TypeError, ValueError):
       self.blend.reset()
       return float(theta_op)
-    return self.blend.step(theta_op, theta, tau, allowed=allowed, dt=dt)
+    out = self.blend.step(theta_op, theta, tau, allowed=allowed, dt=dt)
+    self._theta_op_prev = float(theta_op) if allowed else None
+    return out
