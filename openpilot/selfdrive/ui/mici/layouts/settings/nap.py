@@ -15,18 +15,11 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   BACKUP_EPAS_INSTRUCTIONS,
   CALIBRATE_PEDAL_INSTRUCTIONS,
   FLASH_EPAS_INSTRUCTIONS,
-  HIGH_LOW_BEAM_LABELS,
-  HIGH_LOW_BEAM_VALUES,
   PEDAL_CAN_BUS_VALUES,
   RADAR_OFFSET_MAX,
   RADAR_OFFSET_MIN,
   RESTORE_EPAS_INSTRUCTIONS,
   apply_nap_factory_defaults,
-  WIPER_SPEED_LABELS,
-  WIPER_SPEED_VALUES,
-  WIPER_SENSITIVITY_DEFAULT,
-  WIPER_SENSITIVITY_LABELS,
-  WIPER_SENSITIVITY_VALUES,
 )
 from openpilot.selfdrive.ui.mici.layouts.settings.driving_mannerisms import (
   AlertsDisplayLayoutMici,
@@ -36,12 +29,7 @@ from openpilot.selfdrive.ui.mici.layouts.settings.driving_mannerisms import (
 from openpilot.selfdrive.ui.mici.layouts.settings.map_speed import SpeedLimitsSignsLayoutMici
 from openpilot.selfdrive.ev.settings_backup import save_ev_settings_backup
 # Button value is install_status_summary. weights_status_summary is the weights-only label.
-from openpilot.selfdrive.car.tesla.preap_body_controls import (
-  NAP_HIGH_LOW_BEAM,
-  NAP_WIPER_SENSITIVITY,
-  NAP_WIPER_SPEED,
-  register_nap_body_params,
-)
+from openpilot.selfdrive.car.tesla.preap_body_controls import register_nap_body_params
 from openpilot.selfdrive.ui.radar.radar_view import RadarMonitorDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from opendbc.car.tesla.preap.nap_params import NAPParamKeys
@@ -264,34 +252,6 @@ class NAPLayoutMici(NavScroller):
     force_pre_ap = BigParamControl("force pre-ap mode", NAPParamKeys.FORCE_PRE_AP)
     force_pre_ap.set_enabled(False)
 
-    # ── Car ──────────────────────────────────────────
-    wiper_control = BigMultiValueParamToggle(
-      "wiper control",
-      NAP_WIPER_SPEED,
-      values=WIPER_SPEED_VALUES,
-      labels=WIPER_SPEED_LABELS,
-      default_value=0,
-      toggle_callback=on_save,
-    )
-
-    wiper_sensitivity = BigMultiValueParamToggle(
-      "wiper sensitivity",
-      NAP_WIPER_SENSITIVITY,
-      values=WIPER_SENSITIVITY_VALUES,
-      labels=WIPER_SENSITIVITY_LABELS,
-      default_value=WIPER_SENSITIVITY_DEFAULT,
-      toggle_callback=on_save,
-    )
-
-    high_low_beam = BigMultiValueParamToggle(
-      "high / low beam",
-      NAP_HIGH_LOW_BEAM,
-      values=HIGH_LOW_BEAM_VALUES,
-      labels=HIGH_LOW_BEAM_LABELS,
-      default_value=0,
-      toggle_callback=on_save,
-    )
-
     # ── Actions ──────────────────────────────────────
     backup_epas_btn = BigButton("backup epas", "extract")
     backup_epas_btn.set_click_callback(
@@ -326,7 +286,7 @@ class NAPLayoutMici(NavScroller):
     self._pedal_calib_status = pedal_calib_status
     self._live_controls = (
       pedal_enabled, pedal_can_bus,
-      wiper_control, wiper_sensitivity, high_low_beam, force_pre_ap,
+      force_pre_ap,
     )
 
     self._scroller.add_widgets([
@@ -340,9 +300,6 @@ class NAPLayoutMici(NavScroller):
       calibrate_pedal_btn,
       radar_settings_btn,
       force_pre_ap,
-      wiper_control,
-      wiper_sensitivity,
-      high_low_beam,
       backup_epas_btn,
       flash_epas_btn,
       restore_epas_btn,
