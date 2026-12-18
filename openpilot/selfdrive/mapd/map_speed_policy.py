@@ -9,6 +9,7 @@ import math
 from dataclasses import dataclass
 
 from openpilot.common.constants import CV
+from openpilot.selfdrive.nap import speed_units
 from openpilot.selfdrive.mapd.constants import (
   ACCEL_DEFAULT, ACCEL_MAX, ACCEL_MIN, LOOKAHEAD_NORMAL, LOOKAHEAD_OFF,
   LOOKAHEAD_TUNING, MANUAL_SET_EPS_KPH, MIN_DECREASE_MS, MODE_CAP, MODE_DISPLAY,
@@ -83,6 +84,9 @@ def read_map_speed_params(params) -> tuple[int, float, int, int]:
     if lookahead not in LOOKAHEAD_TUNING:
       lookahead = LOOKAHEAD_NORMAL
     accel = _clamp_accel_level(int(params.get("EVMapSpeedAccel", return_default=True) or ACCEL_DEFAULT))
+    if offset_mph and speed_units.read_metric(params):
+      # IsMetric: the stored -5 / 0 / +5 is in km/h, so +-5 means +-5 km/h.
+      return mode, offset_mph, lookahead, accel
     return mode, offset_mph * CV.MPH_TO_KPH, lookahead, accel
   except Exception:
     return MODE_OFF, 0.0, LOOKAHEAD_NORMAL, ACCEL_DEFAULT
