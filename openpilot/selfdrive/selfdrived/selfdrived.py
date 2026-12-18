@@ -516,8 +516,9 @@ class SelfdriveD:
     # EV blinker turn auto-cancel fallback: turn / off-ramp finished but the blinker is still on.
     if self.enabled and self.sm.seen['modelV2']:
       model_v2 = self.sm['modelV2']
+      # carState is not in selfdrived's SubMaster; it arrives on its own socket as CS.
       if self.blinker_cancel_reminder.update(
-          self.sm['carState'], engaged=True, lane_change_state=lane_change_state_from_model(model_v2),
+          CS, engaged=True, lane_change_state=lane_change_state_from_model(model_v2),
           dt=DT_CTRL, model=model_v2):
         ev = getattr(EventName, 'blinkerCancelReminder', None)
         if ev is not None:
