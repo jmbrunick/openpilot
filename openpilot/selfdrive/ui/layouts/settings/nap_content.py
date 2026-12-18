@@ -62,6 +62,19 @@ FOLLOW_DISTANCE_HWY_DESCRIPTION = (
 )
 NAP_ONE_PEDAL_LONG = "EVOnePedalLong"
 NAP_GAP_LOCK = "EVGapLock"
+EV_COOP_BRAKING = "EVCoopBraking"
+COOP_BRAKING_DESCRIPTION = (
+  "Default On. Pedal mode only. If openpilot is already slowing the car "
+  + "(for traffic, a stop or a curve) and you press the brake, speed control "
+  + "pauses and steering stays on. Let go of the brake and it picks back up at "
+  + "your set speed, even from a stop. Braking hard, holding the brake a long "
+  + "time while moving, or braking when the car was not slowing turns speed "
+  + "control off as usual. Letting go while moving after a turn or exit leaves "
+  + "steering only, with a chime. Stopped at a red light, letting go does not "
+  + "pull away until the light turns green or you pull the stalk; stopped at a "
+  + "stop sign, only a stalk pull goes. Off = the brake always pauses speed "
+  + "control until a stalk SET."
+)
 GAP_LOCK_DESCRIPTION = (
   "Default On. Pedal mode. Hold the engage stalk toward you for 2 seconds "
   + "to keep the current radar gap in meters, even if long is paused. While "

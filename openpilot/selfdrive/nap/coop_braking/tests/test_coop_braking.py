@@ -283,14 +283,14 @@ def test_cancel_during_pause_clears_it():
 
 def test_param_default_on_and_registered():
   keys = (ROOT / "openpilot/common/nap_params_keys.h").read_text()
-  line = next(ln for ln in keys.splitlines() if '"NAPCoopBraking"' in ln)
+  line = next(ln for ln in keys.splitlines() if '"EVCoopBraking"' in ln)
   assert 'BOOL, "1"' in line
 
 
 def test_ui_toggle_wired():
   for rel in ("openpilot/selfdrive/ui/layouts/settings/driving_mannerisms.py",
               "openpilot/selfdrive/ui/mici/layouts/settings/driving_mannerisms.py"):
-    assert "NAP_COOP_BRAKING" in (ROOT / rel).read_text()
+    assert "EV_COOP_BRAKING" in (ROOT / rel).read_text()
 
 
 def test_note_command_and_card_hook():

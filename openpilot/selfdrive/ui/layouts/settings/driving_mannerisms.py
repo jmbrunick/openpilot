@@ -41,8 +41,10 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   NAP_HYPERMILE_HILL_CLIMB,
   NAP_HYPERMILE_STEP_DOWN,
   NAP_GAP_LOCK,
+  EV_COOP_BRAKING,
   NAP_ONE_PEDAL_LONG,
   GAP_LOCK_DESCRIPTION,
+  COOP_BRAKING_DESCRIPTION,
   ONE_PEDAL_LONG_DESCRIPTION,
 )
 from openpilot.selfdrive.ui.layouts.settings.nap_lateral import (
@@ -121,6 +123,14 @@ class SpeedFollowingLayout(Widget):
       callback=self._on_one_pedal,
     )
     self._all_items.append(self._one_pedal)
+
+    self._coop_braking = toggle_item(
+      "Co-op Braking",
+      description=COOP_BRAKING_DESCRIPTION,
+      initial_state=self._params.get_bool(EV_COOP_BRAKING),
+      callback=self._on_coop_braking,
+    )
+    self._all_items.append(self._coop_braking)
 
     self._gap_lock = toggle_item(
       "Gap lock",
@@ -212,6 +222,10 @@ class SpeedFollowingLayout(Widget):
       save_ev_settings_backup(self._params)
     except Exception:
       pass
+
+  def _on_coop_braking(self, state):
+    self._params.put_bool(EV_COOP_BRAKING, state)
+    save_ev_settings_backup(self._params)
 
   def _on_one_pedal(self, state):
     self._params.put_bool(NAP_ONE_PEDAL_LONG, state)

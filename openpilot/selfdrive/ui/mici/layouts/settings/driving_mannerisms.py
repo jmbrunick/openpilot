@@ -31,6 +31,7 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   NAP_HYPERMILE_HILL_CLIMB,
   NAP_HYPERMILE_STEP_DOWN,
   NAP_GAP_LOCK,
+  EV_COOP_BRAKING,
   NAP_ONE_PEDAL_LONG,
 )
 from openpilot.selfdrive.ui.layouts.settings.nap_lateral import (
@@ -88,6 +89,9 @@ class SpeedFollowingLayoutMici(NavScroller):
     one_pedal = BigParamControl("one-pedal long", NAP_ONE_PEDAL_LONG, toggle_callback=on_one_pedal)
     one_pedal.set_value("On default — gas pause stays until SET")
 
+    coop_braking = BigParamControl("co-op braking", EV_COOP_BRAKING, toggle_callback=on_save)
+    coop_braking.set_value("On default — brake while slowing pauses, release resumes")
+
     gap_lock = BigParamControl("gap lock", NAP_GAP_LOCK, toggle_callback=on_save)
     gap_lock.set_value("On default — 2 s engage hold keeps radar meters")
 
@@ -105,13 +109,14 @@ class SpeedFollowingLayoutMici(NavScroller):
     hill_climb.set_value("On — grade hold on climbs; light crest ease")
     hill_climb.set_visible(lambda: self._params.get_bool(NAP_HYPERMILE))
 
-    self._toggles = (adaptive_accel, one_pedal, gap_lock, model_speed, hypermile, step_down, hill_climb)
+    self._toggles = (adaptive_accel, one_pedal, coop_braking, gap_lock, model_speed, hypermile, step_down, hill_climb)
     self._scroller.add_widgets([
       self._accel,
       adaptive_accel,
       self._follow_distance_city,
       self._follow_distance_hwy,
       one_pedal,
+      coop_braking,
       gap_lock,
       model_speed,
       hypermile,

@@ -18,7 +18,7 @@ set speed, from a stop as well. Safety exits, as in the source:
 - a stalk engage while holding the brake at a stop arms the same pause at the
   last set speed this drive (or 25 mph)
 
-Toggle: NAPCoopBraking (default On). Off = brake drops longitudinal as before.
+Toggle: EVCoopBraking (default On). Off = brake drops longitudinal as before.
 
 Self-contained: this module wraps the Pre-AP engagement methods that card
 already patched (install_blinker_lat_pause). opendbc is not modified. card
@@ -33,7 +33,7 @@ import time
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.tesla.values import CruiseButtons
 
-PARAM_ENABLED = "NAPCoopBraking"  # BOOL, default On
+PARAM_ENABLED = "EVCoopBraking"  # BOOL, default On
 PARAM_PERIOD_S = 1.0
 
 WINDOW_ACCEL = -0.4  # m/s^2; openpilot slowing for something, not settling to the set speed
