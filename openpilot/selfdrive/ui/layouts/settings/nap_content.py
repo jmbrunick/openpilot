@@ -128,6 +128,14 @@ NAP_SPEED_SIGN_CONSTRUCTION_TEMP = "EVSpeedSignConstructionTemp"
 NAP_SPEED_LIMIT_PREFER_OSM = "EVSpeedLimitPreferOsm"
 NAP_SPEED_LIMIT_OSM_FALLBACK = "EVSpeedLimitOsmFallback"
 NAP_DRIVER_LAT_HANDOFF = "EVDriverLatHandoff"
+EV_LAT_HANDOFF_MODE = "EVLatHandoffMode"  # 0 = Release, 1 = Blend
+LAT_HANDOFF_MODE_DEFAULT = 1  # Blend
+LAT_HANDOFF_MODE_LABELS = ["Release", "Blend"]
+LAT_HANDOFF_MODE_DESCRIPTION = (
+  "How Soft Lateral Handoff reacts when you push the wheel. Release: openpilot lets go of " +
+  "steering while you steer, then takes it back. Blend: steering follows your push smoothly " +
+  "and glides back to the lane the way you swerved. Only used while Soft Lateral Handoff is On."
+)
 NAP_LOW_VIS_BACKOFF = "EVLowVisBackoff"
 NAP_CONE_LINE_HOLD = "EVConeLineHold"
 NAP_CONE_LINE_LOG = "EVConeLineLog"
@@ -744,6 +752,7 @@ def apply_nap_factory_defaults(params) -> None:
   params.put_bool(NAP_SIGN_AUTO_CONFIRM, False)
   params.put_bool(NAP_SIGN_OTHERS, False)
   params.put_bool(NAP_DRIVER_LAT_HANDOFF, True)
+  params.put(EV_LAT_HANDOFF_MODE, LAT_HANDOFF_MODE_DEFAULT)  # Blend
   params.put_bool(NAP_LOW_VIS_BACKOFF, True)
   params.put_bool(NAP_CONE_LINE_HOLD, True)
   params.put_bool(NAP_CONE_LINE_LOG, True)

@@ -24,6 +24,7 @@ from openpilot.selfdrive.controls.lib.path_object_response import AvoidShift, co
 from openpilot.selfdrive.nap.cone_avoid.hook import ConeAvoid  # NAP cone_avoid (removable)
 from openpilot.selfdrive.nap.lane_center_trim.trim import LaneCenterTrim  # NAP lane-center trim (removable)
 from openpilot.selfdrive.nap.sharp_turn_offtrack.offtrack import SharpTurnOfftrack  # NAP sharp-turn off-tracking (removable)
+from openpilot.selfdrive.nap.steer_blend.steer_blend import SteerBlendHook  # EV steer blend (Release / Blend)
 from openpilot.selfdrive.controls.lib.cone_line_hold import PARAM_CONE_LINE_HOLD, ConeLineHold, lane_offset_from_model, lookahead_m
 from openpilot.selfdrive.controls.lib.lat_low_visibility import (
   PARAM_LOW_VIS_BACKOFF, LowVisibility, fade_curvature, sun_ahead_from_fix)
@@ -94,6 +95,7 @@ class Controls:
     # Lane change -> driver turn: blinker hold + manual-turn lat pause.
     self._lane_change_turn = LaneChangeTurnHold()
     self._lat_active_prev = False
+    self.steer_blend = SteerBlendHook(self.params, self._is_preap, DT_CTRL)  # EV steer blend
     # Default On (EVDriverLatHandoff=1) for Pre-AP. Re-read each cycle so
     # Settings → NAP can turn it Off immediately if gravel/wind misbehave.
     self.lat_handoff = DriverLateralHandoff(
@@ -458,6 +460,9 @@ class Controls:
       self.lat_handoff.driver_resume_request()
     self._nap_stalk_seen = True
     self._nap_stalk_seq = stalk_seq
+    # EV steer blend: in Blend mode the release/yield never starts (the blend
+    # below handles driver pushes instead). Release mode is unchanged.
+    steer_blend_on = self.steer_blend.suppress_release()
     self._lat_handoff = self.lat_handoff.update(
       engaged=bool(CC.enabled),
       lat_would_be_active=bool(lat_would_be_active),
@@ -481,6 +486,11 @@ class Controls:
       model_curvature=float(self._raw_model_curvature),
       measured_curvature=float(self.curvature),
     )
+    if steer_blend_on:
+      # Blend mode: drop any yield / take-back and report full authority.
+      # Resting-torque offsets learned above are kept.
+      self.lat_handoff.reset()
+      self._lat_handoff = self.lat_handoff._identity()
     self._low_vis = self._update_low_visibility(bool(CC.enabled))
     CC.latActive = lat_active_after_handoff(
       lat_would_be_active, self._lat_handoff.yielded)
@@ -626,6 +636,14 @@ class Controls:
         actuators.steeringAngleDeg = float(steeringAngleDeg)
     if low_vis_auth < 1.0:
       actuators.torque = float(actuators.torque) * low_vis_auth
+    # EV steer blend (Blend mode): torque blend + mirrored return on the angle
+    # command, upstream of the carcontroller's apply_steer_angle_limits_vm.
+    if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
+      actuators.steeringAngleDeg = self.steer_blend.apply(
+        actuators.steeringAngleDeg, CS, engaged=bool(CC.enabled), lat_active=bool(CC.latActive),
+        lat_authority=float(self._lat_handoff.authority),
+        lat_handoff_paused=bool(self._lat_handoff.ui_paused),
+        rest_bias=float(self.lat_handoff.rest_bias), angle_control=True)
     # Latch what this cycle will tell panda (0x561) for the next hands edge.
     self._cmd_angle_prev = float(actuators.steeringAngleDeg)
     self._under_prev = abs(float(actuators.curvature) - float(self.curvature)) > UNDERTRACK_CURVATURE
