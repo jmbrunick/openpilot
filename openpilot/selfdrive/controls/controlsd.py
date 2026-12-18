@@ -462,6 +462,7 @@ class Controls:
     self._nap_stalk_seq = stalk_seq
     # EV steer blend: in Blend mode the release/yield never starts (the blend
     # below handles driver pushes instead). Release mode is unchanged.
+    self.steer_blend.check_escape(CS, engaged=bool(CC.enabled))
     steer_blend_on = self.steer_blend.suppress_release()
     self._lat_handoff = self.lat_handoff.update(
       engaged=bool(CC.enabled),
@@ -486,11 +487,18 @@ class Controls:
       model_curvature=float(self._raw_model_curvature),
       measured_curvature=float(self.curvature),
     )
-    if steer_blend_on:
+    if self.steer_blend.escape_entered():
+      # Past-the-cap escape: free the wheel now through Release.
+      self.lat_handoff.force_yield()
+      self._lat_handoff = self.lat_handoff.output()
+    elif steer_blend_on:
       # Blend mode: drop any yield / take-back and report full authority.
       # Resting-torque offsets learned above are kept.
       self.lat_handoff.reset()
       self._lat_handoff = self.lat_handoff._identity()
+    self.steer_blend.note_handoff(
+      engaged=bool(CC.enabled), yielded=bool(self._lat_handoff.yielded),
+      authority=float(self._lat_handoff.authority))
     self._low_vis = self._update_low_visibility(bool(CC.enabled))
     CC.latActive = lat_active_after_handoff(
       lat_would_be_active, self._lat_handoff.yielded)
