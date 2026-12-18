@@ -315,7 +315,8 @@ class NAPLayout(Widget):
     self._reset_defaults_btn = button_item(
       "Reset to Defaults",
       "Reset",
-      description="Reset all Endless Voyage settings to their defaults. This cannot be undone.",
+      description=("Reset Endless Voyage driving and UI settings to their defaults. "
+                   + "Car hardware setup and calibration (pedal, radar, iBooster) is kept. This cannot be undone."),
       callback=self._on_reset_defaults,
     )
     self._reset_defaults_btn.action_item.set_enabled(ui_state.is_offroad)
@@ -715,7 +716,8 @@ class NAPLayout(Widget):
 
     content = (
       "<h1>Reset to Defaults</h1><br>"
-      + "<p>This will reset all Endless Voyage settings to their default values. "
+      + "<p>This will reset Endless Voyage driving and UI settings to their default values. "
+      + "Your car hardware setup and calibration (pedal, radar, iBooster) will be kept. "
       + "This action cannot be undone.</p>"
     )
     dlg = ConfirmDialog(content, "Reset All", rich=True, callback=confirm_callback)

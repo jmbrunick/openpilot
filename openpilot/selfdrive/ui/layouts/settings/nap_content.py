@@ -683,24 +683,32 @@ def wiper_hud_text(setting) -> str:
 
 
 def apply_nap_factory_defaults(params) -> None:
-  """Reset every EV and shared NAP setting the settings panel resets.
+  """Reset the Endless Voyage driving and UI settings to their defaults.
 
-  Force Pre-AP stays on. Both the 3X and comma four Reset buttons call this,
-  and it updates /data/media/0/ev/settings_backup.json so an intentional
-  reset is never undone on the next boot.
+  Car hardware setup and calibration (pedal, radar, iBooster / brake) is kept
+  exactly as it is; only the comma device reset clears those. Force Pre-AP
+  stays on. Both the 3X and comma four Reset buttons call this, and it updates
+  /data/media/0/ev/settings_backup.json so an intentional reset is never
+  undone on the next boot (the preserved hardware values are saved as-is).
   """
   from opendbc.car.tesla.preap.nap_params import NAPParamKeys, DEFAULTS
   from openpilot.selfdrive.ev.settings_backup.backup import (
+    SHARED_HARDWARE_NAP_KEYS,
     _BlockingWrites,
     reset_ev_settings_backup,
     sync_ev_one_pedal_mirror,
   )
+
+  # Shared car-hardware / calibration keys are never reset here.
+  hardware_keys = set(SHARED_HARDWARE_NAP_KEYS)
 
   # Blocking writes so the backup snapshot at the end sees the reset values
   # (Params writes are asynchronous by default).
   params = _BlockingWrites(params)
 
   for key, default in DEFAULTS.items():
+    if key in hardware_keys:
+      continue
     if key in (
       NAPParamKeys.ADAPTIVE_ACCEL,
       NAPParamKeys.ONE_PEDAL_LONG,
@@ -753,6 +761,7 @@ def apply_nap_factory_defaults(params) -> None:
   params.put_bool(NAP_HYPERMILE_HILL_CLIMB, True)
   params.put_bool(NAP_ONE_PEDAL_LONG, True)
   params.put_bool(NAP_GAP_LOCK, True)
+  params.put_bool(EV_COOP_BRAKING, True)
   params.remove("EVHypermileSaved")
   params.put_bool(NAP_FORCE_OFFROAD, False)
   params.put_bool("NAPForceOffroadConfirmed", False)

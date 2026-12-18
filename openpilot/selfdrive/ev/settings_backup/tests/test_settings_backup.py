@@ -192,8 +192,6 @@ def test_intentional_reset_updates_backup_and_never_resurrects_old_values(tmp_pa
   assert params.get_bool("EVSpeedSignAutoConfirm") is True
   assert params.get_bool("EVSpeedSignAutoConfirmNight") is False
   assert params.get_bool("EVSignDigitReader") is False
-  assert params.get_bool("NAPPedalEnabled") is False
-  assert params.get_bool("NAPRadarEnabled") is False
   assert params.get_bool("NAPForcePreAP") is True
 
   # Backup file must now hold the reset defaults, not the old 9 / False
@@ -289,7 +287,8 @@ def test_ui_menu_reorganization_and_ev_branding():
   assert "speed sign logger" not in ms_mici
 
   # Redundant / unused controls removed from UI
-  assert "iBooster" not in nap_std
+  # "iBooster" may appear only in the Reset to Defaults copy (hardware is kept).
+  assert "iBooster" not in nap_std.replace("(pedal, radar, iBooster)", "")
   assert "ibooster" not in nap_mici
   assert "NAP_TESLA_LIMIT_ENABLE" not in ms_std
   assert "NAP_SIGN_AUTO_CONFIRM" not in ms_std
@@ -309,3 +308,126 @@ def test_ui_menu_reorganization_and_ev_branding():
   assert mgr.index("migrate_nap_to_ev_params(params)") < mgr.index("CLEAR_ON_MANAGER_START")
   assert mgr.index("CLEAR_ON_MANAGER_START") < mgr.index("restore_ev_settings_backup(params)")
   assert mgr.index("restore_ev_settings_backup(params)") < mgr.index("params.get_default_value")
+
+
+# Custom car-hardware / calibration values that Reset to Defaults must keep.
+_CUSTOM_HARDWARE = {
+  "NAPPedalEnabled": True,
+  "NAPPedalProfile": 2,
+  "NAPPedalCanBus": 0,
+  "NAPPedalCalibDone": True,
+  "NAPPedalCalibMin": -2.5,
+  "NAPPedalCalibMax": 95.0,
+  "NAPPedalCalibFactor": 1.25,
+  "NAPPedalCalibZero": 3.5,
+  "NAPRadarEnabled": True,
+  "NAPRadarHud": True,
+  "NAPRadarIgnoreHwFail": True,
+  "NAPRadarBehindNosecone": True,
+  "NAPRadarOffset": 0.35,
+  "NAPRadarDonorVin": "5YJSA1E14FF000000",
+  "NAPRadarEpasType": 2,
+  "NAPRadarPosition": 1,
+  "NAPiBoosterEnabled": True,
+  "NAPBrakeFactor": 1.4,
+}
+
+
+def _write_custom_hardware(params):
+  for key, value in _CUSTOM_HARDWARE.items():
+    if isinstance(value, bool):
+      params.put_bool(key, value, block=True)
+    else:
+      params.put(key, value, block=True)
+  params.put_bool("NAPForcePreAP", True, block=True)
+
+
+def _assert_custom_hardware_kept(params):
+  for key, value in _CUSTOM_HARDWARE.items():
+    if isinstance(value, bool):
+      assert params.get_bool(key) is value, key
+    elif isinstance(value, str):
+      got = params.get(key)
+      assert (got.decode() if isinstance(got, bytes) else got) == value, key
+    else:
+      assert abs(float(params.get(key)) - value) < 1e-6, key
+  assert params.get_bool("NAPForcePreAP") is True
+
+
+def test_reset_preserves_car_hardware_and_calibration(tmp_path, monkeypatch):
+  pdir = tmp_path / "params"
+  bfile = tmp_path / "ev" / "settings_backup.json"
+  monkeypatch.setenv("EV_SETTINGS_BACKUP_PATH", str(bfile))
+  params = _FakeParams(pdir)
+
+  _write_custom_hardware(params)
+  params.put_bool("NAPRadarIgnoreSensorDirty", True)
+  # Custom driving / UI settings that must go back to defaults
+  params.put("EVMapSpeedAccel", 9)
+  params.put("EVFollowDistanceCity", 7)
+  params.put("EVFollowDistanceHwy", 2)
+  params.put("NAPFollowDistance", 6)
+  params.put("LongitudinalPersonality", 2)
+  params.put("EVMapSpeedMode", 1)
+  params.put("EVMapSpeedLookahead", 0)
+  params.put("EVQuietChimesLevel", 3)
+  params.put_bool("EVOnePedalLong", False)
+  params.put_bool("EVGapLock", False)
+  params.put_bool("EVCoopBraking", False)
+  params.put_bool("EVSpeedSignLog", False)
+  save_ev_settings_backup(params)
+
+  apply_nap_factory_defaults(params)
+
+  # Hardware setup and calibration untouched
+  _assert_custom_hardware_kept(params)
+  assert params.get_bool("NAPRadarIgnoreSensorDirty") is True
+
+  # Driving / UI settings reset to locked-in defaults
+  assert params.get("EVMapSpeedAccel") == 5
+  assert params.get("EVFollowDistanceCity") == 4
+  assert params.get("EVFollowDistanceHwy") == 4
+  assert params.get("NAPFollowDistance") == 4  # legacy follow distance is a driving setting
+  assert params.get("LongitudinalPersonality") == 1
+  assert params.get("EVMapSpeedMode") == 3
+  assert params.get("EVMapSpeedLookahead") == 2
+  assert params.get("EVQuietChimesLevel") == 1
+  assert params.get_bool("EVOnePedalLong") is True
+  assert params.get_bool("EVGapLock") is True
+  assert params.get_bool("EVSpeedSignLog") is True
+  assert params.get_bool("EVAdaptiveAccel") is True
+
+  # Backup snapshot holds the reset driving settings and the kept hardware values
+  saved = json.loads(bfile.read_text(encoding="utf-8"))["params"]
+  assert saved["EVMapSpeedAccel"] == 5
+  assert saved["EVOnePedalLong"] is True
+  assert saved["EVCoopBraking"] in (True, "True")
+  assert saved["NAPPedalEnabled"] is True
+  assert saved["NAPPedalCalibDone"] is True
+  assert abs(saved["NAPPedalCalibZero"] - 3.5) < 1e-6
+  assert saved["NAPRadarEnabled"] is True
+  assert saved["NAPRadarDonorVin"] == "5YJSA1E14FF000000"
+  assert saved["NAPiBoosterEnabled"] is True
+  assert saved["NAPForcePreAP"] is True
+
+
+def test_reset_preserves_hardware_with_compiled_cpp_params(tmp_path, monkeypatch):
+  monkeypatch.setenv("EV_SETTINGS_BACKUP_PATH", str(tmp_path / "ev" / "settings_backup.json"))
+  params = Params(str(tmp_path / "cpp_params"))
+  _write_custom_hardware(params)
+  # Blocking setup writes: an async write could otherwise land after the reset.
+  params.put("EVMapSpeedAccel", 9, block=True)
+
+  apply_nap_factory_defaults(params)
+
+  _assert_custom_hardware_kept(params)
+  assert params.get("EVMapSpeedAccel") == 5
+
+
+def test_reset_copy_says_hardware_is_kept():
+  root = ROOT
+  nap = (root / "selfdrive/ui/layouts/settings/nap.py").read_text()
+  mici = (root / "selfdrive/ui/mici/layouts/settings/nap.py").read_text()
+  assert "Car hardware setup and calibration (pedal, radar, iBooster) is kept" in nap
+  assert "Your car hardware setup and calibration (pedal, radar, iBooster) will be kept" in nap
+  assert "keeps hardware" in mici
