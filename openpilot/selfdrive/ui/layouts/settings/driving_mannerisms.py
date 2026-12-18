@@ -14,6 +14,9 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   OBSTACLE_CHIME_DESCRIPTION,
   STOPLIGHT_CHIME_DESCRIPTION,
   QUIET_CHIMES_DESCRIPTION,
+  QUIET_CHIMES_LEVEL_DEFAULT,
+  QUIET_CHIMES_LEVEL_DESCRIPTION,
+  QUIET_CHIMES_LEVEL_LABELS,
   SCREEN_MUTING_DESCRIPTION,
   DRIVER_LAT_HANDOFF_DESCRIPTION,
   LOW_VIS_BACKOFF_DESCRIPTION,
@@ -28,6 +31,7 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   NAP_OBSTACLE_CHIME,
   NAP_STOPLIGHT_CHIME,
   NAP_QUIET_CHIMES,
+  NAP_QUIET_CHIMES_LEVEL,
   NAP_SCREEN_MUTING,
   NAP_MODEL_SPEED,
   MODEL_SPEED_DESCRIPTION,
@@ -390,6 +394,17 @@ class AlertsDisplayLayout(Widget):
     )
     self._all_items.append(self._quiet_chimes)
 
+    self._quiet_chimes_level = multiple_button_item(
+      "Quiet Chimes Volume",
+      QUIET_CHIMES_LEVEL_DESCRIPTION,
+      buttons=QUIET_CHIMES_LEVEL_LABELS,
+      button_width=150,
+      selected_index=self._quiet_chimes_level_index(),
+      callback=self._on_quiet_chimes_level,
+    )
+    self._quiet_chimes_level.set_visible(lambda: self._params.get_bool(NAP_QUIET_CHIMES))
+    self._all_items.append(self._quiet_chimes_level)
+
     self._screen_muting = toggle_item(
       "Screen Muting",
       description=SCREEN_MUTING_DESCRIPTION,
@@ -410,6 +425,19 @@ class AlertsDisplayLayout(Widget):
     self._params.put_bool(NAP_QUIET_CHIMES, state)
     save_ev_settings_backup(self._params)
 
+  def _quiet_chimes_level_index(self) -> int:
+    try:
+      level = int(self._params.get(NAP_QUIET_CHIMES_LEVEL, return_default=True))
+    except (TypeError, ValueError):
+      return QUIET_CHIMES_LEVEL_DEFAULT
+    if 0 <= level < len(QUIET_CHIMES_LEVEL_LABELS):
+      return level
+    return QUIET_CHIMES_LEVEL_DEFAULT
+
+  def _on_quiet_chimes_level(self, index: int):
+    self._params.put(NAP_QUIET_CHIMES_LEVEL, int(index))
+    save_ev_settings_backup(self._params)
+
   def _on_screen_muting(self, state):
     self._params.put_bool(NAP_SCREEN_MUTING, state)
     save_ev_settings_backup(self._params)
@@ -418,6 +446,7 @@ class AlertsDisplayLayout(Widget):
     self._obstacle_chime.action_item.set_state(self._params.get_bool(NAP_OBSTACLE_CHIME))
     self._stoplight_chime.action_item.set_state(self._params.get_bool(NAP_STOPLIGHT_CHIME))
     self._quiet_chimes.action_item.set_state(self._params.get_bool(NAP_QUIET_CHIMES))
+    self._quiet_chimes_level.action_item.set_selected_button(self._quiet_chimes_level_index())
     self._screen_muting.action_item.set_state(self._params.get_bool(NAP_SCREEN_MUTING))
 
   def show_event(self):

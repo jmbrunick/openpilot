@@ -161,10 +161,20 @@ STOPLIGHT_CHIME_DESCRIPTION = (
 )
 QUIET_CHIMES_DESCRIPTION = (
   "Default On. Turns everyday chimes and prompts way down, like Tesla's "
-  + "Joe Mode — about 30% of the usual volume, still adjusted for cabin "
-  + "noise, and never so quiet you cannot hear them. Take Control "
+  + "Joe Mode — a quieter share of the usual volume, still adjusted for cabin "
+  + "noise, and never so quiet you cannot hear them. Pick how quiet with the "
+  + "presets below. Take Control "
   + "Immediately and collision warnings (Brake / Risk of Collision) stay "
   + "at full volume. Other alerts use the quiet volume. Off = normal volume."
+)
+NAP_QUIET_CHIMES_LEVEL = "EVQuietChimesLevel"
+QUIET_CHIMES_LEVEL_LABELS = ["Ninja", "Whisper", "Polite", "Nag"]
+QUIET_CHIMES_LEVEL_DEFAULT = 1  # Whisper
+QUIET_CHIMES_LEVEL_DESCRIPTION = (
+  "How loud everyday chimes and prompts are while Quiet Chimes is on: "
+  + "Ninja 15%, Whisper 35% (default), Polite 55%, Nag 75% of the usual "
+  + "volume. Even Ninja stays just barely audible. Take Control Immediately "
+  + "and collision warnings (Brake / Risk of Collision) stay at 100%."
 )
 SCREEN_MUTING_DESCRIPTION = (
   "Default On. While you drive, the screen goes dark to cut cabin light "
@@ -667,10 +677,15 @@ def apply_nap_factory_defaults(params) -> None:
   reset is never undone on the next boot.
   """
   from opendbc.car.tesla.preap.nap_params import NAPParamKeys, DEFAULTS
-  from openpilot.selfdrive.ev.settings_backup import (
+  from openpilot.selfdrive.ev.settings_backup.backup import (
+    _BlockingWrites,
     reset_ev_settings_backup,
     sync_ev_one_pedal_mirror,
   )
+
+  # Blocking writes so the backup snapshot at the end sees the reset values
+  # (Params writes are asynchronous by default).
+  params = _BlockingWrites(params)
 
   for key, default in DEFAULTS.items():
     if key in (
@@ -716,6 +731,7 @@ def apply_nap_factory_defaults(params) -> None:
   params.put_bool(NAP_OBSTACLE_LOG, True)
   params.put_bool(NAP_STOPLIGHT_CHIME, True)
   params.put_bool(NAP_QUIET_CHIMES, True)
+  params.put(NAP_QUIET_CHIMES_LEVEL, QUIET_CHIMES_LEVEL_DEFAULT)  # Whisper 35%
   params.put_bool(NAP_SCREEN_MUTING, True)
   params.put_bool(NAP_MODEL_SPEED, True)
   params.put_bool(NAP_VISION_CHECK, True)

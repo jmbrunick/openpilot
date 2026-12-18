@@ -1,22 +1,29 @@
 """NAP Quiet Chimes (Tesla-style Joe Mode).
 
-When enabled, everyday chimes and prompts play at 30% of the volume soundd
-already chose (including ambient-noise scaling). A small floor keeps them
-audible in a quiet cabin. Take Control Immediately and collision warnings
+When enabled, everyday chimes and prompts play at a chosen preset of the
+volume soundd already chose (including ambient-noise scaling):
+Ninja 15%, Whisper 35% (default), Polite 55%, Nag 75%. A small floor keeps
+them audible in a quiet cabin. Take Control Immediately and collision warnings
 (FCW / AEB / Brake, Risk of Collision) stay at full volume. Other alerts,
 including soft-disable (which also uses the warningSoft sound), are quieted
 when soundd can tell them apart from FCW by alert type.
 
 soundd calls QuietChimes.scale(...) once per 20 Hz loop, not from the audio
-callback. The settings param is reread at most once a second.
+callback. The settings params (on/off and preset) are reread at most once a second.
 """
 from __future__ import annotations
 
 import math
 
 PARAM_ENABLED = "EVQuietChimes"  # BOOL, default On
-QUIET_SCALE = 0.30
-# After the 30% scale, do not drop below this while a sound is actually
+# Volume presets for EVQuietChimesLevel (INT 0..3):
+#   0 Ninja 15%, 1 Whisper 35% (default), 2 Polite 55%, 3 Nag 75%.
+PARAM_LEVEL = "EVQuietChimesLevel"
+PRESET_SCALES = (0.15, 0.35, 0.55, 0.75)
+PRESET_LABELS = ("Ninja", "Whisper", "Polite", "Nag")
+DEFAULT_LEVEL = 1  # Whisper
+QUIET_SCALE = PRESET_SCALES[DEFAULT_LEVEL]
+# After the preset scale, do not drop below this while a sound is actually
 # playing. ~0.05 of full scale is still audible; a true zero stays zero.
 QUIET_FLOOR = 0.05
 PARAM_PERIOD_S = 1.0
@@ -49,6 +56,16 @@ def _as_int(value):
     return int(value)
   except (TypeError, ValueError):
     return None
+
+
+def level_scale(level) -> float:
+  """Scale for a stored preset level. Unset, unreadable, or out-of-range -> Whisper."""
+  if isinstance(level, bool):
+    return QUIET_SCALE
+  idx = _as_int(level)
+  if idx is None or not 0 <= idx < len(PRESET_SCALES):
+    return QUIET_SCALE
+  return PRESET_SCALES[idx]
 
 
 def collision_alert(alert_type: str = "") -> bool:
@@ -89,11 +106,13 @@ def is_critical(alert_id, sound_id=None, alert_type: str = "") -> bool:
   return False
 
 
-def scale_volume(volume, alert_id, enabled: bool, sound_id=None, alert_type: str = "") -> float:
+def scale_volume(volume, alert_id, enabled: bool, sound_id=None, alert_type: str = "",
+                 quiet_scale: float = QUIET_SCALE) -> float:
   """Return the volume soundd should play for this alert.
 
-  When Quiet Chimes is on, non-critical sounds are scaled to 30% of the
-  already ambient-adjusted volume, then floored so they stay audible.
+  When Quiet Chimes is on, non-critical sounds are scaled to quiet_scale
+  (the chosen preset, default Whisper 35%) of the already ambient-adjusted
+  volume, then floored so they stay audible.
   Critical alerts and the off path are left unchanged.
   """
   try:
@@ -104,7 +123,13 @@ def scale_volume(volume, alert_id, enabled: bool, sound_id=None, alert_type: str
     level = 0.0
   if level <= 0.0 or (not enabled) or is_critical(alert_id, sound_id=sound_id, alert_type=alert_type):
     return level
-  return max(level * QUIET_SCALE, QUIET_FLOOR)
+  try:
+    scale = float(quiet_scale)
+  except (TypeError, ValueError):
+    scale = QUIET_SCALE
+  if not math.isfinite(scale) or not 0.0 < scale <= 1.0:
+    scale = QUIET_SCALE
+  return max(level * scale, QUIET_FLOOR)
 
 
 class QuietChimes:
@@ -114,11 +139,16 @@ class QuietChimes:
     self._params = params
     self._period_s = period_s
     self._enabled = True  # matches the param default
+    self._scale = QUIET_SCALE  # Whisper until a preset is read
     self._last_read = None  # first scale() always reads
 
   @property
   def enabled(self) -> bool:
     return self._enabled
+
+  @property
+  def scale_factor(self) -> float:
+    return self._scale
 
   def refresh(self, now: float) -> None:
     if self._last_read is not None and (now - self._last_read) < self._period_s:
@@ -130,6 +160,10 @@ class QuietChimes:
         from openpilot.common.params import Params
         params = self._params = Params()
       self._enabled = bool(params.get_bool(PARAM_ENABLED))
+      try:
+        self._scale = level_scale(params.get(PARAM_LEVEL, return_default=True))
+      except Exception:
+        self._scale = QUIET_SCALE
     except Exception:
       # Keep the last known value (default On if a read has never succeeded).
       pass
@@ -139,4 +173,5 @@ class QuietChimes:
       import time
       now = time.monotonic()
     self.refresh(now)
-    return scale_volume(volume, alert_id, self._enabled, sound_id=sound_id, alert_type=alert_type)
+    return scale_volume(volume, alert_id, self._enabled, sound_id=sound_id, alert_type=alert_type,
+                        quiet_scale=self._scale)

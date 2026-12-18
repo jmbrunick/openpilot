@@ -18,6 +18,9 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   NAP_OBSTACLE_CHIME,
   NAP_STOPLIGHT_CHIME,
   NAP_QUIET_CHIMES,
+  NAP_QUIET_CHIMES_LEVEL,
+  QUIET_CHIMES_LEVEL_DEFAULT,
+  QUIET_CHIMES_LEVEL_LABELS,
   NAP_SCREEN_MUTING,
   NAP_MODEL_SPEED,
   NAP_DRIVER_LAT_HANDOFF,
@@ -177,12 +180,22 @@ class AlertsDisplayLayoutMici(NavScroller):
     stoplight_chime.set_value("On — ding when the red turns green while stopped")
 
     quiet_chimes = BigParamControl("quiet chimes", NAP_QUIET_CHIMES, toggle_callback=on_save)
-    quiet_chimes.set_value("On — everyday chimes at 30%; Take Control and collision stay loud")
+    quiet_chimes.set_value("On — everyday chimes quieter; Take Control and collision stay loud")
+
+    quiet_chimes_level = BigMultiValueParamToggle(
+      "quiet chimes volume",
+      NAP_QUIET_CHIMES_LEVEL,
+      values=list(range(len(QUIET_CHIMES_LEVEL_LABELS))),
+      labels=list(QUIET_CHIMES_LEVEL_LABELS),
+      default_value=QUIET_CHIMES_LEVEL_DEFAULT,
+      toggle_callback=on_save,
+    )
+    quiet_chimes_level.set_visible(lambda: self._params.get_bool(NAP_QUIET_CHIMES))
 
     screen_muting = BigParamControl("screen muting", NAP_SCREEN_MUTING, toggle_callback=on_save)
     screen_muting.set_value("On — dark screen while driving; tap to wake 40 s")
 
-    self._toggles = (obstacle_chime, stoplight_chime, quiet_chimes, screen_muting)
+    self._toggles = (obstacle_chime, stoplight_chime, quiet_chimes, quiet_chimes_level, screen_muting)
     self._scroller.add_widgets(list(self._toggles))
 
   def show_event(self):

@@ -69,6 +69,7 @@ NAP_TO_EV_KEY_MAP: dict[str, str] = {
   "NAPObstacleBrake": "EVObstacleBrake",
   "NAPStoplightChime": "EVStoplightChime",
   "NAPQuietChimes": "EVQuietChimes",
+  "NAPQuietChimesLevel": "EVQuietChimesLevel",
   "NAPScreenMuting": "EVScreenMuting",
   "NAPMutedIconAutoBrightness": "EVMutedIconAutoBrightness",
   "NAPMutedSignConfirm": "EVMutedSignConfirm",
@@ -186,7 +187,7 @@ _INT_KEYS = frozenset({
   "EVCurveFollow", "EVSightCap", "EVConeAvoid",
   "EVMapSpeedMode", "EVMapSpeedOffsetMph", "EVMapSpeedLookahead",
   "EVSpeedSignAutoConfirmWindowMph",
-  "EVWiperSpeed", "EVWiperSensitivity", "EVHighLowBeam",
+  "EVWiperSpeed", "EVWiperSensitivity", "EVHighLowBeam", "EVQuietChimesLevel",
   # Shared hardware ints
   "NAPPedalCanBus", "NAPPedalProfile", "NAPRadarEpasType", "NAPRadarPosition",
   # Stock openpilot ints
@@ -442,9 +443,37 @@ def save_ev_settings_backup(params, path: str | None = None, *, force: bool = Fa
   return _atomic_write_json(target, payload)
 
 
+class _BlockingWrites:
+  """Params proxy that makes every write wait until it is on disk.
+
+  Params.put / put_bool are asynchronous by default, so a read straight after a
+  write can still return the previous value.
+  """
+
+  def __init__(self, params):
+    self._params = params
+
+  def __getattr__(self, name):
+    return getattr(self._params, name)
+
+  def put(self, key, value, block: bool = True):
+    return self._params.put(key, value, block=True)
+
+  def put_bool(self, key, value, block: bool = True):
+    return self._params.put_bool(key, value, block=True)
+
+
 def reset_ev_settings_backup(params, path: str | None = None) -> bool:
-  """Sync backup after an intentional reset-to-defaults so old values cannot return."""
-  sync_ev_one_pedal_mirror(params)
+  """Sync backup after an intentional reset-to-defaults so old values cannot return.
+
+  Params.put / put_bool are asynchronous by default, so the reset writes issued
+  just before this call may not be on disk yet, and a snapshot taken now could
+  still hold the pre-reset values. apply_nap_factory_defaults therefore passes
+  its writes through _BlockingWrites; the mirror sync below is blocking too.
+  """
+  if params is None:
+    return False
+  sync_ev_one_pedal_mirror(_BlockingWrites(params))
   return save_ev_settings_backup(params, path=path, force=True)
 
 
