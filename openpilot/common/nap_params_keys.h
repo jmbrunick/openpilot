@@ -74,6 +74,11 @@
     // Pedal mode: 2 s engage-stalk hold latches radar dRel (long may be paused).
     {"EVGapLock", {PERSISTENT, BOOL, "1"}},
     {"EVGapLockAuthority", {PERSISTENT, BOOL, "1"}},
+    // Settings → EV → Speed & Following → Co-op Braking. Default On.
+    // Pedal mode: a brake press while openpilot is already slowing (last 1.5 s)
+    // pauses longitudinal and keeps the set speed; lifting off resumes it.
+    // Off = brake drops longitudinal until a stalk SET, as before.
+    {"EVCoopBraking", {PERSISTENT, BOOL, "1"}},
     // Gap lock stalk bump (gap_lock_bump.py). Not preferences.
     // Active: planner writes on lock on/off; card reads once per stalk gesture.
     // Bump: card writes seq*10+code per tip (1 closer, 2 farther, 3 full press).
