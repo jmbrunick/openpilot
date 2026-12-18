@@ -209,12 +209,18 @@
     // brake, steer, or change engagement. Off stops the camera reads.
     {"NAPStoplightChime", {PERSISTENT, BOOL, "1"}},
     // Settings → NAP → Driving Mannerisms → Quiet Chimes. Default On.
-    // Everyday chimes and prompts play at 30% of the usual (ambient-scaled)
-    // volume, with a small floor so they stay audible. Take Control
+    // Everyday chimes and prompts play at the NAPQuietChimesLevel preset of
+    // the usual (ambient-scaled) volume, with a small floor so they stay audible. Take Control
     // Immediately and collision warnings (FCW / AEB) stay at full volume.
     // Other warningSoft alerts (soft-disable) are quieted when alertType
     // distinguishes them from FCW.
     {"NAPQuietChimes", {PERSISTENT, BOOL, "1"}},
+    // Settings → NAP → Driving Mannerisms → Quiet Chimes volume presets
+    // (shown only while Quiet Chimes is On). INT 0..3:
+    // 0 Ninja 15%, 1 Whisper 35% (default), 2 Polite 55%, 3 Nag 75%.
+    // Unset or out-of-range values act as Whisper. Take Control Immediately
+    // and collision warnings stay at full volume on every preset.
+    {"NAPQuietChimesLevel", {PERSISTENT, INT, "1"}},
     // Settings → NAP → Driving Mannerisms → Screen Muting. Default On.
     // Onroad, the screen goes black except for the MAX (set) speed and the
     // speed limit in a dim silver, and the backlight drops a little. Alerts
