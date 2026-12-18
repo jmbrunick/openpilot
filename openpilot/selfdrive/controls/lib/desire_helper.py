@@ -562,6 +562,6 @@ class DesireHelper:
     # Latched blinker turn: ask the model for a turn in the blinker direction.
     # Never overrides a lane-change desire.
     turn_desire = self._blinker_turn.update(
-      carstate, engaged=engaged, lane_change_state=self.lane_change_state, dt=DT_MDL)
+      carstate, engaged=engaged, lane_change_state=self.lane_change_state, dt=DT_MDL, model=model)
     if turn_desire != log.Desire.none and self.desire == log.Desire.none:
       self.desire = turn_desire

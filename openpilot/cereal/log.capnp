@@ -155,6 +155,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     napStoppingRedLight @127;         # NAP model-speed blend: confirmed stop at a mapped signal (NAPModelSpeed)
     napStoppingStopSign @128;         # NAP model-speed blend: confirmed stop at a mapped stop sign (NAPModelSpeed)
     laneCenterTrimRecalibrate @129;   # NAP lane-center trim: correction near cap; recalibrate when parked
+    blinkerCancelReminder @130;       # EV blinker turn auto-cancel: turn / off-ramp finished, blinker still on
 
     lowBatteryDEPRECATED @40;
     soundsUnavailableDEPRECATED @47;

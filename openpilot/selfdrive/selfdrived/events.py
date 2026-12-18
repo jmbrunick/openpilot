@@ -1323,6 +1323,17 @@ if _nap_stop_sign is not None:
       Priority.LOW, VisualAlert.none, AudibleAlert.none, 0.2),
   }
 
+# EV blinker turn auto-cancel fallback: visual only, no chime, no disengage.
+_blinker_cancel_reminder = getattr(EventName, "blinkerCancelReminder", None)
+if _blinker_cancel_reminder is not None:
+  EVENTS[_blinker_cancel_reminder] = {
+    ET.WARNING: Alert(
+      "Cancel Turn Signal",
+      "Turn signal still on",
+      AlertStatus.normal, AlertSize.small,
+      Priority.LOW, VisualAlert.none, AudibleAlert.none, 0.2),
+  }
+
 # NAP lane-center trim: correction near its cap. No sound, no disengage.
 _lane_trim_recal = getattr(EventName, "laneCenterTrimRecalibrate", None)
 if _lane_trim_recal is not None:
