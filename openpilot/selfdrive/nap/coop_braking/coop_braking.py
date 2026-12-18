@@ -66,6 +66,11 @@ class CoopBrake:
     self.launch = False  # this pause was armed by a stalk engage at a stop
     self.red_hold = False  # from-stop release held back because a red light is ahead
     self.sign_hold = False  # from-stop release held back because a stop sign is ahead (SET only)
+    self.park_hold = False  # from-stop release held back: parking lot / off road / stall pull-in (SET only)
+    self.slow_peak_deg = 0.0  # peak |steering wheel| while slow on the approach
+    self.slow_peak_ms = None
+    self.stop_peak_deg = 0.0  # approach peak frozen when the car came to a stop
+    self.stopped_since_ms = None
 
   # --- slowing window -------------------------------------------------
   def note_slowing(self, now_ms: float, *, long_on: bool, brake: bool, gas: bool,
@@ -95,6 +100,41 @@ class CoopBrake:
       self.last_turn_signal_ms = now_ms
     if self.paused:
       self.pause_wheel_deg = max(self.pause_wheel_deg, abs(float(steering_angle or 0.0)))
+
+  def track_approach(self, now_ms: float, v_ego: float, steering_angle: float) -> None:
+    """Peak |steering wheel angle| on the slow approach into a stop (stall pull-in check).
+
+    While slow (below PARK_APPROACH_SPEED) but still rolling, keep the peak angle;
+    a peak older than PARK_APPROACH_WINDOW_S is forgotten. Coming to a stop freezes
+    that peak (kept until the car moves again, however long it sits). At or above
+    PARK_APPROACH_SPEED the approach starts over.
+    """
+    a = abs(float(steering_angle or 0.0))
+    if v_ego >= PARK_APPROACH_SPEED:
+      self.slow_peak_deg = 0.0
+      self.slow_peak_ms = None
+      self.stop_peak_deg = 0.0
+      self.stopped_since_ms = None
+      return
+    if v_ego >= MOVING_SPEED:
+      if self.stopped_since_ms is not None:
+        # Rolled off again: the frozen stop peak is history now.
+        self.stop_peak_deg = 0.0
+        self.stopped_since_ms = None
+      if self.slow_peak_ms is not None and now_ms - self.slow_peak_ms > PARK_APPROACH_WINDOW_S * 1000.0:
+        self.slow_peak_deg = 0.0
+        self.slow_peak_ms = None
+      if self.slow_peak_ms is None or a >= self.slow_peak_deg:
+        self.slow_peak_deg = a
+        self.slow_peak_ms = now_ms
+      return
+    if self.stopped_since_ms is None:
+      self.stopped_since_ms = now_ms
+      fresh = self.slow_peak_ms is not None and now_ms - self.slow_peak_ms <= PARK_APPROACH_WINDOW_S * 1000.0
+      self.stop_peak_deg = max(self.slow_peak_deg if fresh else 0.0, a)
+
+  def stall_pull_in(self) -> bool:
+    return self.stop_peak_deg >= PARK_STEER_DEG
 
   def held(self, now_ms: float, v_ego: float, a_ego: float, turn_signal: bool,
            speed_units: str) -> str | None:
@@ -250,6 +290,59 @@ def stop_sign_ahead() -> bool:
   return mapped or camera
 
 
+# Parking-lot / off-road / stall pull-in guard (from-stop co-op release only).
+PARK_APPROACH_SPEED = 7.0  # m/s; the approach window is below this speed
+PARK_APPROACH_WINDOW_S = 10.0  # a slow-approach steering peak older than this is forgotten
+PARK_STEER_DEG = 100.0  # steering wheel angle: a stall pull-in; road stops / gentle curves stay well under
+PARK_MATCH_DIST_M = 15.0  # farther than this from the matched road centerline = not on that road
+PARK_HIGHWAYS = frozenset({
+  "service", "track", "living_street", "footway", "path", "pedestrian", "cycleway", "steps", "bridleway",
+})
+_map = {"seen": False, "alive": False, "valid": False, "db": False, "lat": 0.0, "lon": 0.0,
+        "highway": "", "way": 0, "dist": 0.0, "ring": False}
+
+
+def note_map(sm) -> None:
+  """card, once per step: snapshot liveMapDataNAP from card's existing SubMaster (no new socket)."""
+  try:
+    seen = bool(sm.seen.get("liveMapDataNAP", False))
+    if not seen:
+      _map["seen"] = False
+      return
+    d = sm["liveMapDataNAP"]
+    _map.update(seen=True, alive=bool(sm.alive.get("liveMapDataNAP", False)),
+                valid=bool(sm.valid.get("liveMapDataNAP", False)), db=bool(d.dbLoaded),
+                lat=float(d.latitude), lon=float(d.longitude), highway=str(d.highway or "").strip().lower(),
+                way=int(d.wayId), dist=float(d.matchDistance),
+                ring=bool(d.onRoundabout or d.approachingRoundabout))
+  except Exception:
+    _map["seen"] = False
+
+
+def map_live() -> bool:
+  """mapd publishing, map DB loaded, and a GPS fix. mapd zeroes lat/lon when it has no fix."""
+  if not (_map["seen"] and _map["alive"] and _map["db"]):
+    return False
+  lat, lon = float(_map["lat"]), float(_map["lon"])
+  return math.isfinite(lat) and math.isfinite(lon) and not (lat == 0.0 and lon == 0.0)
+
+
+def map_parking_or_offroad() -> bool:
+  """Live map says this stop is in a parking lot / service road or off any mapped road.
+
+  mapd sets liveMapDataNAP.valid only with a road match (or a roundabout hint), so
+  "GPS + DB live but no match" shows up as valid False with a real position.
+  """
+  if not map_live():
+    return False
+  matched = bool(_map["valid"]) and int(_map["way"]) != 0
+  if not matched:
+    return not bool(_map["ring"])  # unmatched with live GPS + DB = off any mapped road
+  if str(_map["highway"]) in PARK_HIGHWAYS:
+    return True
+  return float(_map["dist"]) > PARK_MATCH_DIST_M
+
+
 def green_after_red() -> bool:
   """stoplightd saw the red turn green at this stop."""
   return _stoplight_live() and bool(_stoplight["green"])
@@ -348,6 +441,7 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
     return result
 
   coop.track(now_ms, turn_signal, angle)
+  coop.track_approach(now_ms, v_ego, angle)
   if self.enableLongControl and float(self.pedal_speed_kph or 0.0) > 0:
     coop.last_set_kph = float(self.pedal_speed_kph)
 
@@ -355,6 +449,7 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
     coop.end_pause()
     coop.red_hold = False
     coop.sign_hold = False
+    coop.park_hold = False
     coop.prev_time_ms = now_ms
     return result
 
@@ -381,9 +476,20 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
         set_kph = float(held) if held else 0.0
       outcome = coop.released(now_ms, v_ego, set_kph, turn_signal)
       from_stop = outcome != "exit" and v_ego < MOVING_SPEED
-      sign_hold = from_stop and stop_sign_ahead()
-      red_hold = from_stop and not sign_hold and red_light_ahead()
-      if sign_hold:
+      park_hold = from_stop and (map_parking_or_offroad() or coop.stall_pull_in())
+      sign_hold = from_stop and not park_hold and stop_sign_ahead()
+      red_hold = from_stop and not park_hold and not sign_hold and red_light_ahead()
+      if park_hold:
+        # Stopped in a parking lot / off road / pulled into a stall: stay
+        # steering-only with the set speed kept, like a stop sign. Never pulls
+        # away by itself (not on a green either); only the driver goes (stalk SET).
+        coop.park_hold = True
+        if outcome == "turn_cap_resume":
+          _set_speed(self, turn_launch_kph(speed_units))
+        elif set_kph > 0.0:
+          _set_speed(self, set_kph)
+        self._nap_long_resume_pending = True
+      elif sign_hold:
         # Stopped at a stop sign: stay steering-only with the set speed kept.
         # A stop sign never "turns green", so only the driver goes (stalk SET).
         coop.sign_hold = True
@@ -413,6 +519,10 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
           set_kph = turn_launch_kph(speed_units)
         _set_speed(self, set_kph)
         _resume_long(self)
+  elif coop.park_hold:
+    if (set_edge or self.enableLongControl or not self.enableJustCC or brake
+        or not enabled or v_ego >= MOVING_SPEED):
+      coop.park_hold = False  # SET (driver decides), brake again, rolled, or session changed
   elif coop.sign_hold:
     if (set_edge or self.enableLongControl or not self.enableJustCC or brake
         or not enabled or v_ego >= MOVING_SPEED):

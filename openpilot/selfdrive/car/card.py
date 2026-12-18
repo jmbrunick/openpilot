@@ -989,6 +989,8 @@ class Car:
       from openpilot.selfdrive.nap.coop_braking.coop_braking import note_command, poll_stoplight
       note_command(self.sm['carControl'])
       poll_stoplight()  # red light ahead holds a from-stop co-op release
+      from openpilot.selfdrive.nap.coop_braking.coop_braking import note_map
+      note_map(self.sm)  # parking lot / off road holds a from-stop co-op release
 
     self.initialized_prev = initialized
     self.CS_prev = CS
