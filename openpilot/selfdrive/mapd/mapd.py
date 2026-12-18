@@ -30,6 +30,7 @@ from openpilot.selfdrive.mapd.tesla_limit import (
 )
 from openpilot.selfdrive.mapd import temp_limit
 from openpilot.selfdrive.mapd import limit_source
+from openpilot.selfdrive.nap import speed_units
 
 MAPD_HZ = 2.0
 RELOAD_PERIOD_S = 15.0
@@ -120,10 +121,19 @@ def main():
   if not os.path.isfile(db.path):
     cloudlog.warning("mapd: no OSM sqlite at %s — Settings → NAP → Download US Maps (ODbL)", db.path)
 
+  metric = speed_units.read_metric(params)   # IsMetric: speed-limit units km/h instead of mph
+
   while True:
     sm.update(0)
     now = time.monotonic()
     if now - last_reload > RELOAD_PERIOD_S:
+      new_metric = speed_units.read_metric(params)
+      if new_metric != metric:
+        metric = new_metric
+        cloudlog.warning("mapd: speed-limit units now %s", speed_units.unit_label(metric))
+        if tesla is not None:
+          tesla.reader.metric = metric
+          tesla.reader.fusion = type(tesla.reader.fusion)()   # drop values held in the old units
       path = _db_path(params)
       if path != last_path:
         db.close()
@@ -141,6 +151,7 @@ def main():
       if tesla_on and tesla is None:
         try:
           tesla = MapdTeslaHook(messaging)
+          tesla.reader.metric = metric
           cloudlog.info("mapd: Tesla map limit on")
         except Exception:
           cloudlog.exception("mapd: Tesla map limit init failed")
@@ -203,11 +214,12 @@ def main():
           auto_confirm_seq += 1
         if added is not None:
           sl = sm["liveSpeedSignNAP"] if sm.recv_frame.get("liveSpeedSignNAP", -1) > 0 else None
+          yes_exact_ms = speed_units.record_ms(added) if speed_units.record_is_kph(added) else None
           sign_hold.start(int(added["mph"]), match.road_name if match is not None else "", now,
                           lat if gps_ok else None, lon if gps_ok else None,
-                          int(sl.signSeq) if sl is not None else None)
-          fresh_yes.start(int(added["mph"]), now, added.get("lat"), added.get("lon"), added.get("heading"))
-          short_hold.note_yes(int(added["mph"]), now)
+                          int(sl.signSeq) if sl is not None else None, limit_ms=yes_exact_ms)
+          fresh_yes.start(int(added["mph"]), now, added.get("lat"), added.get("lon"), added.get("heading"), limit_ms=yes_exact_ms)
+          short_hold.note_yes(int(added["mph"]), now, limit_ms=yes_exact_ms)
           cloudlog.info("mapd: sign override way=%s heading=%s mph=%s", added["way_id"], added["heading"], added["mph"])
       except Exception:
         cloudlog.exception("mapd: sign override failed")
@@ -220,7 +232,7 @@ def main():
       try:
         params.remove(limit_source.PARAM_MANUAL)
         conf = limit_source.manual_confirmed(raw_man, int(match.way_id) if match is not None else None,
-                                             lat if gps_ok else None, lon if gps_ok else None, bearing)
+                                             lat if gps_ok else None, lon if gps_ok else None, bearing, metric=metric)
         added = overrides.consume(conf, match, bearing, now, way_coords=db.way_coords, db=db) if conf is not None else None
         cloudlog.warning("mapd: manual limit %s way=%s heading=%s stored=%s", (conf or {}).get("mph"),
                          (conf or {}).get("way_id"), bearing, added is not None)
@@ -318,7 +330,7 @@ def main():
         sign_ms = yes_ms     # fresh Yes, car past its sign: beats an older section still covering here
       cur_ms, cur_src, fell_back = limit_source.choose_current(
         sign_ms, tesla_mph, lim_ms, learned_ms, prefer_osm=prefer_osm, fallback_on=osm_fallback_on,
-        osm_tagged_mph=0 if est else osm_raw_mph, hold_ms=hold_ms, osm_estimated=est)
+        osm_tagged_mph=0 if est else osm_raw_mph, hold_ms=hold_ms, osm_estimated=est, metric=metric)
       fkey = (int(match.way_id), int(tesla_mph), osm_raw_mph) if fell_back else None
       if fkey is not None and fkey != fallback_key:
         reason = f"osm_fallback_tesla_{int(tesla_mph) or round(float(learned_ms or 0) * 2.23694)}_osm_{osm_raw_mph}"
@@ -432,7 +444,7 @@ def main():
       try:
         # Learn where the debounced Tesla base disagrees with raw OSM (way None = off the map: closes the section).
         tesla.learn_tick(now, time.time(), learn_way, learn_s, osm_raw_mph, v_ego_ms,  # noqa: TID251  wall time for pass gaps
-                         lat, lon, bearing, match.road_name if match is not None else "")
+                         lat, lon, bearing, match.road_name if match is not None else "", metric=metric)
       except Exception:
         cloudlog.exception("mapd: Tesla learned limits failed")
       try:

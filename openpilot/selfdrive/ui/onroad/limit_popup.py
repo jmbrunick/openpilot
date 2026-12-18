@@ -17,6 +17,7 @@ import time
 from collections.abc import Callable
 
 from openpilot.selfdrive.mapd.limit_source import PARAM_PREFER_OSM, request_manual, step_mph
+from openpilot.selfdrive.nap import speed_units
 
 HOLD_S = 2.0
 AUTO_CLOSE_S = 20.0
@@ -111,6 +112,7 @@ class LimitPopupModel:
     self.osm_mph = 0
     self.prefer_osm = False
     self.note = ""
+    self.metric = False   # IsMetric: values are km/h, 5 km/h steps, 5..150
 
   # --- long press on the LIMIT plate ---
   def press_sign(self) -> None:
@@ -133,7 +135,7 @@ class LimitPopupModel:
       self.is_open = True
       self.opened_t = now
       v = int(round(int(current_mph) / 5.0)) * 5
-      self.value = max(5, min(85, v)) if v > 0 else 25
+      self.value = speed_units.clamp_unit(v, self.metric) if v > 0 else (40 if self.metric else 25)
       self.note = ""
       return True
     return False
@@ -152,14 +154,14 @@ class LimitPopupModel:
       self.close()
       return "close"
     if name in ("up", "down"):
-      self.value = step_mph(self.value, name == "up")
+      self.value = step_mph(self.value, name == "up", self.metric)
       return name
     if name in ("tesla", "osm"):
       mph = self.tesla_mph if name == "tesla" else self.osm_mph
       if mph <= 0:
         self.note = f"No {name.upper()} limit here"
         return None
-      mph = max(5, min(85, int(round(mph / 5.0)) * 5))
+      mph = speed_units.snap_unit(mph, self.metric)
       self.value = mph
       self._writer("manual", mph)
       self.close()
@@ -183,7 +185,7 @@ def _write(kind: str, value) -> None:
   from openpilot.common.params import Params
   params = Params()
   if kind == "manual":
-    request_manual(int(value), time.monotonic(), params)
+    request_manual(int(value), time.monotonic(), params, metric=speed_units.read_metric(params))
   elif kind == "clear":
     params.put_bool(CLEAR_PARAM, True)
   elif kind == "source":

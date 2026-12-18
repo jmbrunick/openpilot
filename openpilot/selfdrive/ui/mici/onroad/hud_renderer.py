@@ -11,6 +11,7 @@ from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus, ChestnutState
 from openpilot.selfdrive.controls.lib.gap_lock import gap_lock_hud_chip
 from openpilot.selfdrive.ui.onroad.limit_popup import MAP_SOURCE_TAGS
+from openpilot.selfdrive.nap import speed_units
 from openpilot.selfdrive.ui.onroad.limit_popup_hud import LimitPopupHud
 from openpilot.selfdrive.ui.onroad.temp_limit_hud import TempEndNote, draw_end_note, temp_from_md
 from openpilot.selfdrive.ui.onroad.speed_sign_hud import SpeedSignHud
@@ -227,9 +228,10 @@ class HudRenderer(Widget):
     self._draw_model_source(rect)
     self._draw_map_limit(rect)
     sign = self._limit_sign_rect if (
-      self.is_cruise_available and self.map_speed_valid and not ui_state.is_metric
+      self.is_cruise_available and self.map_speed_valid
     ) else None
-    self._limit_popup.set_inputs(sign, self.map_speed_limit, self.map_tesla_mph, self.map_osm_mph)
+    osm = speed_units.mph_to_kph_step(self.map_osm_mph) if (ui_state.is_metric and self.map_osm_mph > 0) else self.map_osm_mph
+    self._limit_popup.set_inputs(sign, self.map_speed_limit, self.map_tesla_mph, osm)
     self._limit_popup.render(rect)
 
   def render_steering_wheel(self, rect: rl.Rectangle) -> None:

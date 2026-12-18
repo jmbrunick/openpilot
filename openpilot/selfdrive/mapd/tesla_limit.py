@@ -37,6 +37,8 @@ from __future__ import annotations
 
 import math
 import time
+
+from openpilot.selfdrive.nap import speed_units
 from dataclasses import dataclass
 
 ADDR_ROAD_SIGN = 0x238
@@ -56,17 +58,24 @@ def round5(mph: float) -> int:
   return int(5 * round(mph / 5.0))
 
 
-def base_mph(base_mps: float) -> int:
-  """UI_baseMapSpeedLimitMPS -> posted mph (nearest 5). 0 = unknown."""
+def base_mph(base_mps: float, metric: bool = False) -> int:
+  """UI_baseMapSpeedLimitMPS -> posted mph (nearest 5). 0 = unknown.
+  metric (IsMetric): posted km/h (nearest 5, 5..150) instead."""
   if not math.isfinite(base_mps) or base_mps <= 0.0:
     return 0
+  if metric:
+    kph = round5(base_mps * speed_units.MS_TO_KPH)
+    return kph if speed_units.KPH_MIN <= kph <= speed_units.KPH_MAX else 0
   mph = round5(base_mps * MS_TO_MPH)
   return mph if 5 <= mph <= 85 else 0
 
 
-def mpp_mph(raw: float, units_kph: bool = False) -> int:
+def mpp_mph(raw: float, units_kph: bool = False, metric: bool = False) -> int:
   if not math.isfinite(raw) or raw <= 0.0:
     return 0
+  if metric:
+    kph = round5(raw) if units_kph else round5(raw * speed_units.MPH_TO_MS * speed_units.MS_TO_KPH)
+    return kph if speed_units.KPH_MIN <= kph <= speed_units.KPH_MAX else 0
   mph = round5(raw * KPH_TO_MPH) if units_kph else int(raw)
   return mph if 5 <= mph <= 85 else 0
 
@@ -134,10 +143,11 @@ class TeslaCanReader:
   applied by CANParser, so every 0x238 frame is checked for UI_roadSign == 3.
   """
 
-  def __init__(self, fusion: TeslaLimitFusion | None = None, bus: int = CAN_BUS) -> None:
+  def __init__(self, fusion: TeslaLimitFusion | None = None, bus: int = CAN_BUS, metric: bool = False) -> None:
     from opendbc.can.parser import CANParser
     self.bus = bus
     self.fusion = fusion or TeslaLimitFusion()
+    self.metric = bool(metric)   # IsMetric: base / MPP kept in km/h (set by mapd)
     nan = float("nan")   # no frequency check: the IC may stop sending in park
     self.cp = CANParser("tesla_preap", [("UI_driverAssistRoadSign", nan), ("UI_gpsVehicleSpeed", nan)], bus)
     self._addrs = (ADDR_ROAD_SIGN, ADDR_GPS_SPEED)
@@ -155,10 +165,10 @@ class TeslaCanReader:
       rs = self.cp.vl_all["UI_driverAssistRoadSign"]
       for mux, mps, conf in zip(rs["UI_roadSign"], rs["UI_baseMapSpeedLimitMPS"], rs["UI_splineLocConfidence"], strict=False):
         if int(mux) == ROAD_SIGN_BASE_MUX:
-          self.fusion.add_base(t, base_mph(float(mps)), int(conf))
+          self.fusion.add_base(t, base_mph(float(mps), self.metric), int(conf))
       gs = self.cp.vl_all["UI_gpsVehicleSpeed"]
       for raw, units in zip(gs["UI_mppSpeedLimit"], gs["UI_mapSpeedLimitUnits"], strict=False):
-        self.fusion.add_mpp(t, mpp_mph(float(raw), units_kph=bool(units)))
+        self.fusion.add_mpp(t, mpp_mph(float(raw), units_kph=bool(units), metric=self.metric))
 
 
 PARAM_ENABLE = "EVTeslaLimitEnable"
@@ -292,6 +302,7 @@ class SignHold:
 
   def reset(self) -> None:
     self.mph = 0
+    self.limit_ms = None
     self.road = ""
     self.t0 = 0.0
     self.dist_m = 0.0
@@ -305,9 +316,10 @@ class SignHold:
   def active(self) -> bool:
     return self.mph > 0
 
-  def start(self, mph: int, road, now: float, lat=None, lon=None, sign_seq=None) -> None:
+  def start(self, mph: int, road, now: float, lat=None, lon=None, sign_seq=None, limit_ms: float | None = None) -> None:
     self.reset()
     self.mph = int(mph)
+    self.limit_ms = None if limit_ms is None else float(limit_ms)   # exact m/s for km/h rows
     self.road = road_key(road)
     self.t0 = self._now = now
     self.last_ll = (lat, lon) if lat is not None and lon is not None else None
@@ -359,6 +371,8 @@ class SignHold:
       self._end("time")
     if self._pending_end is not None:
       self.end_reason, self._pending_end = self._pending_end, None
+    if self.active and getattr(self, "limit_ms", None) is not None:
+      return self.limit_ms
     return self.mph * MPH_TO_MS if self.active else None
 
 
@@ -377,7 +391,7 @@ def cap_town_tesla(tesla_mph: int, osm_ms: float, osm_estimated: bool) -> int:
 
 def select_current(sign_ms: float | None, tesla_mph: int, osm_ms: float,
                    learned_ms: float | None = None, hold_ms: float | None = None,
-                   osm_estimated: bool = True) -> tuple[float, str | None]:
+                   osm_estimated: bool = True, metric: bool = False) -> tuple[float, str | None]:
   """(published current limit m/s, source) for EVTeslaLimitPrimary.
 
   Priority (Justin, Oct 23 + Oct 27): confirmed sign section > held Yes
@@ -393,6 +407,12 @@ def select_current(sign_ms: float | None, tesla_mph: int, osm_ms: float,
     return float(hold_ms), "sign"
   if learned_ms is not None and learned_ms > 0:
     return float(learned_ms), SOURCE_LEARNED
+  if metric:
+    # tesla_mph is km/h here; the town rule keeps its mph thresholds.
+    t_mph = speed_units.kph_to_mph_int(tesla_mph) if int(tesla_mph or 0) > 0 else 0
+    if cap_town_tesla(t_mph, osm_ms, osm_estimated) <= 0:
+      return float(osm_ms), None
+    return int(tesla_mph) * speed_units.KPH_TO_MS, SOURCE_TESLA
   tesla_mph = cap_town_tesla(tesla_mph, osm_ms, osm_estimated)
   if int(tesla_mph) > 0:
     return int(tesla_mph) * MPH_TO_MS, SOURCE_TESLA
@@ -482,7 +502,7 @@ class MapdTeslaHook:
     return self.learned
 
   def learn_tick(self, now: float, wall: float, way_id, s, osm_raw_mph: int, speed_ms: float,
-                 lat, lon, bearing, road: str) -> list | None:
+                 lat, lon, bearing, road: str, metric: bool = False) -> list | None:
     """Record live debounced Tesla vs raw OSM for the current way section.
 
     Only the live debounced base (never the held value, never MPP). A section
@@ -491,7 +511,10 @@ class MapdTeslaHook:
     if store is None:
       return None
     st = self.state(now)
-    row = store.observe(way_id, s, st.base_mph if st.valid else 0, int(osm_raw_mph or 0), speed_ms, wall)
+    osm_cmp = int(osm_raw_mph or 0)
+    if metric and osm_cmp > 0:
+      osm_cmp = int(round(osm_cmp * MPH_TO_MS * speed_units.MS_TO_KPH))   # compare in km/h
+    row = store.observe(way_id, s, st.base_mph if st.valid else 0, osm_cmp, speed_ms, wall, metric=metric)
     if row is not None:
       try:
         self.flagger.seg_clock.update(now)

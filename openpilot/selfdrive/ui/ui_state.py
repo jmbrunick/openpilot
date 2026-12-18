@@ -314,7 +314,7 @@ class UIState:
     except Exception:
       self.radar_hud = False
     try:
-      self.speed_sign_log = self.params.get_bool("EVSpeedSignLog")
+      self.speed_sign_log = self.params.get_bool("EVSpeedSignLog") and not self.is_metric   # US reader off in km/h mode
     except Exception:
       self.speed_sign_log = False
 

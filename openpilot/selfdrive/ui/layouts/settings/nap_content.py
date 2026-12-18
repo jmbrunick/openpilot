@@ -4,6 +4,7 @@ Constants and user-facing text used by the NAP settings panels. Both UI trees
 import from here so the safety-critical instruction strings (EPAS flash,
 calibration, restore) have a single source.
 """
+from openpilot.selfdrive.nap import speed_units
 
 # Preset values for float/int params exposed as multiple-button selectors.
 BRAKE_FACTOR_PRESETS = [0.5, 1.0, 1.5, 2.0]
@@ -17,12 +18,19 @@ MAP_SPEED_LOOKAHEAD_LABELS = ["Off", "Late", "Normal", "Early"]
 MAP_SPEED_ACCEL = list(range(1, 11))
 MAP_SPEED_ACCEL_LABELS = [str(i) for i in MAP_SPEED_ACCEL]
 MAP_SPEED_ACCEL_DEFAULT = 5
-MAP_SPEED_ACCEL_DESCRIPTION = (
+MAP_SPEED_ACCEL_DESCRIPTION_MPH = (
   "MAX climb / open-road feel (1 lazy → 10 quicker). "
   + "Coming up behind a lead uses the same Accel 1–10 gradient "
   + "(including last-mph taper), not a hotter catch-up punch. "
   + "Brake to a lower MAX stays Accel 5. Lead still owns follow."
 )
+MAP_SPEED_ACCEL_DESCRIPTION_KPH = (
+  "MAX climb / open-road feel (1 lazy → 10 quicker). "
+  + "Coming up behind a lead uses the same Accel 1–10 gradient "
+  + "(including last-km/h taper), not a hotter catch-up punch. "
+  + "Brake to a lower MAX stays Accel 5. Lead still owns follow."
+)
+MAP_SPEED_ACCEL_DESCRIPTION = speed_units.units_text(MAP_SPEED_ACCEL_DESCRIPTION_MPH, MAP_SPEED_ACCEL_DESCRIPTION_KPH)
 ADAPTIVE_ACCEL_DESCRIPTION = (
   "Softer accel near a lead so you don't overshoot. "
   + "Open road uses Acceleration 1–10. Coming up behind a lead uses that same Accel gradient, not a full-gap punch."
@@ -32,9 +40,13 @@ MAP_SPEED_MODE_DESCRIPTION = (
   + "Cap: never exceed. Follow: track the limit. A stalk set "
   + "holds until the posted limit changes. Cap/Follow need the pedal."
 )
-MAP_SPEED_OFFSET_DESCRIPTION = (
+MAP_SPEED_OFFSET_DESCRIPTION_MPH = (
   "Added to the OSM limit for Cap/Follow (mph)."
 )
+MAP_SPEED_OFFSET_DESCRIPTION_KPH = (
+  "Added to the OSM limit for Cap/Follow (km/h)."
+)
+MAP_SPEED_OFFSET_DESCRIPTION = speed_units.units_text(MAP_SPEED_OFFSET_DESCRIPTION_MPH, MAP_SPEED_OFFSET_DESCRIPTION_KPH)
 MAP_SPEED_LOOKAHEAD_DESCRIPTION = (
   "Ease MAX down for a lower limit ahead. Off: wait until GPS is on that way. "
   + "A stalk set holds; lookahead pauses while that set is active. "
@@ -48,18 +60,32 @@ NAP_HYPERMILE_STEP_DOWN = "EVHypermileStepDown"
 NAP_HYPERMILE_HILL_CLIMB = "EVHypermileHillClimb"
 NAP_FOLLOW_DISTANCE_CITY = "EVFollowDistanceCity"
 NAP_FOLLOW_DISTANCE_HWY = "EVFollowDistanceHwy"
-FOLLOW_DISTANCE_CITY_DESCRIPTION = (
+FOLLOW_DISTANCE_CITY_DESCRIPTION_MPH = (
   "City follow when MAX is under 50 mph. 1 closest, 7 farthest. Behind a "
   + "lead, the gap opens gradually to this (ego a bit slower than the lead), "
   + "then holds. Traveled speed is used only when MAX is unset. A stalk tip "
   + "steps this when MAX is under 50. Not Hypermile."
 )
-FOLLOW_DISTANCE_HWY_DESCRIPTION = (
+FOLLOW_DISTANCE_CITY_DESCRIPTION_KPH = (
+  "City follow when MAX is under 80 km/h. 1 closest, 7 farthest. Behind a "
+  + "lead, the gap opens gradually to this (ego a bit slower than the lead), "
+  + "then holds. Traveled speed is used only when MAX is unset. A stalk tip "
+  + "steps this when MAX is under 50. Not Hypermile."
+)
+FOLLOW_DISTANCE_CITY_DESCRIPTION = speed_units.units_text(FOLLOW_DISTANCE_CITY_DESCRIPTION_MPH, FOLLOW_DISTANCE_CITY_DESCRIPTION_KPH)
+FOLLOW_DISTANCE_HWY_DESCRIPTION_MPH = (
   "Highway follow when MAX is 50 mph or higher. 1 closest, 7 farthest. "
   + "Behind a lead, the gap creeps toward this. Stays highway while slowing "
   + "under a highway MAX. A stalk tip steps this when MAX is 50 or higher, "
   + "including while still coming up to that MAX. Not Hypermile."
 )
+FOLLOW_DISTANCE_HWY_DESCRIPTION_KPH = (
+  "Highway follow when MAX is 80 km/h or higher. 1 closest, 7 farthest. "
+  + "Behind a lead, the gap creeps toward this. Stays highway while slowing "
+  + "under a highway MAX. A stalk tip steps this when MAX is 50 or higher, "
+  + "including while still coming up to that MAX. Not Hypermile."
+)
+FOLLOW_DISTANCE_HWY_DESCRIPTION = speed_units.units_text(FOLLOW_DISTANCE_HWY_DESCRIPTION_MPH, FOLLOW_DISTANCE_HWY_DESCRIPTION_KPH)
 NAP_ONE_PEDAL_LONG = "EVOnePedalLong"
 NAP_GAP_LOCK = "EVGapLock"
 EV_COOP_BRAKING = "EVCoopBraking"
@@ -100,7 +126,7 @@ HYPERMILE_DESCRIPTION = (
   + "Accel 1; Off restores. Eco offset is posted-scaled so town 30 stays "
   + "30. Follow Distance stays the stock slider. Lead braking stays on."
 )
-FOLLOW_DISTANCE_DESCRIPTION = (
+FOLLOW_DISTANCE_DESCRIPTION_MPH = (
   "1 closest, 7 farthest. City when MAX is under 50 mph, highway at 50 "
   + "or higher (traveled speed only if MAX is unset). Behind a lead the "
   + "gap eases between them, not a step. A slower car ahead eases "
@@ -108,10 +134,24 @@ FOLLOW_DISTANCE_DESCRIPTION = (
   + "a stalk tip steps the active 1–7; a full press still steps MAX. "
   + "No lead: both still adjust MAX."
 )
-HYPERMILE_STEP_DOWN_DESCRIPTION = (
+FOLLOW_DISTANCE_DESCRIPTION_KPH = (
+  "1 closest, 7 farthest. City when MAX is under 80 km/h, highway at 80 km/h "
+  + "or higher (traveled speed only if MAX is unset). Behind a lead the "
+  + "gap eases between them, not a step. A slower car ahead eases "
+  + "off farther back (more distance, not a harder brake). Behind a lead, "
+  + "a stalk tip steps the active 1–7; a full press still steps MAX. "
+  + "No lead: both still adjust MAX."
+)
+FOLLOW_DISTANCE_DESCRIPTION = speed_units.units_text(FOLLOW_DISTANCE_DESCRIPTION_MPH, FOLLOW_DISTANCE_DESCRIPTION_KPH)
+HYPERMILE_STEP_DOWN_DESCRIPTION_MPH = (
   "Default Off. Only while Hypermile is On. Larger posted-scale drop "
   + "(0 under 50 mph, −15 at 80). Maps-only; does not invent a drop."
 )
+HYPERMILE_STEP_DOWN_DESCRIPTION_KPH = (
+  "Default Off. Only while Hypermile is On. Larger posted-scale drop "
+  + "(0 under 80 km/h, −15 at 130). Maps-only; does not invent a drop."
+)
+HYPERMILE_STEP_DOWN_DESCRIPTION = speed_units.units_text(HYPERMILE_STEP_DOWN_DESCRIPTION_MPH, HYPERMILE_STEP_DOWN_DESCRIPTION_KPH)
 HYPERMILE_HILL_CLIMB_DESCRIPTION = (
   "Default On. Only while Hypermile is On. IMU pitch holds grade on "
   + "Accel 1 climbs. Never raises MAX. Lead / MPC brake still wins."
@@ -175,12 +215,19 @@ MODEL_SPEED_DESCRIPTION = (
   + "wins. Replaces comma's old Experimental Mode switch. "
   + "Off = radar and map speed only."
 )
-STOPLIGHT_CHIME_DESCRIPTION = (
+STOPLIGHT_CHIME_DESCRIPTION_MPH = (
   "Default On. While you are stopped in Drive (about 0 to 3 mph, including a little backward drift), the road camera watches "
   + "for the signal ahead. A red light shows a red flag on the screen; "
   + "when that red turns green you hear a ding, once per stop. Camera "
   + "only: it never brakes, steers, or changes engagement."
 )
+STOPLIGHT_CHIME_DESCRIPTION_KPH = (
+  "Default On. While you are stopped in Drive (about 0 to 5 km/h, including a little backward drift), the road camera watches "
+  + "for the signal ahead. A red light shows a red flag on the screen; "
+  + "when that red turns green you hear a ding, once per stop. Camera "
+  + "only: it never brakes, steers, or changes engagement."
+)
+STOPLIGHT_CHIME_DESCRIPTION = speed_units.units_text(STOPLIGHT_CHIME_DESCRIPTION_MPH, STOPLIGHT_CHIME_DESCRIPTION_KPH)
 QUIET_CHIMES_DESCRIPTION = (
   "Default On. Turns everyday chimes and prompts way down, like Tesla's "
   + "Joe Mode — a quieter share of the usual volume, still adjusted for cabin "
@@ -261,7 +308,7 @@ SIGN_AUTO_CONFIRM_DESCRIPTION = (
   + "The Tesla match needs Tesla Map Limit or Tesla Map Limit First On."
 )
 
-SPEED_SIGN_AUTO_CONFIRM_DESCRIPTION = (
+SPEED_SIGN_AUTO_CONFIRM_DESCRIPTION_MPH = (
   "Default On. When a speed sign is read with high confidence (at least 95 percent) on two matching reads, "
   + "it is saved as if you tapped Yes, with no map check. Reads between 85 and 95 percent confirm only when "
   + "the OSM and Tesla map limits are both known, equal, and within 5 mph of the sign. "
@@ -269,6 +316,15 @@ SPEED_SIGN_AUTO_CONFIRM_DESCRIPTION = (
   + "School signs never auto-confirm. Construction signs are never saved to the map. "
   + "Separate from the older Auto-Confirm Signs (exact map match) toggle."
 )
+SPEED_SIGN_AUTO_CONFIRM_DESCRIPTION_KPH = (
+  "Default On. When a speed sign is read with high confidence (at least 95 percent) on two matching reads, "
+  + "it is saved as if you tapped Yes, with no map check. Reads between 85 and 95 percent confirm only when "
+  + "the OSM and Tesla map limits are both known, equal, and within 5 km/h of the sign. "
+  + "Daytime only: at dusk, at night, or when daylight is unknown, you get the normal Yes/No prompt. "
+  + "School signs never auto-confirm. Construction signs are never saved to the map. "
+  + "Separate from the older Auto-Confirm Signs (exact map match) toggle."
+)
+SPEED_SIGN_AUTO_CONFIRM_DESCRIPTION = speed_units.units_text(SPEED_SIGN_AUTO_CONFIRM_DESCRIPTION_MPH, SPEED_SIGN_AUTO_CONFIRM_DESCRIPTION_KPH)
 SPEED_SIGN_AUTO_CONFIRM_NIGHT_DESCRIPTION = (
   "Default Off. Only matters when Auto-Confirm Speed Signs is On. "
   + "Off: auto-confirm works in daylight only and goes back to the manual Yes/No prompt at night. "
@@ -295,27 +351,49 @@ TESLA_LIMIT_PRIMARY_DESCRIPTION = (
   + "Off: OSM and confirmed signs only. Applies within 15 s."
 )
 
-SPEED_LIMIT_PREFER_OSM_DESCRIPTION = (
+SPEED_LIMIT_PREFER_OSM_DESCRIPTION_MPH = (
   "Default Off. Speed limit source: Off uses the Tesla map limit ahead of OSM (Tesla Map Limit First). "
   + "On uses the OSM limit instead; the Tesla limit is still read and shown in the LIMIT popup but never used. "
   + "Confirmed signs and limits you set in the popup always win. Hold the onroad LIMIT plate 2 s for the popup: "
   + "tap the Tesla or OSM number to use it on this road, or set it with the 5 mph arrows and Save. "
   + "Saved limits apply from where you are on, both directions, never behind, until you tap Clear there. Applies within 15 s."
 )
-SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION = (
+SPEED_LIMIT_PREFER_OSM_DESCRIPTION_KPH = (
+  "Default Off. Speed limit source: Off uses the Tesla map limit ahead of OSM (Tesla Map Limit First). "
+  + "On uses the OSM limit instead; the Tesla limit is still read and shown in the LIMIT popup but never used. "
+  + "Confirmed signs and limits you set in the popup always win. Hold the onroad LIMIT plate 2 s for the popup: "
+  + "tap the Tesla or OSM number to use it on this road, or set it with the 5 km/h arrows and Save. "
+  + "Saved limits apply from where you are on, both directions, never behind, until you tap Clear there. Applies within 15 s."
+)
+SPEED_LIMIT_PREFER_OSM_DESCRIPTION = speed_units.units_text(SPEED_LIMIT_PREFER_OSM_DESCRIPTION_MPH, SPEED_LIMIT_PREFER_OSM_DESCRIPTION_KPH)
+SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION_MPH = (
   "Default On. When the Tesla limit (live or learned) and the tagged OSM limit differ by more than 20 mph, "
   + "OSM is used (LIMIT shows OSM*) and the spot is added to the sign review list "
   + "(/data/media/0/nap/review_flags.jsonl). Road-type default (estimated) OSM limits never trigger it. "
   + "Confirmed signs and popup limits still win. Applies within 15 s."
 )
-MAX_SPEED_UPDATES_MAP_DESCRIPTION = (
+SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION_KPH = (
+  "Default On. When the Tesla limit (live or learned) and the tagged OSM limit differ by more than 30 km/h, "
+  + "OSM is used (LIMIT shows OSM*) and the spot is added to the sign review list "
+  + "(/data/media/0/nap/review_flags.jsonl). Road-type default (estimated) OSM limits never trigger it. "
+  + "Confirmed signs and popup limits still win. Applies within 15 s."
+)
+SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION = speed_units.units_text(SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION_MPH, SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION_KPH)
+MAX_SPEED_UPDATES_MAP_DESCRIPTION_MPH = (
   "Default On. On: changing MAX with the cruise stalk uses that speed right away (in Cap too). "
   + "If MAX stays unchanged for 10 seconds, it is saved as this road's speed limit in the map data, "
   + "minus your speed limit offset, rounded to 5 mph. The save is cancelled if you disengage, "
   + "turn this Off, or the road's limit changes first. Off: MAX changes never save to map data."
 )
+MAX_SPEED_UPDATES_MAP_DESCRIPTION_KPH = (
+  "Default On. On: changing MAX with the cruise stalk uses that speed right away (in Cap too). "
+  + "If MAX stays unchanged for 10 seconds, it is saved as this road's speed limit in the map data, "
+  + "minus your speed limit offset, rounded to 5 km/h. The save is cancelled if you disengage, "
+  + "turn this Off, or the road's limit changes first. Off: MAX changes never save to map data."
+)
+MAX_SPEED_UPDATES_MAP_DESCRIPTION = speed_units.units_text(MAX_SPEED_UPDATES_MAP_DESCRIPTION_MPH, MAX_SPEED_UPDATES_MAP_DESCRIPTION_KPH)
 
-SPEED_SIGN_LOG_DESCRIPTION = (
+SPEED_SIGN_LOG_DESCRIPTION_MPH = (
   "Log-only MUTCD speed-sign detector on the ROAD camera + GPS. Default Off. " +
   "When On, speedsignd shows a SIGN plate with Yes/No (only Yes sets a local map speed limit) and may append a short " +
   "JSONL line under /data/media/0/nap/speed_signs.jsonl (t, lat, lon, bearing, mph, conf). " +
@@ -340,6 +418,32 @@ SPEED_SIGN_LOG_DESCRIPTION = (
   + "One read at 0.70 or higher on a real limit can light SIGN; a different "
   + "limit within 3 s clears it. Detect alternates a lower tile and an upper tile."
 )
+SPEED_SIGN_LOG_DESCRIPTION_KPH = (
+  "Log-only MUTCD speed-sign detector on the ROAD camera + GPS. Default Off (always off while Use Metric System is on: it reads US mph signs). " +
+  "When On, speedsignd shows a SIGN plate with Yes/No (only Yes sets a local map speed limit) and may append a short " +
+  "JSONL line under /data/media/0/nap/speed_signs.jsonl (t, lat, lon, bearing, mph, conf). " +
+  "Detect keeps running while openpilot is engaged, at 1 Hz or slower so one " +
+  "little core stays near 25 percent (idle at least 3× the inference). " +
+  "Inference stays on CPU (never the GPU modeld uses). " +
+  "SCHED_IDLE, or nice 19 if that is unavailable, one thread on core 2. " +
+  "It backs off when the CPU is loaded or the driving model / controls report lag. " +
+  "The plate shows the speed while engaged, not WAIT (WAIT was the old pause). " +
+  "Manual driving — moving is OK — uses the same detect. Not gated on park or " +
+  "Force Offroad. OSM upload is future work; this is JSONL + HUD only. " +
+  "If you see TAKE CONTROL or driving-model lag, turn Logger Off and use " +
+  "nap-release. Does not write sqlite, does not change cruise / HUD MAX, " +
+  "and does not query osm.org. Stock modelV2 has no speedSign head. Real " +
+  "roadside detection needs the compact YOLO ONNX on " +
+  "/data/media/0/nap/speed_sign.onnx. If that file is missing, onroad SIGN " +
+  "shows NO WT — use Install weights (Wi-Fi, offroad / Force Offroad), or: "
+  + "python -m scripts.nap.install_speed_sign_weights. "
+  + "That button also installs the CPU runtime into /data/media/0/nap/pylib. "
+  + "If the weights are present and the runtime is not, the plate shows NO RT "
+  + "and Settings says runtime missing — tap Install weights. "
+  + "One read at 0.70 or higher on a real limit can light SIGN; a different "
+  + "limit within 3 s clears it. Detect alternates a lower tile and an upper tile."
+)
+SPEED_SIGN_LOG_DESCRIPTION = speed_units.units_text(SPEED_SIGN_LOG_DESCRIPTION_MPH, SPEED_SIGN_LOG_DESCRIPTION_KPH)
 
 INSTALL_SPEED_SIGN_WEIGHTS_INSTRUCTIONS = """\
 Install speed-sign ONNX weights and the CPU runtime

@@ -613,9 +613,10 @@ class Car:
       self_wrote_pedal=self_wrote_pedal,
       stalk_routed_elsewhere=bool(follow_stalk),
       take_speed_now=bool(take_speed_now),
+      metric=bool(getattr(self, "is_metric", False)),
     )
     if msm.save_mph is not None:
-      if save_manual_limit(msm.save_mph, time.monotonic(), self.params):
+      if save_manual_limit(msm.save_mph, time.monotonic(), self.params, metric=bool(getattr(self, "is_metric", False))):
         cloudlog.warning("card: max speed saved as map limit mph=%s", msm.save_mph)
     msm_seed = None
     if msm.hold_kph is not None:

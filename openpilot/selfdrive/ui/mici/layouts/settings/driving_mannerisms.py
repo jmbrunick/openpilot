@@ -1,5 +1,6 @@
 """mici EV Driving submenus: Speed & Following, Steering, and Alerts & Display."""
 from openpilot.common.params import Params
+from openpilot.selfdrive.nap import speed_units
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.big_multi_value_param import BigMultiValueParamToggle
@@ -170,7 +171,7 @@ class SteeringLayoutMici(NavScroller):
     rb_template = BigParamControl("roundabout template", NAP_ROUNDABOUT_TEMPLATE, toggle_callback=on_save)
     rb_template.set_value("On — your line on a mapped ring")
 
-    rb_cap20 = BigParamControl("roundabout 20 mph cap", NAP_ROUNDABOUT_CAP20, toggle_callback=on_save)
+    self._rb_cap20 = rb_cap20 = BigParamControl("roundabout 20 mph cap", NAP_ROUNDABOUT_CAP20, toggle_callback=on_save)
     rb_cap20.set_value("On — 4.0 m/s² on the ring, ≤ 21 mph")
 
     self._toggles = (lat_handoff, lat_handoff_mode, low_vis, cone_hold, roundabout, rb_template, rb_cap20)
@@ -180,6 +181,9 @@ class SteeringLayoutMici(NavScroller):
     super().show_event()
     for toggle in self._toggles:
       toggle.refresh()
+    metric = speed_units.ui_metric()
+    self._rb_cap20.set_text("roundabout 30 km/h cap" if metric else "roundabout 20 mph cap")
+    self._rb_cap20.set_value("On — 4.0 m/s² on the ring, ≤ 34 km/h" if metric else "On — 4.0 m/s² on the ring, ≤ 21 mph")
 
 
 class AlertsDisplayLayoutMici(NavScroller):
