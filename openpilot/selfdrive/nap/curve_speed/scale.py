@@ -13,7 +13,7 @@ Not scaled, on purpose: the steering ceiling (median_table.LAT_CAP_MS2 and emerg
 tied to the 3.0 m/s^2 steering limit), the braking limits and jerks, MAX, and the lead / Gap Lock law.
 A bend can never be taken faster than that ceiling, whatever the scale.
 
-The scale is read from NAPCurveSpeedScale (FLOAT, default 1.12) once per planner cycle by
+The scale is read from EVCurveSpeedScale (FLOAT, default 1.12) once per planner cycle by
 refresh(); until a process calls refresh() the scale is 1.0 (the stock tables), so a process that
 never reads the param behaves exactly as before. 1.0 = stock. Range 0.8 - 1.25.
 """
@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import math
 
-PARAM_KEY = "NAPCurveSpeedScale"
+PARAM_KEY = "EVCurveSpeedScale"
 DEFAULT_SCALE = 1.12
 STOCK_SCALE = 1.0
 MIN_SCALE = 0.8
@@ -48,7 +48,7 @@ def clamp_scale(x) -> float:
 
 
 def read_scale(params) -> float:
-  """NAPCurveSpeedScale, clamped. Unset = the default; unreadable = the stock tables."""
+  """EVCurveSpeedScale, clamped. Unset = the default; unreadable = the stock tables."""
   try:
     return clamp_scale(params.get(PARAM_KEY, return_default=True))
   except Exception:

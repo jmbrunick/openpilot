@@ -82,7 +82,7 @@ def test_refresh_reads_param():
       self.v = v
 
     def get_bool(self, k):
-      assert k == "NAPSignAutoConfirm"
+      assert k == "EVSignAutoConfirm"
       return self.v
   ac = AutoConfirm()
   ac.refresh(P(True), 0.0)

@@ -1,6 +1,6 @@
 """Map-speed policy and OSM lookup constants."""
 
-# NAPMapSpeedMode
+# EVMapSpeedMode
 MODE_OFF = 0
 MODE_DISPLAY = 1
 MODE_CAP = 2
@@ -42,7 +42,7 @@ LOOKAHEAD_MAX_M = 600.0
 LOOKAHEAD_M = tuple(float(d) for d in range(int(LOOKAHEAD_STEP_M), int(LOOKAHEAD_MAX_M) + 1, int(LOOKAHEAD_STEP_M)))
 SEARCH_PAD_DEG = 0.001  # ~110 m of lat
 
-# NAPMapSpeedLookahead: 0=off, 1=late, 2=normal, 3=early
+# EVMapSpeedLookahead: 0=off, 1=late, 2=normal, 3=early
 LOOKAHEAD_OFF = 0
 LOOKAHEAD_LATE = 1
 LOOKAHEAD_NORMAL = 2
@@ -60,7 +60,7 @@ LOOKAHEAD_TUNING = {
 }
 MIN_DECREASE_MS = 0.45  # ~1 mph; ignore jitter. A 10 mph drop (60→50) is not filtered.
 
-# NAPMapSpeedAccel: 1=gentlest, 5=default, 10=quickest. Scales Follow *accel*
+# EVMapSpeedAccel: 1=gentlest, 5=default, 10=quickest. Scales Follow *accel*
 # (MAX rising / speeding up). Brake to a lower MAX is locked at ACCEL_DEFAULT.
 ACCEL_MIN = 1
 ACCEL_DEFAULT = 5

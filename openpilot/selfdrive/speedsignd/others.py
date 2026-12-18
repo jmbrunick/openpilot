@@ -1,4 +1,4 @@
-"""Other-sign reads on the shared find -> track -> read pipeline (NAPSignOthers).
+"""Other-sign reads on the shared find -> track -> read pipeline (EVSignOthers).
 
 Display / log only. The speed-sign proposer, SignTracker and the sharp-read
 crop (one copy out of the shared VisionIPC frame) are reused; this module

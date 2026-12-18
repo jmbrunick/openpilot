@@ -1,10 +1,10 @@
 """Tiered auto-confirm decision for one open speed-sign prompt. Pure; no I/O.
 
-Justin, Dec 8 2026. Daytime auto-confirm is on by default since Dec 17 2026 (NAPSpeedSignAutoConfirm = 1); night stays manual
+Justin, Dec 8 2026. Daytime auto-confirm is on by default since Dec 17 2026 (EVSpeedSignAutoConfirm = 1); night stays manual
 until the thresholds are validated on ev-alpha drive data.
 
   school        never auto-confirms, in either tier (prompt stays for the driver)
-  construction  never persisted; with NAPSpeedSignConstructionTemp = 1 a solid read is
+  construction  never persisted; with EVSpeedSignConstructionTemp = 1 a solid read is
                 applied as a this-drive Temp limit, only if it does not RAISE the limit
   tier 1        conf >= T_high, >= 2 agreeing reads, no conflicting read, context known:
                 confirm on the sign alone (no OSM / Tesla cross-check)
@@ -116,7 +116,7 @@ def decide(p, md, *, t_high: float = T_HIGH, t_low: float = T_LOW, past_sign: bo
            allow_night: bool = False) -> Decision:
   """p: confirm.Proposal (mph, conf, reads, agree_conf, conflict, ctx_known, school, construction,
   digit_agree). daytime: True / False from daylight.is_daytime, None when unknown. It fails closed:
-  tier 1 and tier 2 need daytime is True, unless allow_night (NAPSpeedSignAutoConfirmNight, default off) is set.
+  tier 1 and tier 2 need daytime is True, unless allow_night (EVSpeedSignAutoConfirmNight, default off) is set.
   allow_night only lifts the daylight block; school, construction, maps and digit-reader gates stay."""
   if p is None or int(getattr(p, "mph", 0) or 0) <= 0:
     return Decision(MANUAL, reason="no_prompt")

@@ -1,4 +1,4 @@
-"""NAPCurveFollow and the HUD MAX (Pre-AP card).
+"""EVCurveFollow and the HUD MAX (Pre-AP card).
 
 Shadow (1) and off (0) leave CurveMaxHold exactly as it was. Active (2) never
 touches MAX: no cap, no snapshot, no restore.

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import math
 
-PARAM_ENABLED = "NAPSharpTurnOfftrack"   # BOOL, default On
+PARAM_ENABLED = "EVSharpTurnOfftrack"   # BOOL, default On
 
 SHIFT_M = 1.2              # road distance the turn-in is delayed by
 TAU_MAX_S = 0.25           # cap at low speed

@@ -46,7 +46,7 @@ from dataclasses import dataclass
 from openpilot.common.constants import CV
 import itertools
 
-PARAM_KEY = "NAPSightCap"
+PARAM_KEY = "EVSightCap"
 MODE_OFF = 0
 MODE_SHADOW = 1
 DEFAULT_MODE = MODE_SHADOW

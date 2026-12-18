@@ -76,10 +76,10 @@ def test_auto_is_rain_sensing_mode_not_weather():
 
 
 def test_prefer_without_auto_when_radar_enabled():
-  """Binding: prefer is default. Do not require NAPWiperSpeed==3 / rain=1."""
+  """Binding: prefer is default. Do not require EVWiperSpeed==3 / rain=1."""
   params = FakeParams({
     NAP_RADAR_ENABLED: True,
-    "NAPWiperSpeed": 0,
+    "EVWiperSpeed": 0,
     "NAPWiperRainStatus": nap_wiper_status(rain=0, wipe=0, acq=0, score=0.2),
   })
   gate = RadarPreferGate(params=params)
@@ -93,7 +93,7 @@ def test_prefer_without_auto_for_every_wiper_mode():
   for speed in (0, 1, 2, 3):
     params = FakeParams({
       NAP_RADAR_ENABLED: True,
-      "NAPWiperSpeed": speed,
+      "EVWiperSpeed": speed,
       "NAPWiperRainStatus": wet,
     })
     assert RadarPreferGate(params=params).update(), f"wiper={speed} should prefer"
@@ -103,7 +103,7 @@ def test_radar_disabled_uses_stock_fusion():
   """Radar Enabled Off → stock fusion, even if Auto / wet status."""
   params = FakeParams({
     NAP_RADAR_ENABLED: False,
-    "NAPWiperSpeed": 3,
+    "EVWiperSpeed": 3,
     "NAPWiperRainStatus": nap_wiper_status(rain=1, wipe=1, acq=1, score=9.0),
   })
   gate = RadarPreferGate(params=params)
@@ -113,7 +113,7 @@ def test_radar_disabled_uses_stock_fusion():
 
 def test_unhealthy_radar_falls_back_and_alerts():
   """Enabled but unreliable → stock fusion + user-visible fallback."""
-  params = FakeParams({NAP_RADAR_ENABLED: True, "NAPWiperSpeed": 0})
+  params = FakeParams({NAP_RADAR_ENABLED: True, "EVWiperSpeed": 0})
   gate = RadarPreferGate(params=params)
   gate.set_reliable(False)
   assert not gate.update()

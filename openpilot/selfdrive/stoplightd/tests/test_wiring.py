@@ -38,9 +38,9 @@ def test_process_param_and_optional():
   procs = text("system/manager/process_config.py")
   line = next(ln for ln in procs.splitlines() if '"stoplightd"' in ln)
   assert "selfdrive.stoplightd.stoplightd" in line
-  assert "only_onroad" in line and 'get_bool("NAPStoplightChime")' in line and "optional=True" in line
+  assert "only_onroad" in line and 'get_bool("EVStoplightChime")' in line and "optional=True" in line
   assert '"stoplightd"' in text("system/manager/optional_procs.py")
-  assert '{"NAPStoplightChime", {PERSISTENT, BOOL, "1"}}' in text("common/nap_params_keys.h")
+  assert '{"EVStoplightChime", {PERSISTENT, BOOL, "1"}}' in text("common/nap_params_keys.h")
   assert '"openpilot.selfdrive.stoplightd.stoplightd"' in text("selfdrive/test/test_onroad.py")
 
 
@@ -85,7 +85,7 @@ def test_wav_is_plain_git_48k_mono():
 
 
 def test_settings_toggle():
-  assert "NAPStoplightChime" in text("selfdrive/ui/layouts/settings/nap_content.py")
+  assert "EVStoplightChime" in text("selfdrive/ui/layouts/settings/nap_content.py")
   assert "NAP_STOPLIGHT_CHIME" in text("selfdrive/ui/layouts/settings/driving_mannerisms.py")
   assert "NAP_STOPLIGHT_CHIME" in text("selfdrive/ui/mici/layouts/settings/driving_mannerisms.py")
 

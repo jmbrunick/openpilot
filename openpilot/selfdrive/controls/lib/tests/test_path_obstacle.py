@@ -607,8 +607,8 @@ def test_wiring_stays_off_the_control_core_and_off_longitudinal():
     assert "future_brake_intent" not in src
   lib = text("selfdrive/controls/lib/path_obstacle.py")
   assert "actuators" not in lib
-  assert PARAM_OBSTACLE_CHIME == "NAPObstacleChime"
-  assert PARAM_OBSTACLE_LOG == "NAPObstacleLog"
+  assert PARAM_OBSTACLE_CHIME == "EVObstacleChime"
+  assert PARAM_OBSTACLE_LOG == "EVObstacleLog"
 
   events = text("selfdrive/selfdrived/events.py")
   block = events.split("_obstacle_chime", 1)[1][:600]
@@ -629,8 +629,8 @@ def test_wiring_stays_off_the_control_core_and_off_longitudinal():
   assert "a_cmd=float(self.sm['carControl'].actuators.accel),\n" in selfd
 
   keys = params_keys_text()
-  assert '{"NAPObstacleChime", {PERSISTENT, BOOL, "1"}}' in keys
-  assert '{"NAPObstacleLog", {PERSISTENT, BOOL, "1"}}' in keys
+  assert '{"EVObstacleChime", {PERSISTENT, BOOL, "1"}}' in keys
+  assert '{"EVObstacleLog", {PERSISTENT, BOOL, "1"}}' in keys
   services = text("cereal/services.py")
   assert '"pathObstacleNAP": (True, 0., 1)' in services
   assert '"pathObstacleVisionNAP": (True, 0., 1)' in services

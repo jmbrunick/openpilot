@@ -37,7 +37,7 @@ RELOAD_PERIOD_S = 15.0
 
 def _db_path(params: Params) -> str:
   try:
-    raw = params.get("NAPMapSpeedDbPath") or ""
+    raw = params.get("EVMapSpeedDbPath") or ""
   except Exception:
     raw = ""
   if isinstance(raw, bytes):
@@ -96,8 +96,8 @@ def main():
   last_legacy_log = None
   ring_cache = RingCache()
   ring_watch = RingDataWatch()
-  # Tesla map limit CAN read. Runs while NAPTeslaLimitPrimary (default on:
-  # Tesla sets the current limit) or NAPTeslaLimitEnable (log + review notes)
+  # Tesla map limit CAN read. Runs while EVTeslaLimitPrimary (default on:
+  # Tesla sets the current limit) or EVTeslaLimitEnable (log + review notes)
   # is on. The `can` socket only exists while one of them is on.
   tesla: MapdTeslaHook | None = None
   # Oct 27: a Yes holds past its way section (next sign / road change / ~2 km).
@@ -301,7 +301,7 @@ def main():
       osm_raw_mph = int(round(lim_ms * 2.23694)) if lim_ms > 0 else 0
       d.osmRawMph = osm_raw_mph
       # Current limit: confirmed sign > active Tesla-learned section > Tesla
-      # base (held through dropouts) > OSM (Tesla parts: NAPTeslaLimitPrimary).
+      # base (held through dropouts) > OSM (Tesla parts: EVTeslaLimitPrimary).
       tesla_mph, learned_ms = 0, None
       if tesla is not None:
         try:

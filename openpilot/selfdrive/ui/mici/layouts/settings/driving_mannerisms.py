@@ -1,10 +1,14 @@
-"""mici NAP submenu: Driving Mannerisms controls."""
+"""mici EV Driving submenus: Speed & Following, Steering, and Alerts & Display."""
 from openpilot.common.params import Params
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.big_multi_value_param import BigMultiValueParamToggle
 from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl
 from openpilot.selfdrive.controls.lib.hypermile import apply_hypermile_toggle
+from openpilot.selfdrive.ev.settings_backup import (
+  save_ev_settings_backup,
+  sync_ev_one_pedal_mirror,
+)
 from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   FOLLOW_DISTANCE_DEFAULT,
   FOLLOW_DISTANCE_LABELS,
@@ -29,27 +33,35 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
 from openpilot.selfdrive.ui.layouts.settings.nap_lateral import (
   NAP_ROUNDABOUT_ASSIST, NAP_ROUNDABOUT_CAP20, NAP_ROUNDABOUT_TEMPLATE,
 )
-from opendbc.car.tesla.preap.nap_params import NAPParamKeys
 
 
-class DrivingMannerismsLayoutMici(NavScroller):
+class SpeedFollowingLayoutMici(NavScroller):
   def __init__(self):
     super().__init__()
     self._params = Params()
 
     def on_hypermile(checked):
       apply_hypermile_toggle(self._params, bool(checked))
+      save_ev_settings_backup(self._params)
       self._accel.refresh()
+
+    def on_one_pedal(_checked):
+      sync_ev_one_pedal_mirror(self._params)
+      save_ev_settings_backup(self._params)
+
+    def on_save(_checked=None):
+      save_ev_settings_backup(self._params)
 
     self._accel = BigMultiValueParamToggle(
       "acceleration",
-      "NAPMapSpeedAccel",
+      "EVMapSpeedAccel",
       values=list(MAP_SPEED_ACCEL),
       labels=MAP_SPEED_ACCEL_LABELS,
       default_value=MAP_SPEED_ACCEL_DEFAULT,
+      toggle_callback=on_save,
     )
 
-    adaptive_accel = BigParamControl("adaptive accel", NAPParamKeys.ADAPTIVE_ACCEL)
+    adaptive_accel = BigParamControl("adaptive accel", "EVAdaptiveAccel", toggle_callback=on_save)
     adaptive_accel.set_value("Softer near a lead")
 
     self._follow_distance_city = BigMultiValueParamToggle(
@@ -58,6 +70,7 @@ class DrivingMannerismsLayoutMici(NavScroller):
       values=FOLLOW_DISTANCE_VALUES,
       labels=FOLLOW_DISTANCE_LABELS,
       default_value=FOLLOW_DISTANCE_DEFAULT,
+      toggle_callback=on_save,
     )
 
     self._follow_distance_hwy = BigMultiValueParamToggle(
@@ -66,80 +79,38 @@ class DrivingMannerismsLayoutMici(NavScroller):
       values=FOLLOW_DISTANCE_VALUES,
       labels=FOLLOW_DISTANCE_LABELS,
       default_value=FOLLOW_DISTANCE_DEFAULT,
+      toggle_callback=on_save,
     )
 
-    roundabout = BigParamControl("roundabout steering", NAP_ROUNDABOUT_ASSIST)
-    roundabout.set_value("Off — GPS blend on a mapped ring")
+    one_pedal = BigParamControl("one-pedal long", NAP_ONE_PEDAL_LONG, toggle_callback=on_one_pedal)
+    one_pedal.set_value("On default — gas pause stays until SET")
 
-    rb_template = BigParamControl("roundabout template", NAP_ROUNDABOUT_TEMPLATE)
-    rb_template.set_value("On (alpha) — your line on a mapped ring")
+    gap_lock = BigParamControl("gap lock", NAP_GAP_LOCK, toggle_callback=on_save)
+    gap_lock.set_value("On default — 2 s engage hold keeps radar meters")
 
-    rb_cap20 = BigParamControl("roundabout 20 mph cap", NAP_ROUNDABOUT_CAP20)
-    rb_cap20.set_value("On (alpha) — 4.0 m/s² on the ring, ≤ 21 mph")
-
-    lat_handoff = BigParamControl("soft lateral handoff", NAP_DRIVER_LAT_HANDOFF)
-    lat_handoff.set_value("On — free-wheel yield; Off if false-yield")
-
-    low_vis = BigParamControl("low visibility back-off", NAP_LOW_VIS_BACKOFF)
-    low_vis.set_value("On — ease lateral and show Low visibility")
-
-    cone_hold = BigParamControl("hold my line near cones", NAP_CONE_LINE_HOLD)
-    cone_hold.set_value("On — keep your line after a push past cones")
-
-    obstacle_chime = BigParamControl("live object detection chime", NAP_OBSTACLE_CHIME)
-    obstacle_chime.set_value("On — solid objects in the lane; animals or people near the road")
-
-    stoplight_chime = BigParamControl("green light chime", NAP_STOPLIGHT_CHIME)
-    stoplight_chime.set_value("On — ding when the red turns green while stopped")
-
-    quiet_chimes = BigParamControl("quiet chimes", NAP_QUIET_CHIMES)
-    quiet_chimes.set_value("On — everyday chimes at 30%; Take Control and collision stay loud")
-
-    screen_muting = BigParamControl("screen muting", NAP_SCREEN_MUTING)
-    screen_muting.set_value("On — dark screen while driving; tap to wake 40 s")
-
-    model_speed = BigParamControl("model speed", NAP_MODEL_SPEED)
+    model_speed = BigParamControl("model speed", NAP_MODEL_SPEED, toggle_callback=on_save)
     model_speed.set_value("On — Pre-AP: model eases for lights, signs, bends")
-
-    one_pedal = BigParamControl("one-pedal long", NAP_ONE_PEDAL_LONG)
-    one_pedal.set_value("Off default — gas pause stays until SET")
-
-    gap_lock = BigParamControl("gap lock", NAP_GAP_LOCK)
-    gap_lock.set_value("Off default — 2 s engage hold keeps radar meters")
 
     hypermile = BigParamControl("hypermile", NAP_HYPERMILE, toggle_callback=on_hypermile)
     hypermile.set_value("Off default — early light eco, not max regen")
 
-    step_down = BigParamControl("step down speed", NAP_HYPERMILE_STEP_DOWN)
+    step_down = BigParamControl("step down speed", NAP_HYPERMILE_STEP_DOWN, toggle_callback=on_save)
     step_down.set_value("Off — scaled drop, −15 at 80 when On")
     step_down.set_visible(lambda: self._params.get_bool(NAP_HYPERMILE))
 
-    hill_climb = BigParamControl("hill climb", NAP_HYPERMILE_HILL_CLIMB)
+    hill_climb = BigParamControl("hill climb", NAP_HYPERMILE_HILL_CLIMB, toggle_callback=on_save)
     hill_climb.set_value("On — grade hold on climbs; light crest ease")
     hill_climb.set_visible(lambda: self._params.get_bool(NAP_HYPERMILE))
 
-    self._toggles = (
-      adaptive_accel, roundabout, lat_handoff, low_vis, cone_hold,
-      obstacle_chime, stoplight_chime, quiet_chimes, screen_muting, model_speed, one_pedal, gap_lock, hypermile, step_down, hill_climb,
-    )
+    self._toggles = (adaptive_accel, one_pedal, gap_lock, model_speed, hypermile, step_down, hill_climb)
     self._scroller.add_widgets([
       self._accel,
       adaptive_accel,
       self._follow_distance_city,
       self._follow_distance_hwy,
-      roundabout,
-      rb_template,
-      rb_cap20,
-      lat_handoff,
-      low_vis,
-      cone_hold,
-      obstacle_chime,
-      stoplight_chime,
-      quiet_chimes,
-      screen_muting,
-      model_speed,
       one_pedal,
       gap_lock,
+      model_speed,
       hypermile,
       step_down,
       hill_climb,
@@ -156,7 +127,74 @@ class DrivingMannerismsLayoutMici(NavScroller):
       toggle.refresh()
 
 
-def open_driving_mannerisms_menu(page: DrivingMannerismsLayoutMici | None = None) -> DrivingMannerismsLayoutMici:
-  panel = page or DrivingMannerismsLayoutMici()
+class SteeringLayoutMici(NavScroller):
+  def __init__(self):
+    super().__init__()
+    self._params = Params()
+
+    def on_save(_checked=None):
+      save_ev_settings_backup(self._params)
+
+    lat_handoff = BigParamControl("soft lateral handoff", NAP_DRIVER_LAT_HANDOFF, toggle_callback=on_save)
+    lat_handoff.set_value("On — free-wheel yield; Off if false-yield")
+
+    low_vis = BigParamControl("low visibility back-off", NAP_LOW_VIS_BACKOFF, toggle_callback=on_save)
+    low_vis.set_value("On — ease lateral and show Low visibility")
+
+    cone_hold = BigParamControl("hold my line near cones", NAP_CONE_LINE_HOLD, toggle_callback=on_save)
+    cone_hold.set_value("On — keep your line after a push past cones")
+
+    roundabout = BigParamControl("roundabout steering", NAP_ROUNDABOUT_ASSIST, toggle_callback=on_save)
+    roundabout.set_value("Off — GPS blend on a mapped ring")
+
+    rb_template = BigParamControl("roundabout template", NAP_ROUNDABOUT_TEMPLATE, toggle_callback=on_save)
+    rb_template.set_value("On — your line on a mapped ring")
+
+    rb_cap20 = BigParamControl("roundabout 20 mph cap", NAP_ROUNDABOUT_CAP20, toggle_callback=on_save)
+    rb_cap20.set_value("On — 4.0 m/s² on the ring, ≤ 21 mph")
+
+    self._toggles = (lat_handoff, low_vis, cone_hold, roundabout, rb_template, rb_cap20)
+    self._scroller.add_widgets(list(self._toggles))
+
+  def show_event(self):
+    super().show_event()
+    for toggle in self._toggles:
+      toggle.refresh()
+
+
+class AlertsDisplayLayoutMici(NavScroller):
+  def __init__(self):
+    super().__init__()
+    self._params = Params()
+
+    def on_save(_checked=None):
+      save_ev_settings_backup(self._params)
+
+    obstacle_chime = BigParamControl("live object detection chime", NAP_OBSTACLE_CHIME, toggle_callback=on_save)
+    obstacle_chime.set_value("On — solid objects in the lane; animals or people near the road")
+
+    stoplight_chime = BigParamControl("green light chime", NAP_STOPLIGHT_CHIME, toggle_callback=on_save)
+    stoplight_chime.set_value("On — ding when the red turns green while stopped")
+
+    quiet_chimes = BigParamControl("quiet chimes", NAP_QUIET_CHIMES, toggle_callback=on_save)
+    quiet_chimes.set_value("On — everyday chimes at 30%; Take Control and collision stay loud")
+
+    screen_muting = BigParamControl("screen muting", NAP_SCREEN_MUTING, toggle_callback=on_save)
+    screen_muting.set_value("On — dark screen while driving; tap to wake 40 s")
+
+    self._toggles = (obstacle_chime, stoplight_chime, quiet_chimes, screen_muting)
+    self._scroller.add_widgets(list(self._toggles))
+
+  def show_event(self):
+    super().show_event()
+    for toggle in self._toggles:
+      toggle.refresh()
+
+
+DrivingMannerismsLayoutMici = SpeedFollowingLayoutMici
+
+
+def open_driving_mannerisms_menu(page: SpeedFollowingLayoutMici | None = None) -> SpeedFollowingLayoutMici:
+  panel = page or SpeedFollowingLayoutMici()
   gui_app.push_widget(panel)
   return panel

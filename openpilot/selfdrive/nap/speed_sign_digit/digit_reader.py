@@ -6,7 +6,7 @@ it only adds fields to the logs and to the open prompt so the tiered auto-confir
 later require digit agreement.
 
 speedsignd calls, and nothing else:
-  rd.set_enabled(bool)                    from the existing ~1 s param poll (NAPSignDigitReader)
+  rd.set_enabled(bool)                    from the existing ~1 s param poll (EVSignDigitReader)
   rd.read_top(nv12_or_y, signs)           inside process_frame, on the raw YOLO hits of a read
   rd.take_last()                          same worker thread, right after the read -> diag["digit"]
   rd.on_prompt(proposal, tid)             when a burst raises a prompt
@@ -37,7 +37,7 @@ import time
 
 import numpy as np
 
-PARAM = "NAPSignDigitReader"
+PARAM = "EVSignDigitReader"
 ONNX_FILENAME = "digit_crnn.onnx"
 ONNX_ENV = "NAP_DIGIT_ONNX"
 PROMPTS_LOG = "/data/media/0/nap/speedsign_feedback/prompts.jsonl"   # same file as PR #445

@@ -51,7 +51,7 @@ def make(value=True):
 # ---------------------------------------------------------------- mute / wake timer
 def test_constants():
   assert WAKE_SECONDS == 40.0
-  assert PARAM_ENABLED == "NAPScreenMuting"
+  assert PARAM_ENABLED == "EVScreenMuting"
 
 
 def test_muted_from_the_start_of_a_drive():
@@ -333,7 +333,7 @@ def read(rel):
 
 
 def test_param_default_on():
-  assert '{"NAPScreenMuting", {PERSISTENT, BOOL, "1"}}' in read("common/nap_params_keys.h")
+  assert '{"EVScreenMuting", {PERSISTENT, BOOL, "1"}}' in read("common/nap_params_keys.h")
 
 
 def test_toggle_in_both_driving_mannerisms_pages():
@@ -341,7 +341,7 @@ def test_toggle_in_both_driving_mannerisms_pages():
   mici = read("selfdrive/ui/mici/layouts/settings/driving_mannerisms.py")
   assert '"Screen Muting"' in tici and "NAP_SCREEN_MUTING" in tici and "put_bool(NAP_SCREEN_MUTING" in tici
   assert '"screen muting"' in mici and "NAP_SCREEN_MUTING" in mici
-  assert 'NAP_SCREEN_MUTING = "NAPScreenMuting"' in read("selfdrive/ui/layouts/settings/nap_content.py")
+  assert 'NAP_SCREEN_MUTING = "EVScreenMuting"' in read("selfdrive/ui/layouts/settings/nap_content.py")
 
 
 def test_3x_road_view_hooks():

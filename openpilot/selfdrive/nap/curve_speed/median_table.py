@@ -96,5 +96,5 @@ def corner_speed(kappa: float) -> float | None:
   if not math.isfinite(k) or k <= 1e-6:
     return None
   r = 1.0 / k
-  # NAPCurveSpeedScale (nap/curve_speed/scale.py) lifts Justin's median; the steering ceiling is not scaled.
+  # EVCurveSpeedScale (nap/curve_speed/scale.py) lifts Justin's median; the steering ceiling is not scaled.
   return min(median_speed_for_radius(r) * get_scale(), steering_cap_speed(r))

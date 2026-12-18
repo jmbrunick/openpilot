@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 
-PARAM_ENABLED = "NAPQuietChimes"  # BOOL, default On
+PARAM_ENABLED = "EVQuietChimes"  # BOOL, default On
 QUIET_SCALE = 0.30
 # After the 30% scale, do not drop below this while a sound is actually
 # playing. ~0.05 of full scale is still audible; a true zero stays zero.

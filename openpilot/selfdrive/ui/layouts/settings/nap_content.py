@@ -43,11 +43,11 @@ MAP_SPEED_LOOKAHEAD_DESCRIPTION = (
 FOLLOW_DISTANCE_VALUES = list(range(1, 8))
 FOLLOW_DISTANCE_LABELS = [str(i) for i in FOLLOW_DISTANCE_VALUES]
 FOLLOW_DISTANCE_DEFAULT = 4
-NAP_HYPERMILE = "NAPHypermile"
-NAP_HYPERMILE_STEP_DOWN = "NAPHypermileStepDown"
-NAP_HYPERMILE_HILL_CLIMB = "NAPHypermileHillClimb"
-NAP_FOLLOW_DISTANCE_CITY = "NAPFollowDistanceCity"
-NAP_FOLLOW_DISTANCE_HWY = "NAPFollowDistanceHwy"
+NAP_HYPERMILE = "EVHypermile"
+NAP_HYPERMILE_STEP_DOWN = "EVHypermileStepDown"
+NAP_HYPERMILE_HILL_CLIMB = "EVHypermileHillClimb"
+NAP_FOLLOW_DISTANCE_CITY = "EVFollowDistanceCity"
+NAP_FOLLOW_DISTANCE_HWY = "EVFollowDistanceHwy"
 FOLLOW_DISTANCE_CITY_DESCRIPTION = (
   "City follow when MAX is under 50 mph. 1 closest, 7 farthest. Behind a "
   + "lead, the gap opens gradually to this (ego a bit slower than the lead), "
@@ -60,17 +60,17 @@ FOLLOW_DISTANCE_HWY_DESCRIPTION = (
   + "under a highway MAX. A stalk tip steps this when MAX is 50 or higher, "
   + "including while still coming up to that MAX. Not Hypermile."
 )
-NAP_ONE_PEDAL_LONG = "NAPOnePedalLong"
-NAP_GAP_LOCK = "NAPGapLock"
+NAP_ONE_PEDAL_LONG = "EVOnePedalLong"
+NAP_GAP_LOCK = "EVGapLock"
 GAP_LOCK_DESCRIPTION = (
-  "Default Off. Pedal mode. Hold the engage stalk toward you for 2 seconds "
+  "Default On. Pedal mode. Hold the engage stalk toward you for 2 seconds "
   + "to keep the current radar gap in meters, even if long is paused. While "
   + "locked, bump the stalk up for 1 m closer or down for 1 m farther (8-80 m). "
   + "A full press, cancel, brake, or One-Pedal pause returns to Follow Distance. "
   + "Another 2 second hold stores a new distance."
 )
 ONE_PEDAL_LONG_DESCRIPTION = (
-  "Default Off. Pedal mode only. With OP long already on, pressing the "
+  "Default On. Pedal mode only. With OP long already on, pressing the "
   + "accelerator from rest pauses longitudinal — long lets go, lateral "
   + "stays, no full disable or take-control. That pause stays until a "
   + "stalk SET; lifting the pedal does not resume long. A light tip-in "
@@ -104,27 +104,27 @@ HYPERMILE_HILL_CLIMB_DESCRIPTION = (
   + "Accel 1 climbs. Never raises MAX. Lead / MPC brake still wins."
 )
 
-NAP_SPEED_SIGN_LOG = "NAPSpeedSignLog"
-NAP_SIGN_OTHERS = "NAPSignOthers"
-NAP_TESLA_LIMIT_ENABLE = "NAPTeslaLimitEnable"
-NAP_TESLA_LIMIT_PRIMARY = "NAPTeslaLimitPrimary"
-NAP_SIGN_AUTO_CONFIRM = "NAPSignAutoConfirm"
-NAP_SPEED_SIGN_AUTO_CONFIRM = "NAPSpeedSignAutoConfirm"
-NAP_SPEED_SIGN_AUTO_CONFIRM_NIGHT = "NAPSpeedSignAutoConfirmNight"
-NAP_SPEED_SIGN_CONSTRUCTION_TEMP = "NAPSpeedSignConstructionTemp"
-NAP_SPEED_LIMIT_PREFER_OSM = "NAPSpeedLimitPreferOsm"
-NAP_SPEED_LIMIT_OSM_FALLBACK = "NAPSpeedLimitOsmFallback"
-NAP_DRIVER_LAT_HANDOFF = "NAPDriverLatHandoff"
-NAP_LOW_VIS_BACKOFF = "NAPLowVisBackoff"
-NAP_CONE_LINE_HOLD = "NAPConeLineHold"
-NAP_CONE_LINE_LOG = "NAPConeLineLog"
-NAP_OBSTACLE_CHIME = "NAPObstacleChime"
-NAP_OBSTACLE_LOG = "NAPObstacleLog"
-NAP_STOPLIGHT_CHIME = "NAPStoplightChime"
-NAP_QUIET_CHIMES = "NAPQuietChimes"
-NAP_SCREEN_MUTING = "NAPScreenMuting"
-NAP_MODEL_SPEED = "NAPModelSpeed"
-NAP_VISION_CHECK = "NAPVisionCheck"
+NAP_SPEED_SIGN_LOG = "EVSpeedSignLog"
+NAP_SIGN_OTHERS = "EVSignOthers"
+NAP_TESLA_LIMIT_ENABLE = "EVTeslaLimitEnable"
+NAP_TESLA_LIMIT_PRIMARY = "EVTeslaLimitPrimary"
+NAP_SIGN_AUTO_CONFIRM = "EVSignAutoConfirm"
+NAP_SPEED_SIGN_AUTO_CONFIRM = "EVSpeedSignAutoConfirm"
+NAP_SPEED_SIGN_AUTO_CONFIRM_NIGHT = "EVSpeedSignAutoConfirmNight"
+NAP_SPEED_SIGN_CONSTRUCTION_TEMP = "EVSpeedSignConstructionTemp"
+NAP_SPEED_LIMIT_PREFER_OSM = "EVSpeedLimitPreferOsm"
+NAP_SPEED_LIMIT_OSM_FALLBACK = "EVSpeedLimitOsmFallback"
+NAP_DRIVER_LAT_HANDOFF = "EVDriverLatHandoff"
+NAP_LOW_VIS_BACKOFF = "EVLowVisBackoff"
+NAP_CONE_LINE_HOLD = "EVConeLineHold"
+NAP_CONE_LINE_LOG = "EVConeLineLog"
+NAP_OBSTACLE_CHIME = "EVObstacleChime"
+NAP_OBSTACLE_LOG = "EVObstacleLog"
+NAP_STOPLIGHT_CHIME = "EVStoplightChime"
+NAP_QUIET_CHIMES = "EVQuietChimes"
+NAP_SCREEN_MUTING = "EVScreenMuting"
+NAP_MODEL_SPEED = "EVModelSpeed"
+NAP_VISION_CHECK = "EVVisionCheck"
 NAP_FORCE_OFFROAD = "NAPForceOffroad"
 DRIVER_LAT_HANDOFF_DESCRIPTION = (
   "Default On. A light purposeful push frees the wheel. Hands off "
@@ -660,63 +660,90 @@ def wiper_hud_text(setting) -> str:
 
 
 def apply_nap_factory_defaults(params) -> None:
-  """Reset every NAP setting the 3X panel resets. Force Pre-AP stays on.
+  """Reset every EV and shared NAP setting the settings panel resets.
 
-  The 3X and comma four Reset buttons both call this, so a reset on either
-  screen writes the same values.
+  Force Pre-AP stays on. Both the 3X and comma four Reset buttons call this,
+  and it updates /data/media/0/ev/settings_backup.json so an intentional
+  reset is never undone on the next boot.
   """
   from opendbc.car.tesla.preap.nap_params import NAPParamKeys, DEFAULTS
+  from openpilot.selfdrive.ev.settings_backup import (
+    reset_ev_settings_backup,
+    sync_ev_one_pedal_mirror,
+  )
 
   for key, default in DEFAULTS.items():
+    if key in (
+      NAPParamKeys.ADAPTIVE_ACCEL,
+      NAPParamKeys.ONE_PEDAL_LONG,
+      NAPParamKeys.FOLLOW_DISTANCE_CITY,
+      NAPParamKeys.FOLLOW_DISTANCE_HWY,
+      NAPParamKeys.FOLLOW_DISTANCE_SPLIT_MIGRATED,
+    ):
+      continue
     if isinstance(default, bool):
       params.put_bool(key, default)
     elif isinstance(default, (int, float)):
       params.put(key, default)
-  params.put("NAPMapSpeedMode", 0)
-  params.put("NAPMapSpeedOffsetMph", 0)
-  params.put("NAPMapSpeedLookahead", 2)
-  params.put("NAPMapSpeedAccel", MAP_SPEED_ACCEL_DEFAULT)
-  params.remove("NAPMapSpeedDbPath")
-  params.put_bool(NAP_SPEED_SIGN_LOG, False)
+
+  # Locked-in Endless Voyage defaults
+  params.put("EVMapSpeedMode", 3)  # Follow
+  params.put("EVMapSpeedOffsetMph", 0)
+  params.put("EVMapSpeedLookahead", 2)  # Normal
+  params.put("EVMapSpeedAccel", MAP_SPEED_ACCEL_DEFAULT)  # 5
+  params.put_bool("EVAdaptiveAccel", True)
+  params.put("EVFollowDistanceCity", FOLLOW_DISTANCE_DEFAULT)  # 4
+  params.put("EVFollowDistanceHwy", FOLLOW_DISTANCE_DEFAULT)  # 4
+  params.put("LongitudinalPersonality", 1)  # Standard
+  params.remove("EVMapSpeedDbPath")
+  params.put_bool(NAP_SPEED_SIGN_LOG, True)  # Speed Sign Reader: On
+  params.put_bool(NAP_SPEED_SIGN_AUTO_CONFIRM, True)  # Daytime auto-confirm: On
+  params.put_bool(NAP_SPEED_SIGN_AUTO_CONFIRM_NIGHT, False)  # Night auto-confirm: Off
+  params.put_bool(NAP_SPEED_SIGN_CONSTRUCTION_TEMP, False)
+  params.put_bool("EVSignDigitReader", False)
   params.put_bool(NAP_TESLA_LIMIT_ENABLE, False)
   params.put_bool(NAP_TESLA_LIMIT_PRIMARY, True)
   params.put_bool(NAP_SPEED_LIMIT_PREFER_OSM, False)
   params.put_bool(NAP_SPEED_LIMIT_OSM_FALLBACK, True)
   params.put_bool(NAP_SIGN_AUTO_CONFIRM, False)
+  params.put_bool(NAP_SIGN_OTHERS, False)
   params.put_bool(NAP_DRIVER_LAT_HANDOFF, True)
   params.put_bool(NAP_LOW_VIS_BACKOFF, True)
   params.put_bool(NAP_CONE_LINE_HOLD, True)
   params.put_bool(NAP_CONE_LINE_LOG, True)
+  params.put("EVConeAvoid", 1)  # Log-only
   params.put_bool(NAP_OBSTACLE_CHIME, True)
   params.put_bool(NAP_OBSTACLE_LOG, True)
   params.put_bool(NAP_STOPLIGHT_CHIME, True)
+  params.put_bool(NAP_QUIET_CHIMES, True)
+  params.put_bool(NAP_SCREEN_MUTING, True)
   params.put_bool(NAP_MODEL_SPEED, True)
   params.put_bool(NAP_VISION_CHECK, True)
   params.put_bool(NAP_HYPERMILE, False)
   params.put_bool(NAP_HYPERMILE_STEP_DOWN, False)
   params.put_bool(NAP_HYPERMILE_HILL_CLIMB, True)
-  params.put_bool(NAP_ONE_PEDAL_LONG, False)
-  params.remove("NAPHypermileSaved")
+  params.put_bool(NAP_ONE_PEDAL_LONG, True)
+  params.put_bool(NAP_GAP_LOCK, True)
+  params.remove("EVHypermileSaved")
   params.put_bool(NAP_FORCE_OFFROAD, False)
   params.put_bool("NAPForceOffroadConfirmed", False)
   params.put_bool("NAPForceOffroadHandoffReady", False)
-  # Force Pre-AP is locked on in the panel but DEFAULTS keeps it off
-  # for non-UI consumers. Re-apply the lock after the wholesale loop
-  # so reset doesn't silently flip the invariant.
+  # Force Pre-AP is locked on in the panel; keep it on across reset.
   params.put_bool(NAPParamKeys.FORCE_PRE_AP, True)
-
+  sync_ev_one_pedal_mirror(params)
+  reset_ev_settings_backup(params)
 
 def coerce_wiper_speed_param(params) -> int:
-  """Read NAPWiperSpeed, treat Int/On as Off, and persist the coercion."""
+  """Read EVWiperSpeed, treat Int/On as Off, and persist the coercion."""
   try:
-    raw = params.get("NAPWiperSpeed", return_default=True)
+    raw = params.get("EVWiperSpeed", return_default=True)
     setting = 0 if raw is None or raw == "" else int(raw)
   except (TypeError, ValueError, AttributeError):
     setting = 0
   norm = normalize_wiper_speed(setting)
   if norm != setting:
     try:
-      params.put("NAPWiperSpeed", norm)
+      params.put("EVWiperSpeed", norm)
     except Exception:
       pass
   return norm

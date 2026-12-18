@@ -148,7 +148,7 @@ def test_thresholds_are_derived_from_real_steering_pressed():
   assert UI_LATERAL_RETURN_AUTHORITY == 0.70
   assert YIELD_AUTHORITY_TIME_S == 0.0
   assert TESLA_MAX_ANGLE_RATE_DEG_PER_20MS == 5.0
-  assert PARAM_DRIVER_LAT_HANDOFF == "NAPDriverLatHandoff"
+  assert PARAM_DRIVER_LAT_HANDOFF == "EVDriverLatHandoff"
   assert STEER_RATE_QUIET_DEG_S == 25.0
   assert RATE_INTENT_MIN_DEG_S == 10.0
   assert RATE_SNA_ABS_DEG_S == 400.0
@@ -190,7 +190,7 @@ def test_param_defaults_on_and_toggle_off_disables():
   assert not handoff_enabled(fingerprint="TESLA_MODEL_3", param_on=True)
   root = Path(__file__).resolve().parents[4]
   keys = params_keys_text(root)
-  line = next(ln for ln in keys.splitlines() if '"NAPDriverLatHandoff"' in ln)
+  line = next(ln for ln in keys.splitlines() if '"EVDriverLatHandoff"' in ln)
   assert "BOOL" in line and '"1"' in line
   cs = (root / "selfdrive/controls/controlsd.py").read_text()
   assert "PARAM_DRIVER_LAT_HANDOFF" in cs

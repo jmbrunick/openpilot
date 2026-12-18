@@ -54,11 +54,11 @@ def test_metric_round_trip_and_unknown_name_rejected():
 
 def test_model_speed_round_trip_without_confirm():
   params = FakeParams()
-  snap = write_setting(params, "NAPModelSpeed", False)
-  assert snap["values"]["NAPModelSpeed"] is False
-  assert params.bools["NAPModelSpeed"] is False
-  write_setting(params, "NAPModelSpeed", True)
-  assert params.bools["NAPModelSpeed"] is True
+  snap = write_setting(params, "EVModelSpeed", False)
+  assert snap["values"]["EVModelSpeed"] is False
+  assert params.bools["EVModelSpeed"] is False
+  write_setting(params, "EVModelSpeed", True)
+  assert params.bools["EVModelSpeed"] is True
   with pytest.raises(SettingError):
     write_setting(params, "ExperimentalMode", True)
 
@@ -78,28 +78,28 @@ def test_onroad_and_engaged_locks():
 
 def test_map_speed_choice_rejects_unknown_value():
   params = FakeParams()
-  snap = write_setting(params, "NAPMapSpeedMode", 3)
-  assert snap["values"]["NAPMapSpeedMode"] == 3
+  snap = write_setting(params, "EVMapSpeedMode", 3)
+  assert snap["values"]["EVMapSpeedMode"] == 3
   with pytest.raises(SettingError):
-    write_setting(params, "NAPMapSpeedMode", 9)
-  snap = write_setting(params, "NAPMapSpeedOffsetMph", -5)
-  assert snap["values"]["NAPMapSpeedOffsetMph"] == -5
+    write_setting(params, "EVMapSpeedMode", 9)
+  snap = write_setting(params, "EVMapSpeedOffsetMph", -5)
+  assert snap["values"]["EVMapSpeedOffsetMph"] == -5
 
 
 def test_speed_sign_write_is_plain_param_put():
   """Discovered from the device UI. The write is put_bool, not a new code path."""
   params = FakeParams()
-  write_setting(params, "NAPSpeedSignLog", True)
-  assert params.bools["NAPSpeedSignLog"] is True
-  assert [item for item in params.writes if item[0] == "NAPSpeedSignLog"] == [("NAPSpeedSignLog", True)]
+  write_setting(params, "EVSpeedSignLog", True)
+  assert params.bools["EVSpeedSignLog"] is True
+  assert [item for item in params.writes if item[0] == "EVSpeedSignLog"] == [("EVSpeedSignLog", True)]
   assert "OnroadCycleRequested" not in params.bools
 
 
 def test_hypermile_uses_device_helper():
-  params = FakeParams(bools={"NAPHypermile": False, "NAPAdaptiveAccel": True})
-  snap = write_setting(params, "NAPHypermile", True)
-  assert snap["values"]["NAPHypermile"] is True
-  assert params.bools["NAPHypermile"] is True
+  params = FakeParams(bools={"EVHypermile": False, "EVAdaptiveAccel": True})
+  snap = write_setting(params, "EVHypermile", True)
+  assert snap["values"]["EVHypermile"] is True
+  assert params.bools["EVHypermile"] is True
 
 
 def test_reboot_requires_confirmation_and_blocks_while_engaged():

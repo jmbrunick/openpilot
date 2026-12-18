@@ -1,4 +1,4 @@
-"""Gap Lock authority (Pre-AP, NAPGapLockAuthority, default On).
+"""Gap Lock authority (Pre-AP, EVGapLockAuthority, default On).
 
 While Gap Lock holds a solid radar target, the locked meters own
 longitudinal. The unified lead law still computes the command, but the
@@ -25,14 +25,14 @@ return of the target inside the window resumes the lock; after it the
 latch clears and the normal law takes over. Brake, gas, cancel or a
 disengage clear the latch at once (gap_lock.py, unchanged).
 
-Off (NAPGapLockAuthority = 0) is the previous behavior exactly, including
+Off (EVGapLockAuthority = 0) is the previous behavior exactly, including
 the 2 s absent window.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-PARAM_KEY = "NAPGapLockAuthority"
+PARAM_KEY = "EVGapLockAuthority"
 AUTHORITY_ABSENT_S = 4.0
 LEGACY_ABSENT_S = 2.0
 

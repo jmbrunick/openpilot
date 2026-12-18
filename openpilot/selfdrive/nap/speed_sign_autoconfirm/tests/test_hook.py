@@ -89,7 +89,7 @@ def test_default_off_regular_sign_stays_manual(tmp_path):
 
 
 def test_enabled_tier1_and_tier2_use_the_override_path(tmp_path):
-  h, rc = hook(tmp_path, NAPSpeedSignAutoConfirm=True), Recorder()
+  h, rc = hook(tmp_path, EVSpeedSignAutoConfirm=True), Recorder()
   pl = plate(conf=0.96)
   d = tick(h, pl, None, None, 101.0, request=rc.req, request_temp=rc.tmp)
   assert d.tier == 1 and rc.override[0][1]["auto"] == "sign" and pl.proposal is None and pl.confirmed_mph == 50
@@ -100,7 +100,7 @@ def test_enabled_tier1_and_tier2_use_the_override_path(tmp_path):
 
 
 def test_school_sign_never_auto_confirms_even_enabled(tmp_path):
-  h, rc = hook(tmp_path, NAPSpeedSignAutoConfirm=True, NAPSpeedSignConstructionTemp=True), Recorder()
+  h, rc = hook(tmp_path, EVSpeedSignAutoConfirm=True, EVSpeedSignConstructionTemp=True), Recorder()
   for conf in (0.99, 0.90):
     pl = plate(mph=25, conf=conf, school=True)
     for gps in (None, ahead(100)):
@@ -111,7 +111,7 @@ def test_school_sign_never_auto_confirms_even_enabled(tmp_path):
 
 def test_construction_sign_applies_now_but_is_never_persisted(tmp_path):
   from openpilot.selfdrive.mapd import speed_overrides, temp_limit
-  params = FakeParams(NAPSpeedSignAutoConfirm=True, NAPSpeedSignConstructionTemp=True)
+  params = FakeParams(EVSpeedSignAutoConfirm=True, EVSpeedSignConstructionTemp=True)
   h = hook(tmp_path, **params.d)
   persisted = []
   pl = plate(mph=45, conf=0.99, construction=True)
@@ -130,14 +130,14 @@ def test_construction_sign_applies_now_but_is_never_persisted(tmp_path):
 
 
 def test_construction_without_its_param_stays_manual_and_unsaved(tmp_path):
-  h, rc = hook(tmp_path, NAPSpeedSignAutoConfirm=True), Recorder()
+  h, rc = hook(tmp_path, EVSpeedSignAutoConfirm=True), Recorder()
   pl = plate(mph=45, conf=0.99, construction=True)
   assert tick(h, pl, md(osm=45, limit=55), ahead(100), 101.0, request=rc.req, request_temp=rc.tmp) is None
   assert pl.proposal is not None and rc.override == [] and rc.temp == []
 
 
 def test_construction_temp_never_raises_the_limit(tmp_path):
-  h, rc = hook(tmp_path, NAPSpeedSignConstructionTemp=True), Recorder()
+  h, rc = hook(tmp_path, EVSpeedSignConstructionTemp=True), Recorder()
   pl = plate(mph=65, conf=0.99, construction=True)
   assert tick(h, pl, md(limit=55), ahead(100), 101.0, request=rc.req, request_temp=rc.tmp) is None
   assert rc.temp == []
@@ -152,10 +152,10 @@ def test_legacy_exact_match_excludes_school_and_construction():
 
 def test_bad_threshold_params_fall_back():
   h = SpeedSignAutoConfirm(log_path="/dev/null")
-  h.refresh(FakeParams(NAPSpeedSignAutoConfirmHigh=b"0.5", NAPSpeedSignAutoConfirmLow=b"0.9"), 0.0)
+  h.refresh(FakeParams(EVSpeedSignAutoConfirmHigh=b"0.5", EVSpeedSignAutoConfirmLow=b"0.9"), 0.0)
   assert (h.t_high, h.t_low) == (0.95, 0.85)
   h._param_t = -1e9
-  h.refresh(FakeParams(NAPSpeedSignAutoConfirmHigh=b"0.97", NAPSpeedSignAutoConfirmLow=b"0.8"), 0.0)
+  h.refresh(FakeParams(EVSpeedSignAutoConfirmHigh=b"0.97", EVSpeedSignAutoConfirmLow=b"0.8"), 0.0)
   assert (h.t_high, h.t_low) == (0.97, 0.8)
 
 
@@ -188,13 +188,13 @@ def test_window_param(tmp_path):
   assert h.window == 5
   for v, expect in ((b"15", 15), (b"0", 0), (b"3", 3), (b"25", 5), (b"-1", 5), (b"x", 5)):
     h._param_t = -1e9
-    h.refresh(FakeParams(NAPSpeedSignAutoConfirmWindowMph=v), 0.0)
+    h.refresh(FakeParams(EVSpeedSignAutoConfirmWindowMph=v), 0.0)
     assert h.window == expect, v
 
 
 def test_tier2_needs_both_maps_to_agree(tmp_path):
   # Justin Dec 9 2026: one map alone, or OSM != Tesla, leaves the prompt to the driver.
-  h, rc = hook(tmp_path, NAPSpeedSignAutoConfirm=True), Recorder()
+  h, rc = hook(tmp_path, EVSpeedSignAutoConfirm=True), Recorder()
   for m in (md(osm=50), md(tesla=50), md(osm=50, tesla=55), md(osm=55, tesla=50)):
     pl = plate(mph=50, conf=0.90)
     assert tick(h, pl, m, ahead(100), 101.0, request=rc.req) is None
@@ -206,19 +206,19 @@ def test_tier2_needs_both_maps_to_agree(tmp_path):
 
 
 def test_tier2_ten_off_blocked_at_5_allowed_at_15(tmp_path):
-  h, rc = hook(tmp_path, NAPSpeedSignAutoConfirm=True), Recorder()
+  h, rc = hook(tmp_path, EVSpeedSignAutoConfirm=True), Recorder()
   pl = plate(mph=50, conf=0.90)
   assert tick(h, pl, md(osm=60, tesla=60), ahead(100), 101.0, request=rc.req) is None
   assert pl.proposal is not None and rc.override == []
   h._param_t = -1e9
-  h.refresh(FakeParams(NAPSpeedSignAutoConfirm=True, NAPSpeedSignAutoConfirmWindowMph=b"15"), 0.0)
+  h.refresh(FakeParams(EVSpeedSignAutoConfirm=True, EVSpeedSignAutoConfirmWindowMph=b"15"), 0.0)
   d = tick(h, pl, md(osm=60, tesla=60), ahead(100), 102.0, request=rc.req)
   assert d is not None and d.tier == 2 and len(rc.override) == 1
 
 
 # ---- Dec 13 2026: daytime gate, digit reader, already-confirmed suppression
 def test_night_and_unknown_clock_stay_manual_even_enabled(tmp_path):
-  h, rc = hook(tmp_path, NAPSpeedSignAutoConfirm=True), Recorder()
+  h, rc = hook(tmp_path, EVSpeedSignAutoConfirm=True), Recorder()
   for unix_ms in (NIGHT_MS, None):
     for conf, m, gps in ((0.97, None, None), (0.90, md(osm=52, tesla=52), ahead(100))):
       pl = plate(conf=conf)
@@ -230,13 +230,13 @@ def test_night_and_unknown_clock_stay_manual_even_enabled(tmp_path):
 
 
 def test_sun_location_falls_back_to_the_read_position_without_gps(tmp_path):
-  h, rc = hook(tmp_path, NAPSpeedSignAutoConfirm=True), Recorder()
+  h, rc = hook(tmp_path, EVSpeedSignAutoConfirm=True), Recorder()
   assert tick(h, plate(conf=0.97), None, None, 101.0, request=rc.req, unix_ms=DAY_MS) is not None
   assert tick(h, plate(conf=0.97), None, None, 101.0, request=rc.req, unix_ms=NIGHT_MS) is None
 
 
 def test_digit_disagree_blocks_and_required_missing_blocks(tmp_path):
-  h, rc = hook(tmp_path, NAPSpeedSignAutoConfirm=True), Recorder()
+  h, rc = hook(tmp_path, EVSpeedSignAutoConfirm=True), Recorder()
   pl = plate(conf=0.99, digit=False)
   assert tick(h, pl, None, None, 101.0, request=rc.req) is None and pl.proposal is not None
   pl = plate(conf=0.99)                                   # no digit reader on this build: not blocked by default
@@ -264,7 +264,7 @@ def test_digit_fields_convention():
 
 
 def test_already_confirmed_closes_the_prompt_without_storing(tmp_path):
-  h, rc = hook(tmp_path, NAPSpeedSignAutoConfirm=True), Recorder()
+  h, rc = hook(tmp_path, EVSpeedSignAutoConfirm=True), Recorder()
   for unix_ms in (DAY_MS, NIGHT_MS):                           # day and night alike
     pl = plate(conf=0.90)
     d = tick(h, pl, md(source="sign", limit=50), ahead(100), 101.0, request=rc.req, request_temp=rc.tmp, unix_ms=unix_ms)
@@ -279,7 +279,7 @@ def test_already_confirmed_closes_the_prompt_without_storing(tmp_path):
 
 
 def test_a_different_mph_or_no_override_still_prompts_at_night(tmp_path):
-  h, rc = hook(tmp_path, NAPSpeedSignAutoConfirm=True), Recorder()
+  h, rc = hook(tmp_path, EVSpeedSignAutoConfirm=True), Recorder()
   for m in (md(source="sign", limit=45), md(source="osm", limit=50), md(source="sign", limit=50, way=9), None):
     pl = plate(conf=0.90)
     assert tick(h, pl, m, ahead(100), 101.0, request=rc.req, unix_ms=NIGHT_MS) is None
@@ -304,7 +304,7 @@ def test_default_policy_constants():
 # ---- night toggle
 def test_night_param_default_off_and_missing_param_is_off():
   from openpilot.selfdrive.nap.speed_sign_autoconfirm.hook import PARAM_NIGHT
-  assert PARAM_NIGHT == "NAPSpeedSignAutoConfirmNight"
+  assert PARAM_NIGHT == "EVSpeedSignAutoConfirmNight"
   h = SpeedSignAutoConfirm(log_path="/dev/null")
   h.refresh(FakeParams(), 0.0)
   assert h.allow_night is False
@@ -322,7 +322,7 @@ def test_night_param_default_off_and_missing_param_is_off():
 
 
 def test_night_param_allows_night_confirm_only_when_set(tmp_path):
-  on = {"NAPSpeedSignAutoConfirm": True, "NAPSpeedSignAutoConfirmNight": True}
+  on = {"EVSpeedSignAutoConfirm": True, "EVSpeedSignAutoConfirmNight": True}
   h, rc = hook(tmp_path, **on), Recorder()
   assert h.allow_night is True
   for unix_ms in (NIGHT_MS, None):
@@ -335,7 +335,7 @@ def test_night_param_allows_night_confirm_only_when_set(tmp_path):
   assert len(rc.override) == 4
 
   # default off: same night / unknown-clock prompts stay for the driver
-  h2, rc2 = hook(tmp_path, NAPSpeedSignAutoConfirm=True), Recorder()
+  h2, rc2 = hook(tmp_path, EVSpeedSignAutoConfirm=True), Recorder()
   for unix_ms in (NIGHT_MS, None):
     pl = plate(conf=0.97)
     assert tick(h2, pl, None, None, 101.0, request=rc2.req, unix_ms=unix_ms) is None and pl.proposal is not None
@@ -343,7 +343,7 @@ def test_night_param_allows_night_confirm_only_when_set(tmp_path):
 
 
 def test_night_param_still_honours_school_digit_and_maps(tmp_path):
-  h, rc = hook(tmp_path, NAPSpeedSignAutoConfirm=True, NAPSpeedSignAutoConfirmNight=True), Recorder()
+  h, rc = hook(tmp_path, EVSpeedSignAutoConfirm=True, EVSpeedSignAutoConfirmNight=True), Recorder()
   for pl, m in ((plate(mph=25, conf=0.99, school=True), md(osm=25, tesla=25)),
                 (plate(conf=0.99, digit=False), None),
                 (plate(conf=0.90), md(osm=50, tesla=55))):
@@ -353,7 +353,7 @@ def test_night_param_still_honours_school_digit_and_maps(tmp_path):
 
 
 def test_night_param_alone_does_nothing(tmp_path):
-  h, rc = hook(tmp_path, NAPSpeedSignAutoConfirmNight=True), Recorder()   # master switch still off
+  h, rc = hook(tmp_path, EVSpeedSignAutoConfirmNight=True), Recorder()   # master switch still off
   pl = plate(conf=0.97)
   assert tick(h, pl, None, None, 101.0, request=rc.req, unix_ms=NIGHT_MS) is None
   assert pl.proposal is not None and rc.override == []

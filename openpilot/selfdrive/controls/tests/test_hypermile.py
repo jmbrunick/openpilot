@@ -78,55 +78,55 @@ def test_default_off_and_stock_follow_four():
 def test_on_snaps_eco_and_off_restores_prior():
   params = FakeParams(
     ints={
-      "NAPMapSpeedMode": 0,
-      "NAPMapSpeedOffsetMph": 5,
-      "NAPMapSpeedLookahead": 0,
-      "NAPMapSpeedAccel": 8,
+      "EVMapSpeedMode": 0,
+      "EVMapSpeedOffsetMph": 5,
+      "EVMapSpeedLookahead": 0,
+      "EVMapSpeedAccel": 8,
       "NAPFollowDistance": 4,
     },
     bools={
-      "NAPAdaptiveAccel": False,
-      "NAPDriverLatHandoff": True,
+      "EVAdaptiveAccel": False,
+      "EVDriverLatHandoff": True,
     },
   )
-  lat_before = params.get_bool("NAPDriverLatHandoff")
+  lat_before = params.get_bool("EVDriverLatHandoff")
   follow_before = params.get("NAPFollowDistance")
 
   assert apply_hypermile_toggle(params, True) is True
   assert params.get_bool(PARAM_HYPERMILE) is True
-  assert params.get_bool("NAPAdaptiveAccel") is True
-  assert params.get("NAPMapSpeedMode") == ECO_MAP_MODE_FOLLOW
+  assert params.get_bool("EVAdaptiveAccel") is True
+  assert params.get("EVMapSpeedMode") == ECO_MAP_MODE_FOLLOW
   # Do not snap a flat −5 — that forced town 30→25. Offset stays the user's.
-  assert params.get("NAPMapSpeedOffsetMph") == 5
-  assert params.get("NAPMapSpeedLookahead") == ECO_MAP_LOOKAHEAD_EARLY
-  assert params.get("NAPMapSpeedAccel") == ECO_MAP_ACCEL
+  assert params.get("EVMapSpeedOffsetMph") == 5
+  assert params.get("EVMapSpeedLookahead") == ECO_MAP_LOOKAHEAD_EARLY
+  assert params.get("EVMapSpeedAccel") == ECO_MAP_ACCEL
   assert ECO_MAP_LOOKAHEAD_EARLY == 3
   assert ECO_MAP_ACCEL == 1
-  assert params.get_bool("NAPDriverLatHandoff") is lat_before
+  assert params.get_bool("EVDriverLatHandoff") is lat_before
   assert params.get("NAPFollowDistance") == follow_before
   assert params.get(PARAM_SAVED)
 
   # Second On is a no-op (does not re-snapshot the eco values).
   apply_hypermile_toggle(params, True)
-  assert params.get("NAPMapSpeedOffsetMph") == 5
+  assert params.get("EVMapSpeedOffsetMph") == 5
 
   assert apply_hypermile_toggle(params, False) is False
   assert params.get_bool(PARAM_HYPERMILE) is False
-  assert params.get_bool("NAPAdaptiveAccel") is False
-  assert params.get("NAPMapSpeedMode") == 0
-  assert params.get("NAPMapSpeedOffsetMph") == 5
-  assert params.get("NAPMapSpeedLookahead") == 0
-  assert params.get("NAPMapSpeedAccel") == 8
-  assert params.get_bool("NAPDriverLatHandoff") is True
+  assert params.get_bool("EVAdaptiveAccel") is False
+  assert params.get("EVMapSpeedMode") == 0
+  assert params.get("EVMapSpeedOffsetMph") == 5
+  assert params.get("EVMapSpeedLookahead") == 0
+  assert params.get("EVMapSpeedAccel") == 8
+  assert params.get_bool("EVDriverLatHandoff") is True
   assert params.get("NAPFollowDistance") == 4
   assert not params.get(PARAM_SAVED)
   # Step-down / Hill Climb are independent — eco snap/restore must not touch them.
   params.put_bool(PARAM_STEP_DOWN, True)
-  params.put_bool("NAPHypermileHillClimb", False)
+  params.put_bool("EVHypermileHillClimb", False)
   apply_hypermile_toggle(params, True)
   apply_hypermile_toggle(params, False)
   assert params.get_bool(PARAM_STEP_DOWN) is True
-  assert params.get_bool("NAPHypermileHillClimb") is False
+  assert params.get_bool("EVHypermileHillClimb") is False
 
 
 def test_eco_comfort_bias_early_light_not_late_bite():
@@ -135,19 +135,19 @@ def test_eco_comfort_bias_early_light_not_late_bite():
   from openpilot.selfdrive.mapd.constants import map_brake_a_ms2, map_accel_a_ms2
 
   current = {
-    "NAPAdaptiveAccel": True,
-    "NAPMapSpeedMode": ECO_MAP_MODE_CAP,
-    "NAPMapSpeedOffsetMph": 0,
-    "NAPMapSpeedLookahead": 1,  # Late — the max-bite setting
-    "NAPMapSpeedAccel": 5,
+    "EVAdaptiveAccel": True,
+    "EVMapSpeedMode": ECO_MAP_MODE_CAP,
+    "EVMapSpeedOffsetMph": 0,
+    "EVMapSpeedLookahead": 1,  # Late — the max-bite setting
+    "EVMapSpeedAccel": 5,
   }
   eco = eco_preset_from(current)
-  assert eco["NAPMapSpeedMode"] == ECO_MAP_MODE_CAP
-  assert eco["NAPMapSpeedLookahead"] == ECO_MAP_LOOKAHEAD_EARLY == LOOKAHEAD_EARLY
-  assert eco["NAPMapSpeedLookahead"] != LOOKAHEAD_LATE
-  assert eco["NAPMapSpeedLookahead"] != LOOKAHEAD_NORMAL
-  assert "NAPMapSpeedOffsetMph" not in eco
-  assert eco["NAPMapSpeedAccel"] == ECO_MAP_ACCEL == 1
+  assert eco["EVMapSpeedMode"] == ECO_MAP_MODE_CAP
+  assert eco["EVMapSpeedLookahead"] == ECO_MAP_LOOKAHEAD_EARLY == LOOKAHEAD_EARLY
+  assert eco["EVMapSpeedLookahead"] != LOOKAHEAD_LATE
+  assert eco["EVMapSpeedLookahead"] != LOOKAHEAD_NORMAL
+  assert "EVMapSpeedOffsetMph" not in eco
+  assert eco["EVMapSpeedAccel"] == ECO_MAP_ACCEL == 1
   # Early brake is lighter than Late; climb Accel 1 is below default 5.
   assert map_brake_a_ms2(LOOKAHEAD_EARLY) < map_brake_a_ms2(LOOKAHEAD_LATE)
   assert map_accel_a_ms2(LOOKAHEAD_EARLY, 1) < map_accel_a_ms2(LOOKAHEAD_NORMAL, 5)
@@ -646,10 +646,10 @@ def test_settings_and_docs_wire_hypermile():
   assert "eco_map_offset_mph" in hm_src
   assert "maps_posted_known" in hm_src
   assert "ECO_OFFSET_START_MPH" in hm_src
-  assert '"NAPMapSpeedOffsetMph": ECO_MAP_OFFSET_MPH' not in hm_src
-  assert "NAPHypermile" in keys
-  assert "NAPOnePedalLong" in keys
-  assert 'BOOL, "0"' in next(ln for ln in keys.splitlines() if '"NAPOnePedalLong"' in ln)
+  assert '"EVMapSpeedOffsetMph": ECO_MAP_OFFSET_MPH' not in hm_src
+  assert "EVHypermile" in keys
+  assert "EVOnePedalLong" in keys
+  assert 'BOOL, "1"' in next(ln for ln in keys.splitlines() if '"EVOnePedalLong"' in ln)
   assert "NAPHypermileFollowLevel" not in keys
   assert "NAPHypermileFollowLevel" not in tici
   assert "NAPHypermileFollowLevel" not in mici
@@ -660,15 +660,15 @@ def test_settings_and_docs_wire_hypermile():
   assert "set_visible(not hypermile_on)" not in tici
   assert "FOLLOW_DISTANCE" in tici
   assert "FOLLOW_DISTANCE" in mici
-  assert "NAPMapSpeedAccel" in tici
-  assert "NAPMapSpeedAccel" in mici
+  assert "EVMapSpeedAccel" in tici
+  assert "EVMapSpeedAccel" in mici
   assert "Acceleration" in tici
   assert '"acceleration"' in mici
-  assert "NAPHypermileStepDown" in keys
-  assert "NAPHypermileHillClimb" in keys
-  assert 'BOOL, "0"' in next(ln for ln in keys.splitlines() if '"NAPHypermileStepDown"' in ln)
-  assert 'BOOL, "1"' in next(ln for ln in keys.splitlines() if '"NAPHypermileHillClimb"' in ln)
-  assert 'BOOL, "0"' in next(ln for ln in keys.splitlines() if '"NAPHypermile"' in ln)
+  assert "EVHypermileStepDown" in keys
+  assert "EVHypermileHillClimb" in keys
+  assert 'BOOL, "0"' in next(ln for ln in keys.splitlines() if '"EVHypermileStepDown"' in ln)
+  assert 'BOOL, "1"' in next(ln for ln in keys.splitlines() if '"EVHypermileHillClimb"' in ln)
+  assert 'BOOL, "0"' in next(ln for ln in keys.splitlines() if '"EVHypermile"' in ln)
   assert "NAPFollowDistance" in keys
   assert 'INT, "4"' in next(ln for ln in keys.splitlines() if '"NAPFollowDistance"' in ln)
   assert "effective_nap_follow_dist" in planner
@@ -689,7 +689,7 @@ def test_settings_and_docs_wire_hypermile():
   assert "_follow_hud_until" in selfdrived
   assert "NAPFollowHudPending" in keys
   assert "ET.PERMANENT: hypermile_follow_changed_alert" in events
-  assert "NAPHypermile" in content
+  assert "EVHypermile" in content
   assert "comfort-biased" in content.lower()
   assert "not max" in content.lower()
   assert "stock slider" in content.lower()

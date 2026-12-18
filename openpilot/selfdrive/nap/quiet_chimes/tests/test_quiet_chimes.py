@@ -43,7 +43,7 @@ class FakeParams:
 
 
 def test_param_name_and_defaults():
-  assert PARAM_ENABLED == "NAPQuietChimes"
+  assert PARAM_ENABLED == "EVQuietChimes"
   assert QUIET_SCALE == 0.30
   assert QUIET_FLOOR == 0.05
   qc = QuietChimes(params=FakeParams())
@@ -182,9 +182,9 @@ def test_immediate_and_collision_ids_match_capnp_and_soundd():
 def test_wired_into_settings_params_soundd_and_ci():
   repo = Path(__file__).resolve().parents[5]
   keys = (repo / "openpilot/common/nap_params_keys.h").read_text()
-  assert '{"NAPQuietChimes", {PERSISTENT, BOOL, "1"}}' in keys
+  assert '{"EVQuietChimes", {PERSISTENT, BOOL, "1"}}' in keys
   content = (repo / "openpilot/selfdrive/ui/layouts/settings/nap_content.py").read_text()
-  assert 'NAP_QUIET_CHIMES = "NAPQuietChimes"' in content
+  assert 'NAP_QUIET_CHIMES = "EVQuietChimes"' in content
   assert "Joe Mode" in content
   assert "collision" in content.lower() or "Brake" in content
   tici = (repo / "openpilot/selfdrive/ui/layouts/settings/driving_mannerisms.py").read_text()

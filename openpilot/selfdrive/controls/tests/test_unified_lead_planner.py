@@ -52,7 +52,7 @@ class _MutablePlannerParams:
     self.hwy = nap_follow_dist
     self.migrated = True
     self.model_speed = False
-    self.turn_slow = True  # NAPTurnModelEarlySlow (default On)
+    self.turn_slow = True  # EVTurnModelEarlySlow (default On)
     self.curve_follow = 1
     self.sight_cap = 1
 
@@ -63,43 +63,43 @@ class _MutablePlannerParams:
     assert return_default
     if key == "NAPFollowDistance":
       return self.nap_follow_dist
-    if key == "NAPFollowDistanceCity":
+    if key == "EVFollowDistanceCity":
       return self.city
-    if key == "NAPFollowDistanceHwy":
+    if key == "EVFollowDistanceHwy":
       return self.hwy
-    if key == "NAPMapSpeedAccel":
+    if key == "EVMapSpeedAccel":
       return self.map_speed_accel
-    if key == "NAPMapSpeedMode":
+    if key == "EVMapSpeedMode":
       return 0
-    if key == "NAPMapSpeedOffsetMph":
+    if key == "EVMapSpeedOffsetMph":
       return 0
-    if key == "NAPMapSpeedLookahead":
+    if key == "EVMapSpeedLookahead":
       return 2
-    if key == "NAPCurveFollow":
+    if key == "EVCurveFollow":
       return self.curve_follow
-    if key == "NAPSightCap":
+    if key == "EVSightCap":
       return self.sight_cap
     raise AssertionError(key)
 
   def get_bool(self, key):
-    if key == "NAPAdaptiveAccel":
+    if key == "EVAdaptiveAccel":
       return self.adaptive_accel
-    if key == "NAPHypermile":
+    if key == "EVHypermile":
       return False
-    if key == "NAPHypermileHillClimb":
+    if key == "EVHypermileHillClimb":
       return True
-    if key == "NAPFollowDistanceSplitMigrated":
+    if key == "EVFollowDistanceSplitMigrated":
       return self.migrated
-    if key == "NAPModelSpeed":
+    if key == "EVModelSpeed":
       return self.model_speed
-    if key == "NAPTurnModelEarlySlow":
+    if key == "EVTurnModelEarlySlow":
       return self.turn_slow
     raise AssertionError(key)
 
   def put_bool(self, key, value):
-    if key == "NAPFollowDistanceSplitMigrated":
+    if key == "EVFollowDistanceSplitMigrated":
       self.migrated = bool(value)
-    elif key == "NAPAdaptiveAccel":
+    elif key == "EVAdaptiveAccel":
       self.adaptive_accel = bool(value)
 
 

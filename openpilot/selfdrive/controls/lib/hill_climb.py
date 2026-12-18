@@ -4,7 +4,7 @@ v1 signal is `carControl.orientationNED[1]` (same pitch `get_coast_accel`
 already reads). No OSM / maps-elevation lookahead in this module.
 
 Active only when Hypermile is On *and* the Hill Climb sub-toggle is On
-(`NAPHypermileHillClimb`, default On). Hidden/inert when Hypermile is Off.
+(`EVHypermileHillClimb`, default On). Hidden/inert when Hypermile is Off.
 
 Does not raise HUD MAX / vCruise. Lead-approach and MPC hard brake still
 win via the planner `min()`. Flat road leaves Accel 1 / map_track alone.
@@ -16,7 +16,7 @@ import math
 from openpilot.common.constants import ACCELERATION_DUE_TO_GRAVITY
 from openpilot.selfdrive.mapd.constants import TRACK_DEADBAND_MS
 
-PARAM_HILL_CLIMB = "NAPHypermileHillClimb"
+PARAM_HILL_CLIMB = "EVHypermileHillClimb"
 
 # Earth g. Same coefficient VirtualDAS / the Pre-AP plant use for grade load.
 # Accel 1 Early is clamped at 0.30 m/s²; a 2° (~3.5%) grade already needs

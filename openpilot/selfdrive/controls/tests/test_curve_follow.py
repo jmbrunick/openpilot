@@ -369,7 +369,7 @@ def test_mode_param_reader_defaults_to_shadow_and_clamps():
       self.value = value
 
     def get(self, key, return_default=False):
-      assert key == "NAPCurveFollow"
+      assert key == "EVCurveFollow"
       if isinstance(self.value, Exception):
         raise self.value
       return self.value

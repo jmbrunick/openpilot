@@ -239,7 +239,7 @@ def test_yield_machine_and_longitudinal_are_untouched():
   assert '"coneLineNAP": (True, 8., 2)' in services
   ui = (root / "selfdrive/ui/layouts/settings/nap_content.py").read_text()
   assert "Hold my line" in ui or "CONE_LINE_HOLD_DESCRIPTION" in ui
-  assert "NAPConeLineHold" in ui
+  assert "EVConeLineHold" in ui
   manner = (root / "selfdrive/ui/layouts/settings/driving_mannerisms.py").read_text()
   assert "Hold my line near cones" in manner
   hidden = (root / "selfdrive/ui/layouts/settings/hidden_toggles.py").read_text()

@@ -1,4 +1,4 @@
-"""NAPCurveSpeedScale: one speed scale for every curve speed source (longitudinal only)."""
+"""EVCurveSpeedScale: one speed scale for every curve speed source (longitudinal only)."""
 import math
 from pathlib import Path
 
@@ -45,8 +45,8 @@ def test_unreadable_param_is_stock():
 
 def test_param_key_default_is_in_the_key_header():
   txt = (ROOT / "openpilot/common/nap_params_keys.h").read_text()
-  assert '{"NAPCurveSpeedScale", {PERSISTENT, FLOAT, "1.12"}}' in txt
-  assert '"NAPMapSpeedAccel"' in txt  # untouched by this change
+  assert '{"EVCurveSpeedScale", {PERSISTENT, FLOAT, "1.12"}}' in txt
+  assert '"EVMapSpeedAccel"' in txt  # untouched by this change
 
 
 @pytest.mark.parametrize("r", RADII)

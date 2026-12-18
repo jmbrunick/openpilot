@@ -667,7 +667,7 @@ class RadarD:
         tr.vLat = float(speed)
 
   def _cone_logging(self) -> bool:
-    """NAPConeLineLog, cached ~1 s. Default On. Missing params stay On."""
+    """EVConeLineLog, cached ~1 s. Default On. Missing params stay On."""
     now = self.current_time if self.current_time else 0.0
     if self._cone_log_check_t >= 0.0 and now - self._cone_log_check_t < 1.0:
       return self._cone_log_on

@@ -1,4 +1,4 @@
-"""Muted-screen speed-sign Confirm (param NAPMutedSignConfirm, default 1).
+"""Muted-screen speed-sign Confirm (param EVMutedSignConfirm, default 1).
 
 The muted screen shows the open speed-sign prompt centered with ONE large Confirm button (Confirm = Yes).
 No No / Temp buttons there. Unanswered: speedsignd's 20 s timeout closes the prompt, so it disappears with no action.
@@ -202,7 +202,7 @@ def test_param_default_on_and_missing_is_on():
   show(c2)
   assert c2.enabled is True
   keys = open(os.path.join(ROOT, "openpilot/common/nap_params_keys.h")).read()
-  assert re.search(r'\{"NAPMutedSignConfirm", \{PERSISTENT, BOOL, "1"\}\}', keys)
+  assert re.search(r'\{"EVMutedSignConfirm", \{PERSISTENT, BOOL, "1"\}\}', keys)
 
 
 def test_new_prompt_after_confirm_shows_again():

@@ -133,7 +133,7 @@ class HiddenTogglesPopup(Widget):
       HEADER_H,
     )
     rl.draw_text_ex(
-      self._font, "NAP",
+      self._font, "EV",
       rl.Vector2(title_rect.x, title_rect.y + 18),
       40, 0, TITLE_COLOR,
     )

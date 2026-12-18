@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 
-PARAM_KEY = "NAPSpeedSignLog"
+PARAM_KEY = "EVSpeedSignLog"
 LOG_FILENAME = "speed_signs.jsonl"
 ONNX_FILENAME = "speed_sign.onnx"
 PROPOSER_FILENAME = "sign_proposer.onnx"
@@ -50,7 +50,7 @@ def default_proposer_path() -> str:
   return os.path.join(nap_data_dir(), PROPOSER_FILENAME)
 
 OTHER_SIGNS_FILENAME = "other_signs.onnx"
-OTHER_SIGNS_PARAM = "NAPSignOthers"
+OTHER_SIGNS_PARAM = "EVSignOthers"
 
 
 def default_other_signs_path() -> str:

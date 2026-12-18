@@ -1274,7 +1274,7 @@ if _cone_take_over is not None:
       Priority.HIGH, VisualAlert.steerRequired, AudibleAlert.promptRepeat, 0.5),
   }
 
-# NAP roundabout template (Pre-AP, NAPRoundaboutTemplate). Warnings only: never a disengage.
+# NAP roundabout template (Pre-AP, EVRoundaboutTemplate). Warnings only: never a disengage.
 _rb_tmpl_lap = getattr(EventName, "roundaboutTemplateLap", None)
 if _rb_tmpl_lap is not None:
   EVENTS[_rb_tmpl_lap] = {

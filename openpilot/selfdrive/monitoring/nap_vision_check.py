@@ -16,7 +16,7 @@ import random
 
 from openpilot.common.realtime import DT_DMON
 
-PARAM_VISION_CHECK = "NAPVisionCheck"
+PARAM_VISION_CHECK = "EVVisionCheck"
 # Legacy key name from nap-alpha. Used only by the boot migration.
 LEGACY_PARAM_SIMULATE_LOOKING = "NAPDmSimulateLooking"
 DEFAULT_VISION_CHECK = True
@@ -63,10 +63,10 @@ def apply_vision_check_toggle(params, on: bool) -> bool:
 
 
 def migrate_vision_check_param(params=None) -> None:
-  """Copy a saved legacy value to NAPVisionCheck, then drop the old key.
+  """Copy a saved legacy value to EVVisionCheck, then drop the old key.
 
   Must run before manager_init's clear_all, which deletes undeclared keys.
-  Does not overwrite NAPVisionCheck if it is already set.
+  Does not overwrite EVVisionCheck if it is already set.
   """
   if params is None:
     params = _params()

@@ -1,9 +1,9 @@
 """Tunables. Max shift and min clearance are params so they can be raised later."""
 from dataclasses import dataclass
 
-PARAM_MODE = "NAPConeAvoid"               # "0" Off, "1" Log-only (default), "2" Active
-PARAM_MAX_SHIFT = "NAPConeAvoidMaxShiftM"  # default 1.0
-PARAM_MIN_CLEAR = "NAPConeAvoidMinClearM"  # default 1.0
+PARAM_MODE = "EVConeAvoid"               # "0" Off, "1" Log-only (default), "2" Active
+PARAM_MAX_SHIFT = "EVConeAvoidMaxShiftM"  # default 1.0
+PARAM_MIN_CLEAR = "EVConeAvoidMinClearM"  # default 1.0
 
 MODE_OFF, MODE_LOG, MODE_ACTIVE = 0, 1, 2
 

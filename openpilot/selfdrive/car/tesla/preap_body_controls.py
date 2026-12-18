@@ -79,9 +79,9 @@ STW_PHASE_* below). The inline ESP32 stalk gateway is the proper fix.
 import threading
 import time
 
-NAP_WIPER_SPEED = "NAPWiperSpeed"
-NAP_WIPER_SENSITIVITY = "NAPWiperSensitivity"
-NAP_HIGH_LOW_BEAM = "NAPHighLowBeam"
+NAP_WIPER_SPEED = "EVWiperSpeed"
+NAP_WIPER_SENSITIVITY = "EVWiperSensitivity"
+NAP_HIGH_LOW_BEAM = "EVHighLowBeam"
 NAP_WIPER_HUD_PENDING = "NAPWiperHudPending"
 
 WIPER_SETTING_OFF = 0
@@ -434,7 +434,7 @@ def _write_wiper_setting(setting: int, announce: bool = False) -> int:
 
 
 def read_wiper_setting() -> int:
-  """NAPWiperSpeed as Off or Auto. Persist-coerces leftover Int/On once."""
+  """EVWiperSpeed as Off or Auto. Persist-coerces leftover Int/On once."""
   global _wiper_migrated
   raw = _param_int(NAP_WIPER_SPEED, WIPER_SETTING_OFF)
   setting = normalize_wiper_setting(raw)

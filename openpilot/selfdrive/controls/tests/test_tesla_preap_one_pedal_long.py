@@ -192,8 +192,8 @@ def test_one_pedal_wires_carstate_after_interceptor_gas():
   assert "hard_cancel_session(" not in body
   assert "cruiseEnabled = False" not in body
   keys = params_keys_text(root)
-  assert "NAPOnePedalLong" in keys
-  assert 'BOOL, "0"' in next(ln for ln in keys.splitlines() if '"NAPOnePedalLong"' in ln)
+  assert "EVOnePedalLong" in keys
+  assert 'BOOL, "1"' in next(ln for ln in keys.splitlines() if '"EVOnePedalLong"' in ln)
   overlay = (root / "selfdrive/car/tesla/preap_blinker_lat_pause.py").read_text()
   assert "one_pedal_gas_for_pause(" in overlay
   assert "maybe_one_pedal_overlay_kick(" in overlay

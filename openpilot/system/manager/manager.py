@@ -21,6 +21,13 @@ from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware.hw import Paths
 from openpilot.selfdrive.monitoring.nap_vision_check import migrate_vision_check_param
 from openpilot.system.manager.nap_training_migration import migrate_training_version
+from openpilot.selfdrive.ev.settings_backup import (
+  migrate_nap_map_data,
+  migrate_nap_to_ev_params,
+  restore_ev_settings_backup,
+  save_ev_settings_backup,
+  sync_ev_one_pedal_mirror,
+)
 
 
 def manager_init() -> None:
@@ -34,6 +41,10 @@ def manager_init() -> None:
   migrate_vision_check_param(params)
   # Carry a finished earlier training guide over to this version (hardwared gates on it).
   migrate_training_version(params)
+  # One-time migration from legacy NAP* feature keys -> EV* keys before clear_all
+  # unlinks undeclared keys, plus one-time copy of learned map data to /data/media/0/ev/.
+  migrate_nap_to_ev_params(params)
+  migrate_nap_map_data()
   # NAP settings migration: this first clear_all also unlinks every saved
   # param whose key is no longer declared (e.g. NAPDmFalseAlertIgnore,
   # ExperimentalMode, TermsVersion, IsOnroad), so old saved values from
@@ -51,11 +62,19 @@ def manager_init() -> None:
   if params.get_bool("AlwaysOnDMLock"):
     params.put_bool("AlwaysOnDM", True, block=True)
 
+  # Restore EV* settings and shared NAP* car-hardware keys from /data/media/0/ev/
+  # if another fork or reinstall cleared /data/params (before filling defaults).
+  restore_ev_settings_backup(params)
+
   # set unset params to their default value
   for k in params.all_keys():
     default_value = params.get_default_value(k)
     if default_value is not None and params.get(k) is None:
       params.put(k, default_value, block=True)
+
+  # Keep opendbc mirror in sync and snapshot EV/shared settings if changed.
+  sync_ev_one_pedal_mirror(params)
+  save_ev_settings_backup(params)
 
   # Create folders needed for msgq
   try:
@@ -147,6 +166,7 @@ def manager_thread() -> None:
       params.clear_all(ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION)
     elif not started and started_prev:
       params.clear_all(ParamKeyFlag.CLEAR_ON_OFFROAD_TRANSITION)
+      save_ev_settings_backup(params)
 
     ignition = any(ps.ignitionLine or ps.ignitionCan for ps in sm['pandaStates'] if ps.pandaType != log.PandaState.PandaType.unknown)
     if ignition and not ignition_prev:

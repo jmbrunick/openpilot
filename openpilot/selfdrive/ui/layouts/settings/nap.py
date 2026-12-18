@@ -16,47 +16,29 @@ from openpilot.system.ui.widgets.script_runner import ScriptRunner
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets.html_render import HtmlRenderer, ElementType
+from openpilot.selfdrive.ev.settings_backup import save_ev_settings_backup
 from openpilot.selfdrive.ui.layouts.settings.nap_content import (
-  BACKUP_EPAS_INSTRUCTIONS, BRAKE_FACTOR_PRESETS,
+  BACKUP_EPAS_INSTRUCTIONS,
   CALIBRATE_PEDAL_INSTRUCTIONS,
   DOWNLOAD_US_MAPS_INSTRUCTIONS,
   FLASH_EPAS_INSTRUCTIONS,
   INSTALL_SPEED_SIGN_WEIGHTS_INSTRUCTIONS, PEDAL_CAN_BUS_VALUES,
   HIGH_LOW_BEAM_DESCRIPTION, HIGH_LOW_BEAM_LABELS, HIGH_LOW_BEAM_VALUES,
-  NAP_SIGN_AUTO_CONFIRM,
-  NAP_SPEED_SIGN_AUTO_CONFIRM,
-  NAP_SPEED_SIGN_AUTO_CONFIRM_NIGHT,
-  NAP_SPEED_SIGN_CONSTRUCTION_TEMP,
-  NAP_SIGN_OTHERS,
-  NAP_SPEED_SIGN_LOG,
-  NAP_TESLA_LIMIT_ENABLE,
-  NAP_TESLA_LIMIT_PRIMARY,
-  NAP_SPEED_LIMIT_PREFER_OSM,
-  NAP_SPEED_LIMIT_OSM_FALLBACK,
-  SPEED_LIMIT_PREFER_OSM_DESCRIPTION,
-  SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION,
   RADAR_OFFSET_MAX, RADAR_OFFSET_MIN,
   REFRESH_MAPS_INSTRUCTIONS,
   RESTORE_EPAS_INSTRUCTIONS,
-  SIGN_AUTO_CONFIRM_DESCRIPTION,
-  SPEED_SIGN_AUTO_CONFIRM_DESCRIPTION,
-  SPEED_SIGN_AUTO_CONFIRM_NIGHT_DESCRIPTION,
-  SPEED_SIGN_CONSTRUCTION_TEMP_DESCRIPTION,
-  SIGN_OTHERS_DESCRIPTION,
-  SPEED_SIGN_LOG_DESCRIPTION,
-  TESLA_LIMIT_DESCRIPTION,
-  TESLA_LIMIT_PRIMARY_DESCRIPTION,
   WIPER_SPEED_DESCRIPTION, WIPER_SPEED_LABELS, WIPER_SPEED_VALUES,
   WIPER_SENSITIVITY_DEFAULT, WIPER_SENSITIVITY_DESCRIPTION,
   WIPER_SENSITIVITY_LABELS, WIPER_SENSITIVITY_VALUES,
-  acknowledgments_html, coerce_wiper_speed_param, find_preset_index,
+  acknowledgments_html, coerce_wiper_speed_param,
   wiper_speed_button_index,
 )
-from openpilot.selfdrive.ui.layouts.settings.driving_mannerisms import DrivingMannerismsLayout
-from openpilot.selfdrive.ui.layouts.settings.map_speed import MapSpeedLimitLayout
-# Row text is install_status_summary (weights plus "runtime missing").
-# weights_status_summary remains the weights-only label ("Installed" / "Out of date" / "Missing").
-from openpilot.selfdrive.speedsignd.install import install_status_summary
+from openpilot.selfdrive.ui.layouts.settings.driving_mannerisms import (
+  AlertsDisplayLayout,
+  SpeedFollowingLayout,
+  SteeringLayout,
+)
+from openpilot.selfdrive.ui.layouts.settings.map_speed import SpeedLimitsSignsLayout
 from openpilot.selfdrive.car.tesla.preap_body_controls import register_nap_body_params
 from opendbc.car.tesla.preap.nap_params import NAPParamKeys
 
@@ -64,7 +46,6 @@ register_nap_body_params()
 from openpilot.selfdrive.ui.radar.radar_view import RadarMonitorDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from scripts.nap.script_lifecycle import script_reboots_on_exit
-
 
 
 class SectionHeader(Widget):
@@ -135,73 +116,82 @@ class NAPLayout(Widget):
     self._radar_scroller = Scroller(self._radar_items, line_separator=True, spacing=0)
     self._radar_back_btn = Button("Back", click_callback=self._close_radar)
     self._radar_back_btn.set_rect(rl.Rectangle(0, 0, 220, 90))
-    self._speed_sign_scroller = Scroller(self._speed_sign_items, line_separator=True, spacing=0)
-    self._speed_sign_back_btn = Button("Back", click_callback=self._close_speed_sign)
-    self._speed_sign_back_btn.set_rect(rl.Rectangle(0, 0, 220, 90))
 
   def _build_items(self):
-    """Build all list items organized into sections."""
+    """Build all list items organized into Endless Voyage sections."""
     self._main_items = []
     self._radar_items = []
-    self._speed_sign_items = []
     self._toggle_map = {}  # param_key -> ListItem (for refresh)
 
-    # ── Section 0: Speed Sign (submenu; top — flip Logger while testing) ──
-    self._main_items.append(section_header_item("Speed Sign"))
-    self._speed_sign_btn = button_item(
-      "Speed Sign Reader",
-      "Open",
-      description="Speed Sign Logger, auto-confirm, Speed Sign Weights, and Install weights.",
-      callback=self._open_speed_sign,
-    )
-    self._main_items.append(self._speed_sign_btn)
-    self._build_speed_sign_items()
+    # ── Section 1: Driving (3 clean submenus) ──
+    # Force Offroad / Vision Check / Cone line log live in the EV triple-tap popup.
+    self._main_items.append(section_header_item("Driving"))
 
-    # ── Section 1: Longitudinal Control ──
-    # Force Offroad / Vision Check / Cone line log live in the NAP triple-tap popup.
-    self._main_items.append(section_header_item("Longitudinal Control"))
+    self._speed_following_page = SpeedFollowingLayout(
+      on_back=self._close_subpage,
+    )
+    self._speed_following_btn = button_item(
+      "Speed & Following",
+      "Open",
+      description="Acceleration, follow distances, One-Pedal Long, Gap lock, Model speed, and Hypermile.",
+      callback=self._open_speed_following,
+    )
+    self._main_items.append(self._speed_following_btn)
+
+    self._steering_page = SteeringLayout(
+      on_back=self._close_subpage,
+    )
+    self._steering_btn = button_item(
+      "Steering",
+      "Open",
+      description="Soft Lateral Handoff, Low Visibility Back-off, cone line hold, and roundabouts.",
+      callback=self._open_steering,
+    )
+    self._main_items.append(self._steering_btn)
+
+    self._alerts_display_page = AlertsDisplayLayout(
+      on_back=self._close_subpage,
+    )
+    self._alerts_display_btn = button_item(
+      "Alerts & Display",
+      "Open",
+      description="Object detection chime, green light chime, Quiet Chimes, and Screen Muting.",
+      callback=self._open_alerts_display,
+    )
+    self._main_items.append(self._alerts_display_btn)
+
+    # ── Section 2: Speed Limits & Signs (merged Map Speed Limit + Speed Sign Reader) ──
+    self._main_items.append(section_header_item("Speed Limits & Signs"))
+
+    self._speed_limits_page = SpeedLimitsSignsLayout(
+      on_back=self._close_subpage,
+      on_download=self._on_download_us_maps,
+      on_refresh=self._on_refresh_maps,
+      on_install_weights=self._on_install_speed_sign_weights,
+    )
+    self._speed_limits_btn = button_item(
+      "Speed Limits & Signs",
+      "Open",
+      description="Map speed mode, offset, lookahead, Speed Sign Reader, auto-confirm, maps, and weights.",
+      callback=self._open_speed_limits,
+    )
+    self._main_items.append(self._speed_limits_btn)
+
+    # ── Section 3: Hardware & Car Setup ──
+    self._main_items.append(section_header_item("Hardware & Car Setup"))
 
     self._add_toggle(
       NAPParamKeys.PEDAL_ENABLED,
       "Pedal Interceptor",
-      "Enable Comma Pedal hardware for direct throttle control. Requires reboot.",
+      "Enable Comma Pedal hardware for direct throttle control. Shared with NAP forks. Requires reboot.",
       enabled=ui_state.is_offroad,
       needs_reboot=True,
     )
 
-    self._driving_mannerisms_page = DrivingMannerismsLayout(
-      on_back=self._close_driving_mannerisms,
-    )
-    self._driving_mannerisms_btn = button_item(
-      "Driving Mannerisms",
-      "Open",
-      description="Accel feel, follow, soft lat, one-pedal, and Hypermile.",
-      callback=self._open_driving_mannerisms,
-    )
-    self._main_items.append(self._driving_mannerisms_btn)
-
-    self._map_speed_page = MapSpeedLimitLayout(
-      on_back=self._close_map_speed,
-      on_download=self._on_download_us_maps,
-      on_refresh=self._on_refresh_maps,
-    )
-    self._page = "main"
-    self._map_speed_btn = button_item(
-      "Map Speed Limit",
-      "Open",
-      description="OSM posted limits — mode, offset, lookahead, and maps.",
-      callback=self._open_map_speed,
-    )
-    self._main_items.append(self._map_speed_btn)
-
-    # ── Section 2: Pedal Hardware ──
-    self._main_items.append(section_header_item("Pedal Hardware"))
-
-
     pedal_bus = self._params.get(NAPParamKeys.PEDAL_CAN_BUS, return_default=True)
     self._pedal_bus_buttons = multiple_button_item(
       "Pedal CAN Bus",
-      "Select which CAN bus the Comma Pedal is connected to. Requires reboot.",
+      "Select which CAN bus the Comma Pedal is connected to. Shared with NAP forks. Requires reboot.",
       buttons=["Bus 0", "Bus 2"],
       button_width=150,
       selected_index=0 if pedal_bus == 0 else 1,
@@ -226,41 +216,26 @@ class NAPLayout(Widget):
     self._calibrate_pedal_btn.action_item.set_enabled(ui_state.is_offroad)
     self._main_items.append(self._calibrate_pedal_btn)
 
-    # ── Section 3: Radar (submenu) ──
-    self._main_items.append(section_header_item("Radar"))
     self._radar_settings_btn = button_item(
       "Radar Settings",
       "Open",
-      description="Donor VIN, position, offset, test, and calibration.",
+      description="Radar enable, donor VIN, position, offset, and live radar monitor. Shared with NAP forks.",
       callback=self._open_radar,
     )
     self._main_items.append(self._radar_settings_btn)
     self._build_radar_items()
 
-    # ── Section 4: iBooster / Braking (not yet implemented — grayed out) ──
-    self._main_items.append(section_header_item("iBooster / Braking"))
-
+    # Force Pre-AP is always on for now — grayed out in the ON position
+    self._params.put_bool(NAPParamKeys.FORCE_PRE_AP, True)
     self._add_toggle(
-      NAPParamKeys.IBOOSTER_ENABLED,
-      "iBooster Enabled",
-      "Enable the iBooster brake-by-wire system for electronic braking. (Not yet implemented)",
+      NAPParamKeys.FORCE_PRE_AP,
+      "Force Pre-AP Mode",
+      "Force the system to treat this vehicle as a Pre-Autopilot Tesla.",
       enabled=False,
     )
 
-    brake_factor = self._params.get(NAPParamKeys.BRAKE_FACTOR, return_default=True)
-    self._brake_factor_buttons = multiple_button_item(
-      "Brake Factor",
-      "Multiplier for brake force. Higher values brake more aggressively. (Not yet implemented)",
-      buttons=["0.5x", "1.0x", "1.5x", "2.0x"],
-      button_width=130,
-      selected_index=find_preset_index(BRAKE_FACTOR_PRESETS, brake_factor),
-      callback=self._on_brake_factor,
-    )
-    self._brake_factor_buttons.action_item.set_enabled(False)
-    self._main_items.append(self._brake_factor_buttons)
-
-    # ── Section 5: Wipers & lights (car test) ──
-    self._main_items.append(section_header_item("Wipers & Lights (test)"))
+    # ── Section 4: Car ──
+    self._main_items.append(section_header_item("Car"))
 
     wiper_setting = coerce_wiper_speed_param(self._params)
     self._wiper_buttons = multiple_button_item(
@@ -299,19 +274,7 @@ class NAPLayout(Widget):
     )
     self._main_items.append(self._beam_buttons)
 
-    # ── Section 6: Advanced ──
-    self._main_items.append(section_header_item("Advanced"))
-
-    # Force Pre-AP is always on for now — grayed out in the ON position
-    self._params.put_bool(NAPParamKeys.FORCE_PRE_AP, True)
-    self._add_toggle(
-      NAPParamKeys.FORCE_PRE_AP,
-      "Force Pre-AP Mode",
-      "Force the system to treat this vehicle as a Pre-Autopilot Tesla.",
-      enabled=False,
-    )
-
-    # ── Section 7: Actions ──
+    # ── Section 5: Actions ──
     self._main_items.append(section_header_item("Actions"))
 
     self._backup_epas_btn = button_item(
@@ -352,7 +315,7 @@ class NAPLayout(Widget):
     self._reset_defaults_btn = button_item(
       "Reset to Defaults",
       "Reset",
-      description="Reset all NAP settings to factory defaults. This cannot be undone.",
+      description="Reset all Endless Voyage settings to their defaults. This cannot be undone.",
       callback=self._on_reset_defaults,
     )
     self._reset_defaults_btn.action_item.set_enabled(ui_state.is_offroad)
@@ -362,104 +325,8 @@ class NAPLayout(Widget):
     self._main_items.append(section_header_item("Acknowledgments"))
     self._main_items.append(CreditsBlock(acknowledgments_html()))
 
-  def _build_speed_sign_items(self):
-    self._speed_sign_items.append(section_header_item("Speed Sign Reader"))
-
-    self._add_toggle(
-      NAP_SPEED_SIGN_LOG,
-      "Speed Sign Logger",
-      SPEED_SIGN_LOG_DESCRIPTION,
-      dest=self._speed_sign_items,
-    )
-
-    self._add_toggle(
-      NAP_SIGN_OTHERS,
-      "Other Signs (display only)",
-      SIGN_OTHERS_DESCRIPTION,
-      dest=self._speed_sign_items,
-    )
-
-    self._add_toggle(
-      NAP_TESLA_LIMIT_PRIMARY,
-      "Tesla Map Limit First",
-      TESLA_LIMIT_PRIMARY_DESCRIPTION,
-      dest=self._speed_sign_items,
-    )
-
-    self._add_toggle(
-      NAP_SPEED_LIMIT_PREFER_OSM,
-      "Speed Limit Source: OSM",
-      SPEED_LIMIT_PREFER_OSM_DESCRIPTION,
-      dest=self._speed_sign_items,
-    )
-
-    self._add_toggle(
-      NAP_SPEED_LIMIT_OSM_FALLBACK,
-      "OSM When Maps Differ > 20 mph",
-      SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION,
-      dest=self._speed_sign_items,
-    )
-
-    self._add_toggle(
-      NAP_TESLA_LIMIT_ENABLE,
-      "Tesla Map Limit",
-      TESLA_LIMIT_DESCRIPTION,
-      dest=self._speed_sign_items,
-    )
-
-    self._add_toggle(
-      NAP_SIGN_AUTO_CONFIRM,
-      "Auto-Confirm Signs",
-      SIGN_AUTO_CONFIRM_DESCRIPTION,
-      dest=self._speed_sign_items,
-    )
-
-    # PR #445 tiered auto-confirm toggles (Auto-Confirm Speed Signs default On; night and construction default Off).
-    self._add_toggle(
-      NAP_SPEED_SIGN_AUTO_CONFIRM,
-      "Auto-Confirm Speed Signs",
-      SPEED_SIGN_AUTO_CONFIRM_DESCRIPTION,
-      dest=self._speed_sign_items,
-    )
-
-    self._add_toggle(
-      NAP_SPEED_SIGN_AUTO_CONFIRM_NIGHT,
-      "Auto-Confirm at Night",
-      SPEED_SIGN_AUTO_CONFIRM_NIGHT_DESCRIPTION,
-      dest=self._speed_sign_items,
-    )
-
-    self._add_toggle(
-      NAP_SPEED_SIGN_CONSTRUCTION_TEMP,
-      "Construction Sign Temp Limit",
-      SPEED_SIGN_CONSTRUCTION_TEMP_DESCRIPTION,
-      dest=self._speed_sign_items,
-    )
-
-    self._weights_status = text_item(
-      "Speed Sign Weights",
-      install_status_summary,
-      description=(
-        "YOLO ONNX at /data/media/0/nap/speed_sign.onnx. "
-        + "Missing → onroad SIGN shows NO WT and will not read roadside signs. "
-        + "runtime missing — tap Install weights means the plate shows NO RT. "
-        + "Install weights unpacks onnxruntime into /data/media/0/nap/pylib. "
-        + "Installed → blank plate until a confirmed mph."
-      ),
-    )
-    self._speed_sign_items.append(self._weights_status)
-
-    self._install_weights_btn = button_item(
-      "Install weights",
-      "Start",
-      description=INSTALL_SPEED_SIGN_WEIGHTS_INSTRUCTIONS.split("\n", 1)[0],
-      callback=self._on_install_speed_sign_weights,
-    )
-    self._install_weights_btn.action_item.set_enabled(ui_state.is_offroad)
-    self._speed_sign_items.append(self._install_weights_btn)
-
   def _build_radar_items(self):
-    self._radar_items.append(section_header_item("Radar"))
+    self._radar_items.append(section_header_item("Radar Settings"))
 
     self._add_toggle(
       NAPParamKeys.RADAR_ENABLED,
@@ -483,6 +350,7 @@ class NAPLayout(Widget):
     def on_radar_hud(state):
       self._params.put_bool(NAPParamKeys.RADAR_HUD, state)
       ui_state.radar_hud = state
+      save_ev_settings_backup(self._params)
 
     hud_item = toggle_item(
       "Radar HUD",
@@ -559,8 +427,8 @@ class NAPLayout(Widget):
     self._radar_items.append(self._live_radar_btn)
 
   def _add_toggle(self, param_key: str, title: str, description: str,
-                   enabled: bool | None = None, needs_reboot: bool = False,
-                   dest: list | None = None):
+                  enabled: bool | None = None, needs_reboot: bool = False,
+                  dest: list | None = None):
     """Helper to add a toggle item and register it for state refresh."""
     kwargs = {}
     if enabled is not None:
@@ -568,6 +436,7 @@ class NAPLayout(Widget):
 
     def on_toggle(state, k=param_key):
       self._params.put_bool(k, state)
+      save_ev_settings_backup(self._params)
       if needs_reboot:
         self._show_reboot_modal()
 
@@ -581,37 +450,52 @@ class NAPLayout(Widget):
     self._toggle_map[param_key] = item
     (dest if dest is not None else self._main_items).append(item)
 
+  # ── Submenu navigation ──
+
+  def _close_subpage(self):
+    self._page = "main"
+
+  def _open_speed_following(self):
+    self._page = "speed_following"
+    self._speed_following_page.show_event()
+
+  def _open_steering(self):
+    self._page = "steering"
+    self._steering_page.show_event()
+
+  def _open_alerts_display(self):
+    self._page = "alerts_display"
+    self._alerts_display_page.show_event()
+
+  def _open_speed_limits(self):
+    self._page = "speed_limits"
+    self._speed_limits_page.show_event()
+
+  def _open_radar(self):
+    self._page = "radar"
+    self._radar_scroller.show_event()
+
+  def _close_radar(self):
+    self._page = "main"
+
   # ── Multiple-button callbacks ──
-
-  def _open_driving_mannerisms(self):
-    self._page = "driving_mannerisms"
-    self._driving_mannerisms_page.show_event()
-
-  def _close_driving_mannerisms(self):
-    self._page = "main"
-
-  def _open_map_speed(self):
-    self._page = "map_speed"
-    self._map_speed_page.show_event()
-
-  def _close_map_speed(self):
-    self._page = "main"
 
   def _on_pedal_can_bus(self, index: int):
     self._params.put(NAPParamKeys.PEDAL_CAN_BUS, PEDAL_CAN_BUS_VALUES[index])
+    save_ev_settings_backup(self._params)
     self._show_reboot_modal()
-
-  def _on_brake_factor(self, index: int):
-    self._params.put(NAPParamKeys.BRAKE_FACTOR, BRAKE_FACTOR_PRESETS[index])
 
   def _on_wiper_speed(self, index: int):
     self._params.put(NAPParamKeys.WIPER_SPEED, WIPER_SPEED_VALUES[index])
+    save_ev_settings_backup(self._params)
 
   def _on_wiper_sensitivity(self, index: int):
     self._params.put(NAPParamKeys.WIPER_SENSITIVITY, WIPER_SENSITIVITY_VALUES[index])
+    save_ev_settings_backup(self._params)
 
   def _on_high_low_beam(self, index: int):
     self._params.put(NAPParamKeys.HIGH_LOW_BEAM, HIGH_LOW_BEAM_VALUES[index])
+    save_ev_settings_backup(self._params)
 
   def _get_radar_offset(self) -> float:
     raw = self._params.get(NAPParamKeys.RADAR_OFFSET, return_default=True)
@@ -643,56 +527,31 @@ class NAPLayout(Widget):
       return status[:18]
     return "Read"
 
-  def _open_speed_sign(self):
-    self._page = "speed_sign"
-    self._speed_sign_scroller.show_event()
-
-  def _close_speed_sign(self):
-    self._page = "main"
-    self._scroller.show_event()
-
-  def _open_radar(self):
-    self._page = "radar"
-    self._radar_scroller.show_event()
-
-  def _close_radar(self):
-    self._page = "main"
-    self._scroller.show_event()
-
   def _on_read_vin(self):
-    if ui_state.engaged:
-      dlg = ConfirmDialog(
-        "<h1>Disengage first</h1><br><p>VIN read is blocked while openpilot is engaged.</p>",
-        "OK", cancel_text="Close", rich=True,
-      )
-      gui_app.push_widget(dlg)
-      return
-
     if not self._params.get_bool(NAPParamKeys.RADAR_ENABLED):
-      dlg = ConfirmDialog(
-        "<h1>Enable radar first</h1><br><p>Read VIN needs radar on. Toggle it and reboot, then try again.</p>",
-        "OK", cancel_text="Close", rich=True,
-      )
-      gui_app.push_widget(dlg)
       return
 
     def confirm_callback(result: int):
       if result == DialogResult.CONFIRM:
-        self._params.put_bool(NAPParamKeys.RADAR_READ_VIN, True)
+        try:
+          self._params.put(NAPParamKeys.RADAR_VIN_READ_STATUS, "")
+          self._params.put_bool(NAPParamKeys.RADAR_READ_VIN, True)
+        except Exception:
+          pass
 
     content = (
-      "<h1>Read VIN</h1><br>"
-      + "<p>Reads the VIN stored in the radar. Does not write or flash. "
-      + "Leave the car on and do not engage. Power-cycle after it fills.</p>"
+      "<h1>Read Radar VIN</h1><br>"
+      + "<p>Reads the VIN programmed in the radar (DID F190) and saves it to Donor Radar VIN. "
+      + "Car must be on and not engaged.</p>"
     )
     dlg = ConfirmDialog(content, "Read", rich=True, callback=confirm_callback)
     gui_app.push_widget(dlg)
 
   def _on_radar_vin_click(self):
-    current = self._get_radar_vin_text()
     self._radar_vin_keyboard.reset(min_text_size=0)
-    self._radar_vin_keyboard.set_title("Donor Radar VIN")
-    self._radar_vin_keyboard.set_text("" if current == "Not set" else current)
+    self._radar_vin_keyboard.set_title("Donor Radar VIN (17 chars, empty to clear)")
+    cur = self._get_radar_vin_text()
+    self._radar_vin_keyboard.set_text("" if cur == "Not set" else cur)
     self._radar_vin_keyboard.set_callback(self._on_radar_vin_submit)
     gui_app.push_widget(self._radar_vin_keyboard)
 
@@ -702,18 +561,21 @@ class NAPLayout(Widget):
     text = "".join(ch for ch in (self._radar_vin_keyboard.text or "").upper() if ch.isalnum())
     try:
       self._params.put(NAPParamKeys.RADAR_DONOR_VIN, text if len(text) == 17 else "")
+      save_ev_settings_backup(self._params)
     except Exception:
       pass
 
   def _on_radar_position(self, index: int):
     try:
       self._params.put(NAPParamKeys.RADAR_POSITION, int(index))
+      save_ev_settings_backup(self._params)
     except Exception:
       pass
 
   def _on_radar_epas(self, index: int):
     try:
       self._params.put(NAPParamKeys.RADAR_EPAS_TYPE, int(index))
+      save_ev_settings_backup(self._params)
     except Exception:
       pass
 
@@ -731,16 +593,11 @@ class NAPLayout(Widget):
       text = (self._radar_offset_keyboard.text or "").strip()
       value = float(text)
     except (TypeError, ValueError, AttributeError):
-      return  # silently reject blank/non-numeric input; label stays at prior value
+      return
     value = max(RADAR_OFFSET_MIN, min(RADAR_OFFSET_MAX, value))
-    # Pass raw float (matches the BRAKE_FACTOR put pattern). Params
-    # previously got str(value) which threw inside Params for FLOAT-typed
-    # keys; exception propagated out of the Keyboard Enter callback,
-    # crashing the UI and leaving the Params value unset (label stuck at
-    # the 0.0 default). Keep the try/except so no future value ever kills
-    # the UI.
     try:
       self._params.put(NAPParamKeys.RADAR_OFFSET, value)
+      save_ev_settings_backup(self._params)
     except Exception:
       pass
 
@@ -839,6 +696,7 @@ class NAPLayout(Widget):
       if result == DialogResult.CONFIRM:
         self._params.put_bool(NAPParamKeys.PEDAL_ENABLED, False)
         self._params.put_bool(NAPParamKeys.PEDAL_CALIB_DONE, False)
+        save_ev_settings_backup(self._params)
         self._refresh_toggles()
 
     content = (
@@ -857,14 +715,14 @@ class NAPLayout(Widget):
 
     content = (
       "<h1>Reset to Defaults</h1><br>"
-      + "<p>This will reset all NAP settings to their factory default values. "
+      + "<p>This will reset all Endless Voyage settings to their default values. "
       + "This action cannot be undone.</p>"
     )
     dlg = ConfirmDialog(content, "Reset All", rich=True, callback=confirm_callback)
     gui_app.push_widget(dlg)
 
   def _reset_all_to_defaults(self):
-    """Write default value for each NAP param."""
+    """Write default value for each EV / shared NAP param and sync backup."""
     from openpilot.selfdrive.ui.layouts.settings.nap_content import apply_nap_factory_defaults
     apply_nap_factory_defaults(self._params)
     self._page = "main"
@@ -872,18 +730,14 @@ class NAPLayout(Widget):
   # ── Render / lifecycle ──
 
   def _render(self, rect):
-    if self._page == "map_speed":
-      self._map_speed_page.render(rect)
-    elif self._page == "driving_mannerisms":
-      self._driving_mannerisms_page.render(rect)
-    elif self._page == "speed_sign":
-      self._speed_sign_back_btn.set_position(rect.x, rect.y + 10)
-      self._speed_sign_back_btn.render()
-      content = rl.Rectangle(
-        rect.x, rect.y + self._speed_sign_back_btn.rect.height + 20,
-        rect.width, rect.height - self._speed_sign_back_btn.rect.height - 20,
-      )
-      self._speed_sign_scroller.render(content)
+    if self._page == "speed_following":
+      self._speed_following_page.render(rect)
+    elif self._page == "steering":
+      self._steering_page.render(rect)
+    elif self._page == "alerts_display":
+      self._alerts_display_page.render(rect)
+    elif self._page == "speed_limits":
+      self._speed_limits_page.render(rect)
     elif self._page == "radar":
       self._radar_back_btn.set_position(rect.x, rect.y + 10)
       self._radar_back_btn.render()
@@ -905,14 +759,9 @@ class NAPLayout(Widget):
     for key, item in self._toggle_map.items():
       item.action_item.set_state(self._params.get_bool(key))
 
-    # Refresh multiple-button selections
     pedal_bus = self._params.get(NAPParamKeys.PEDAL_CAN_BUS, return_default=True)
     self._pedal_bus_buttons.action_item.set_selected_button(
       0 if pedal_bus == 0 else 1)
-
-    brake_factor = self._params.get(NAPParamKeys.BRAKE_FACTOR, return_default=True)
-    self._brake_factor_buttons.action_item.set_selected_button(
-      find_preset_index(BRAKE_FACTOR_PRESETS, brake_factor))
 
     wiper_setting = coerce_wiper_speed_param(self._params)
     self._wiper_buttons.action_item.set_selected_button(
@@ -928,9 +777,10 @@ class NAPLayout(Widget):
     self._beam_buttons.action_item.set_selected_button(
       max(0, min(len(HIGH_LOW_BEAM_VALUES) - 1, beam_setting)))
 
-    self._driving_mannerisms_page.refresh()
-    self._map_speed_page.refresh()
-    self._install_weights_btn.action_item.set_enabled(ui_state.is_offroad)
+    self._speed_following_page.refresh()
+    self._steering_page.refresh()
+    self._alerts_display_page.refresh()
+    self._speed_limits_page.refresh()
     radar_position = int(self._params.get(NAPParamKeys.RADAR_POSITION, return_default=True) or 0)
     self._radar_position_buttons.action_item.set_selected_button(max(0, min(2, radar_position)))
     radar_epas = int(self._params.get(NAPParamKeys.RADAR_EPAS_TYPE, return_default=True) or 0)

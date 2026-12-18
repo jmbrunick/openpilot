@@ -24,7 +24,7 @@ The auto-brightness value is smoothed with the same 10 s first-order filter and 
 60 fps step the backlight uses, so the letters never flicker or jump.
 Smooth by construction across alert changes: backlight x ratio = auto-brightness either way.
 
-Param NAPMutedIconAutoBrightness (BOOL, default On). Off = exactly today's fixed silver.
+Param EVMutedIconAutoBrightness (BOOL, default On). Off = exactly today's fixed silver.
 
 Hooks into comma's / screen muting's code (kept tiny on purpose):
   * nap/screen_muting/muted_view.py: one update() call per muted frame and the letter colors
@@ -37,7 +37,7 @@ import time
 
 from openpilot.selfdrive.nap.screen_muting.screen_muting import MUTED_BRIGHTNESS_SCALE
 
-PARAM_ENABLED = "NAPMutedIconAutoBrightness"  # BOOL, default On
+PARAM_ENABLED = "EVMutedIconAutoBrightness"  # BOOL, default On
 PARAM_PERIOD_S = 1.0  # the toggle is reread at most this often
 
 # Same curve constants as selfdrive/ui/ui_state.py (comma 3X: floor 30).

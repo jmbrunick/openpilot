@@ -66,13 +66,13 @@ def livestream(started: bool, params: Params, CP: car.CarParams) -> bool:
   return params.get_bool("IsLiveStreaming")
 
 def speed_sign_log(started: bool, params: Params, CP: car.CarParams) -> bool:
-  # Default-off MUTCD JSONL logger. Does not start unless NAPSpeedSignLog is on.
-  return started and params.get_bool("NAPSpeedSignLog")
+  # Default-off MUTCD JSONL logger. Does not start unless EVSpeedSignLog is on.
+  return started and params.get_bool("EVSpeedSignLog")
 
 def nap_model_speed(started: bool, params: Params, CP: car.CarParams) -> bool:
   # NAP model-speed blend inputs (stop verification camera check, stop-sign map).
-  # Replaces the old Experimental Mode gate; NAPModelSpeed defaults on, Pre-AP only.
-  return (started and params.get_bool("NAPModelSpeed") and CP.brand == "tesla"
+  # Replaces the old Experimental Mode gate; EVModelSpeed defaults on, Pre-AP only.
+  return (started and params.get_bool("EVModelSpeed") and CP.brand == "tesla"
           and CP.carFingerprint == "TESLA_MODEL_S_PREAP" and CP.openpilotLongitudinalControl)
 
 def or_(*fns):
@@ -128,13 +128,13 @@ procs = [
   PythonProcess("lateral_maneuversd", "openpilot.tools.lateral_maneuvers.lateral_maneuversd", lat_maneuver),
   PythonProcess("radard", "openpilot.selfdrive.controls.radard", only_onroad),
   PythonProcess("pathobstacled", "openpilot.selfdrive.pathobstacled.pathobstacled",
-                and_(only_onroad, lambda s, p, cp: p.get_bool("NAPObstacleLog")), optional=True),
+                and_(only_onroad, lambda s, p, cp: p.get_bool("EVObstacleLog")), optional=True),
   # Stoplight-green ding (camera only, reads frames only while stopped in Drive).
-  PythonProcess("stoplightd", "openpilot.selfdrive.stoplightd.stoplightd", and_(only_onroad, lambda s, p, cp: p.get_bool("NAPStoplightChime")), optional=True),
-  # NAP stop verification: camera check on demand for the model-speed blend (NAPModelSpeed;
+  PythonProcess("stoplightd", "openpilot.selfdrive.stoplightd.stoplightd", and_(only_onroad, lambda s, p, cp: p.get_bool("EVStoplightChime")), optional=True),
+  # NAP stop verification: camera check on demand for the model-speed blend (EVModelSpeed;
   # it reads the camera only while the planner has a stop request up).
   PythonProcess("stopverifyd", "openpilot.selfdrive.nap_stopverify.stopverifyd", nap_model_speed, optional=True),
-  # NAP stop-sign map: OSM + learned stop signs ahead for the blend's mapped-stop input (NAPModelSpeed).
+  # NAP stop-sign map: OSM + learned stop signs ahead for the blend's mapped-stop input (EVModelSpeed).
   PythonProcess("stopmapd", "openpilot.selfdrive.nap_stopmap.stopmapd", nap_model_speed, optional=True),
   PythonProcess("hardwared", "openpilot.system.hardware.hardwared", always_run),
   PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),

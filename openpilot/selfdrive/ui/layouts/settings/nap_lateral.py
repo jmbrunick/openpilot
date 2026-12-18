@@ -1,5 +1,5 @@
 """NAP Lateral Control settings content (roundabout steering)."""
-NAP_ROUNDABOUT_ASSIST = "NAPRoundaboutAssist"   # roundabout_guide.PARAM_ROUNDABOUT_ASSIST
+NAP_ROUNDABOUT_ASSIST = "EVRoundaboutAssist"   # roundabout_guide.PARAM_ROUNDABOUT_ASSIST
 ROUNDABOUT_ASSIST_DESCRIPTION = (
   "Default Off. Pre-AP, experimental. Near a roundabout that is in the map "
   + "data, blends the steering toward the circle using GPS: keeps the right "
@@ -9,7 +9,7 @@ ROUNDABOUT_ASSIST_DESCRIPTION = (
   + "as usual. Needs Settings > NAP > Map Speed Limit > Refresh maps (or map "
   + "pack v4) so the ring is mapped. Off = model only."
 )
-NAP_ROUNDABOUT_TEMPLATE = "NAPRoundaboutTemplate"   # nap_roundabout_template.PARAM_ROUNDABOUT_TEMPLATE
+NAP_ROUNDABOUT_TEMPLATE = "EVRoundaboutTemplate"   # nap_roundabout_template.PARAM_ROUNDABOUT_TEMPLATE
 ROUNDABOUT_TEMPLATE_DESCRIPTION = (
   "Default On (nap-alpha testing). Pre-AP. On a mapped single-lane roundabout "
   + "(12-30 m radius) steers your own line: swing right, turn in, circle, exit. "
@@ -19,7 +19,7 @@ ROUNDABOUT_TEMPLATE_DESCRIPTION = (
   + "under 5 m and no takeover on the approach; otherwise the model steers. "
   + "Steering only, speed unchanged. Off = model only."
 )
-NAP_ROUNDABOUT_CAP20 = "NAPRoundaboutCap20"   # nap_roundabout_template.PARAM_ROUNDABOUT_CAP20
+NAP_ROUNDABOUT_CAP20 = "EVRoundaboutCap20"   # nap_roundabout_template.PARAM_ROUNDABOUT_CAP20
 ROUNDABOUT_CAP20_DESCRIPTION = (
   "Default On (nap-alpha testing). Pre-AP, with Roundabout Template Steering. "
   + "While the template steers a ring at 21 mph or less, the steering limit is "

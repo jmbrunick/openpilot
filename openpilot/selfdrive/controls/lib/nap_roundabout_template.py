@@ -1,4 +1,4 @@
-"""NAP Roundabout Template steering (Pre-AP, NAPRoundaboutTemplate, default On on nap-alpha).
+"""NAP Roundabout Template steering (Pre-AP, EVRoundaboutTemplate, default On on nap-alpha).
 
 Steers a mapped single-lane roundabout the way Justin drives it. Steering only: no longitudinal change.
 
@@ -38,8 +38,8 @@ from openpilot.selfdrive.controls.lib.roundabout_guide import (
   BIAS_GAIN, BIAS_MAX_M, GPS_EXT_LATENCY_S, GPS_LATENCY_S, PoseTracker, circle_follow_curvature, map_match_offset)
 from openpilot.selfdrive.mapd.roundabout_map import RingGeometry
 
-PARAM_ROUNDABOUT_TEMPLATE = "NAPRoundaboutTemplate"
-PARAM_ROUNDABOUT_CAP20 = "NAPRoundaboutCap20"
+PARAM_ROUNDABOUT_TEMPLATE = "EVRoundaboutTemplate"
+PARAM_ROUNDABOUT_CAP20 = "EVRoundaboutCap20"
 MPH = 0.44704
 
 # --- Justin's template (circulation side positive) -----------------------------------------------------------------
@@ -84,7 +84,7 @@ LEAVE_M = 60.0
 W_MAX = 0.7              # template share; the model keeps 0.3
 W_RATE = 1.0             # 1/s
 A_LIM = 3.0              # m/s^2 own accel limit (stock openpilot)
-# Roundabout cap (NAPRoundaboutCap20): while the template steers at <= 21 mph the lateral accel limit is 4.0 m/s^2 in
+# Roundabout cap (EVRoundaboutCap20): while the template steers at <= 21 mph the lateral accel limit is 4.0 m/s^2 in
 # openpilot, opendbc (CarControl.ringCapNAP) and panda (0x561 bit 0x04 + its own speed). 4.0 = 20 mph on a 20 m ring
 # centerline (8.94^2 / 20). The speed gate then uses the centerline (1/R), not his 1.15/R entry apex.
 A_CAP = 4.0
@@ -277,7 +277,7 @@ class TemplateInputs:
   right_blinker: bool = False
   lane_change: bool = False
   on_ring_hint: bool = False
-  assist_active: bool = False   # NAPRoundaboutAssist (legacy guide) owns the ring: never both
+  assist_active: bool = False   # EVRoundaboutAssist (legacy guide) owns the ring: never both
 
 
 class RoundaboutTemplate:
@@ -290,7 +290,7 @@ class RoundaboutTemplate:
     self.legs: list[tuple[float, float]] = []
     self.a_lim = float(a_lim)
     self.a_gate = float(a_gate)
-    self.cap = bool(cap)          # NAPRoundaboutCap20
+    self.cap = bool(cap)          # EVRoundaboutCap20
     self.v = 0.0
     self.hacc = 99.0
     self.hacc_reported: float | None = None

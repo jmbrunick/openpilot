@@ -79,22 +79,22 @@ def _planner_harness():
     def get(self, key, return_default=False):
       if key == "NAPFollowDistance":
         return 4
-      if key == "NAPMapSpeedMode":
+      if key == "EVMapSpeedMode":
         return self.map_mode
-      if key == "NAPMapSpeedOffsetMph":
+      if key == "EVMapSpeedOffsetMph":
         return -5
-      if key == "NAPMapSpeedLookahead":
+      if key == "EVMapSpeedLookahead":
         return self.lookahead
-      if key == "NAPMapSpeedAccel":
+      if key == "EVMapSpeedAccel":
         return self.accel
       raise AssertionError(key)
 
     def get_bool(self, key):
-      if key == "NAPAdaptiveAccel":
+      if key == "EVAdaptiveAccel":
         return True
-      if key == "NAPHypermile":
+      if key == "EVHypermile":
         return self.hypermile
-      if key == "NAPHypermileHillClimb":
+      if key == "EVHypermileHillClimb":
         return self.hill_climb
       raise AssertionError(key)
 
@@ -526,8 +526,8 @@ def test_settings_and_docs_wire_hill_climb():
   assert "hill climb" in mici
   assert "NAP_HYPERMILE_HILL_CLIMB" in mici
   assert "put_bool(NAP_HYPERMILE_HILL_CLIMB, True)" in content
-  assert "NAPHypermileHillClimb" in keys
-  assert 'BOOL, "1"' in next(ln for ln in keys.splitlines() if '"NAPHypermileHillClimb"' in ln)
+  assert "EVHypermileHillClimb" in keys
+  assert 'BOOL, "1"' in next(ln for ln in keys.splitlines() if '"EVHypermileHillClimb"' in ln)
   assert "apply_hill_climb" in planner
   assert "maps-elevation lookahead" in planner
   assert "orientationNED" in planner
@@ -536,7 +536,7 @@ def test_settings_and_docs_wire_hill_climb():
   hill = (root / "selfdrive/controls/lib/hill_climb.py").read_text()
   assert "TRACK_TAPER_MS" not in hill
   assert "_at_or_above_max" in hill
-  assert "NAPHypermileHillClimb" in content
+  assert "EVHypermileHillClimb" in content
   assert "Hill Climb" in docs
   assert "maps-elevation lookahead" in docs.lower() or "not included" in docs.lower()
   assert "IMU pitch" in docs or "IMU-pitch" in docs

@@ -133,11 +133,11 @@ class SelfdriveD:
     self.chestnut_loading = self.params.get_bool("ChestnutLoading")
     self.chestnut_active = self.params.get("ChestnutActive")
     openpilot_enabled = self.params.get_bool("OpenpilotEnabledToggle")
-    self.one_pedal_long = self.params.get_bool("NAPOnePedalLong")
-    self.nap_model_speed = self.params.get_bool("NAPModelSpeed")  # replaces the ExperimentalMode gate (Pre-AP blend alerts)
+    self.one_pedal_long = self.params.get_bool("EVOnePedalLong")
+    self.nap_model_speed = self.params.get_bool("EVModelSpeed")  # replaces the ExperimentalMode gate (Pre-AP blend alerts)
     self.obstacle_chime = True
     try:
-      self.obstacle_chime = bool(self.params.get_bool("NAPObstacleChime"))
+      self.obstacle_chime = bool(self.params.get_bool("EVObstacleChime"))
     except Exception:
       self.obstacle_chime = True
 
@@ -917,10 +917,10 @@ class SelfdriveD:
       self.is_metric = self.params.get_bool("IsMetric")
       self.is_ldw_enabled = self.params.get_bool("IsLdwEnabled")
       self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
-      self.one_pedal_long = self.params.get_bool("NAPOnePedalLong")
-      self.nap_model_speed = self.params.get_bool("NAPModelSpeed")
+      self.one_pedal_long = self.params.get_bool("EVOnePedalLong")
+      self.nap_model_speed = self.params.get_bool("EVModelSpeed")
       try:
-        self.obstacle_chime = bool(self.params.get_bool("NAPObstacleChime"))
+        self.obstacle_chime = bool(self.params.get_bool("EVObstacleChime"))
       except Exception:
         self.obstacle_chime = True
       personality = self.params.get("LongitudinalPersonality", return_default=True)

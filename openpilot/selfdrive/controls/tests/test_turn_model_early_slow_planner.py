@@ -1,4 +1,4 @@
-"""Planner wiring of NAPTurnModelEarlySlow (Pre-AP, with the NAPModelSpeed blend path).
+"""Planner wiring of EVTurnModelEarlySlow (Pre-AP, with the EVModelSpeed blend path).
 
 On a sharp low-speed turn the model's filtered braking may start the slowdown (nap/turn_model/early_slow.py).
 min() only; our curve ceiling stays the backstop; a lead, a gap lock, a roundabout, gas and long-off keep it off.

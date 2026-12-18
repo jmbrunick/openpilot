@@ -1,4 +1,4 @@
-"""NAP roundabout 20 mph cap (NAPRoundaboutCap20): 4.0 m/s^2 only while the template steers a ring at <= 21 mph."""
+"""NAP roundabout 20 mph cap (EVRoundaboutCap20): 4.0 m/s^2 only while the template steers a ring at <= 21 mph."""
 import importlib.util
 from pathlib import Path
 
@@ -116,7 +116,7 @@ def test_wiring():
   assert "encode_yield_flag(on_rb, under, ring_cap=ring_cap)" in card
   assert "ringCapNAP @19 :Bool" in (REPO.parent / "opendbc_repo/opendbc/car/car.capnp").read_text()  # @18 taken upstream
   assert "ringTemplateCap @84 :Bool" in (REPO / "cereal/log.capnp").read_text()
-  assert '{"NAPRoundaboutCap20", {PERSISTENT, BOOL, "1"}}' in (REPO / "common/nap_params_keys.h").read_text()
+  assert '{"EVRoundaboutCap20", {PERSISTENT, BOOL, "1"}}' in (REPO / "common/nap_params_keys.h").read_text()
   cc = (REPO.parent / "opendbc_repo/opendbc/car/tesla/carcontroller.py").read_text()
   assert "self.ring_cap.apply(" in cc
   h = (REPO.parent / "opendbc_repo/opendbc/safety/modes/tesla_preap_tx.h").read_text()

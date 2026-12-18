@@ -21,14 +21,6 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   RADAR_OFFSET_MAX,
   RADAR_OFFSET_MIN,
   RESTORE_EPAS_INSTRUCTIONS,
-  INSTALL_SPEED_SIGN_WEIGHTS_INSTRUCTIONS,
-  NAP_SIGN_AUTO_CONFIRM,
-  NAP_SIGN_OTHERS,
-  NAP_SPEED_LIMIT_OSM_FALLBACK,
-  NAP_SPEED_LIMIT_PREFER_OSM,
-  NAP_SPEED_SIGN_LOG,
-  NAP_TESLA_LIMIT_ENABLE,
-  NAP_TESLA_LIMIT_PRIMARY,
   apply_nap_factory_defaults,
   WIPER_SPEED_LABELS,
   WIPER_SPEED_VALUES,
@@ -36,10 +28,14 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   WIPER_SENSITIVITY_LABELS,
   WIPER_SENSITIVITY_VALUES,
 )
-from openpilot.selfdrive.ui.mici.layouts.settings.driving_mannerisms import DrivingMannerismsLayoutMici
-from openpilot.selfdrive.ui.mici.layouts.settings.map_speed import MapSpeedLimitLayoutMici
+from openpilot.selfdrive.ui.mici.layouts.settings.driving_mannerisms import (
+  AlertsDisplayLayoutMici,
+  SpeedFollowingLayoutMici,
+  SteeringLayoutMici,
+)
+from openpilot.selfdrive.ui.mici.layouts.settings.map_speed import SpeedLimitsSignsLayoutMici
+from openpilot.selfdrive.ev.settings_backup import save_ev_settings_backup
 # Button value is install_status_summary. weights_status_summary is the weights-only label.
-from openpilot.selfdrive.speedsignd.install import install_status_summary
 from openpilot.selfdrive.car.tesla.preap_body_controls import (
   NAP_HIGH_LOW_BEAM,
   NAP_WIPER_SENSITIVITY,
@@ -211,57 +207,43 @@ class NAPLayoutMici(NavScroller):
     self._params = Params()
     self._params.put_bool(NAPParamKeys.FORCE_PRE_AP, True)
 
-    # set_enabled accepts bool | Callable[[], bool]. Pass methods directly
-    # (e.g. ui_state.is_offroad), NOT lambdas-wrapping-methods. The form
-    # `lambda: ui_state.is_offroad` returns the bound method object —
-    # always truthy — and silently leaves destructive actions clickable
-    # while onroad.
+    def on_save(_checked=None):
+      save_ev_settings_backup(self._params)
 
-    # Force Offroad / Vision Check / cone line log live in the nap triple-tap overlay.
+    # ── Driving submenus ─────────────────────────────
+    self._speed_following_page = SpeedFollowingLayoutMici()
+    speed_following_btn = BigButton("speed & following", "open")
+    speed_following_btn.set_click_callback(lambda: gui_app.push_widget(self._speed_following_page))
 
-    # ── Longitudinal control ─────────────────────────
+    self._steering_page = SteeringLayoutMici()
+    steering_btn = BigButton("steering", "open")
+    steering_btn.set_click_callback(lambda: gui_app.push_widget(self._steering_page))
+
+    self._alerts_display_page = AlertsDisplayLayoutMici()
+    alerts_display_btn = BigButton("alerts & display", "open")
+    alerts_display_btn.set_click_callback(lambda: gui_app.push_widget(self._alerts_display_page))
+
+    # ── Speed Limits & Signs ─────────────────────────
+    self._speed_limits_page = SpeedLimitsSignsLayoutMici()
+    speed_limits_btn = BigButton("speed limits & signs", "open")
+    speed_limits_btn.set_click_callback(lambda: gui_app.push_widget(self._speed_limits_page))
+
+    # ── Hardware & Car Setup ─────────────────────────
+    def on_pedal_toggle(checked):
+      save_ev_settings_backup(self._params)
+      _reboot_on_toggle(checked)
+
     pedal_enabled = BigParamControl("pedal interceptor", NAPParamKeys.PEDAL_ENABLED,
-                                     toggle_callback=_reboot_on_toggle)
+                                    toggle_callback=on_pedal_toggle)
     pedal_enabled.set_enabled(ui_state.is_offroad)
 
-    self._driving_mannerisms_page = DrivingMannerismsLayoutMici()
-    driving_mannerisms_btn = BigButton("driving mannerisms", "open")
-    driving_mannerisms_btn.set_click_callback(lambda: gui_app.push_widget(self._driving_mannerisms_page))
-
-    self._map_speed_page = MapSpeedLimitLayoutMici()
-    map_speed_btn = BigButton("map speed limit", "open")
-    map_speed_btn.set_click_callback(lambda: gui_app.push_widget(self._map_speed_page))
-
-    speed_sign_log = BigParamControl("speed sign logger", NAP_SPEED_SIGN_LOG)
-    sign_others = BigParamControl("other signs (display only)", NAP_SIGN_OTHERS)
-    tesla_limit_first = BigParamControl("tesla map limit first", NAP_TESLA_LIMIT_PRIMARY)
-    prefer_osm = BigParamControl("speed limit source: osm", NAP_SPEED_LIMIT_PREFER_OSM)
-    prefer_osm.set_value("Off — Tesla first; On — OSM instead")
-    osm_fallback = BigParamControl("osm when maps differ > 20", NAP_SPEED_LIMIT_OSM_FALLBACK)
-    osm_fallback.set_value("On — OSM if Tesla and OSM differ by > 20 mph")
-    tesla_limit = BigParamControl("tesla map limit", NAP_TESLA_LIMIT_ENABLE)
-    sign_auto_confirm = BigParamControl("auto-confirm signs", NAP_SIGN_AUTO_CONFIRM)
-
-    self._weights_status = BigButton("speed sign weights", install_status_summary())
-    install_weights_btn = BigButton("install weights", "start")
-    install_weights_btn.set_click_callback(
-      lambda: launch_script("Install weights", INSTALL_SPEED_SIGN_WEIGHTS_INSTRUCTIONS,
-                            "scripts.nap.install_speed_sign_weights",
-                            ))
-    install_weights_btn.set_enabled(ui_state.is_offroad)
-
-    # ── Pedal hardware ───────────────────────────────
-    # default_value=2 matches NAPPedalCanBus declared default in params_keys.h
-    # and the runtime fallback ("any nonzero is bus 2"). If the param is set
-    # to an out-of-range value (1, etc.), the widget rewrites it to 2 rather
-    # than render bus 0 while the runtime acts as bus 2.
     pedal_can_bus = BigMultiValueParamToggle(
       "pedal can bus",
       NAPParamKeys.PEDAL_CAN_BUS,
       values=PEDAL_CAN_BUS_VALUES,
       labels=["bus 0", "bus 2"],
       default_value=2,
-      toggle_callback=_reboot_on_toggle,
+      toggle_callback=on_pedal_toggle,
     )
     pedal_can_bus.set_enabled(ui_state.is_offroad)
 
@@ -270,29 +252,26 @@ class NAPLayoutMici(NavScroller):
       "calibrated" if self._params.get_bool(NAPParamKeys.PEDAL_CALIB_DONE) else "not calibrated",
     )
 
-    # Offroad-gate the menu tap on all action buttons. Stationary scripts
-    # still need ignition on at Start press, but the user's path is
-    # "tap offroad → open runner → turn car on → press Start." Gating
-    # the menu tap on offroad just means the user can't open the runner
-    # while actively driving; the script's own preconditions handle the
-    # ignition-on state at Start.
     calibrate_pedal_btn = BigButton("calibrate pedal", "start")
     calibrate_pedal_btn.set_click_callback(
       lambda: launch_script("Pedal Calibration", CALIBRATE_PEDAL_INSTRUCTIONS,
-                            "scripts.nap.calibrate_pedal",
-                            ))
+                            "scripts.nap.calibrate_pedal"))
     calibrate_pedal_btn.set_enabled(ui_state.is_offroad)
 
     radar_settings_btn = BigButton("radar settings", "open")
     radar_settings_btn.set_click_callback(lambda: gui_app.push_widget(RadarSettingsLayoutMici()))
 
-    # ── iBooster (locked off) ────────────────────────
+    force_pre_ap = BigParamControl("force pre-ap mode", NAPParamKeys.FORCE_PRE_AP)
+    force_pre_ap.set_enabled(False)
+
+    # ── Car ──────────────────────────────────────────
     wiper_control = BigMultiValueParamToggle(
       "wiper control",
       NAP_WIPER_SPEED,
       values=WIPER_SPEED_VALUES,
       labels=WIPER_SPEED_LABELS,
       default_value=0,
+      toggle_callback=on_save,
     )
 
     wiper_sensitivity = BigMultiValueParamToggle(
@@ -301,6 +280,7 @@ class NAPLayoutMici(NavScroller):
       values=WIPER_SENSITIVITY_VALUES,
       labels=WIPER_SENSITIVITY_LABELS,
       default_value=WIPER_SENSITIVITY_DEFAULT,
+      toggle_callback=on_save,
     )
 
     high_low_beam = BigMultiValueParamToggle(
@@ -309,21 +289,14 @@ class NAPLayoutMici(NavScroller):
       values=HIGH_LOW_BEAM_VALUES,
       labels=HIGH_LOW_BEAM_LABELS,
       default_value=0,
+      toggle_callback=on_save,
     )
-
-    ibooster_enabled = BigParamControl("ibooster enabled", NAPParamKeys.IBOOSTER_ENABLED)
-    ibooster_enabled.set_enabled(False)
-
-    # ── Advanced (locked on) ─────────────────────────
-    force_pre_ap = BigParamControl("force pre-ap mode", NAPParamKeys.FORCE_PRE_AP)
-    force_pre_ap.set_enabled(False)
 
     # ── Actions ──────────────────────────────────────
     backup_epas_btn = BigButton("backup epas", "extract")
     backup_epas_btn.set_click_callback(
       lambda: launch_script("Backup EPAS Firmware", BACKUP_EPAS_INSTRUCTIONS,
-                            "scripts.nap.extract_epas",
-                            ))
+                            "scripts.nap.extract_epas"))
     backup_epas_btn.set_enabled(ui_state.is_offroad)
 
     flash_epas_btn = BigButton("flash epas", "flash")
@@ -352,33 +325,24 @@ class NAPLayoutMici(NavScroller):
     self._pedal_enabled = pedal_enabled
     self._pedal_calib_status = pedal_calib_status
     self._live_controls = (
-      speed_sign_log, sign_others, tesla_limit_first, prefer_osm, osm_fallback,
-      tesla_limit, sign_auto_confirm, pedal_enabled, pedal_can_bus,
-      wiper_control, wiper_sensitivity, high_low_beam, ibooster_enabled, force_pre_ap,
+      pedal_enabled, pedal_can_bus,
+      wiper_control, wiper_sensitivity, high_low_beam, force_pre_ap,
     )
 
     self._scroller.add_widgets([
-      speed_sign_log,
-      sign_others,
-      tesla_limit_first,
-      prefer_osm,
-      osm_fallback,
-      tesla_limit,
-      sign_auto_confirm,
-      self._weights_status,
-      install_weights_btn,
+      speed_following_btn,
+      steering_btn,
+      alerts_display_btn,
+      speed_limits_btn,
       pedal_enabled,
-      driving_mannerisms_btn,
-      map_speed_btn,
       pedal_can_bus,
       pedal_calib_status,
       calibrate_pedal_btn,
       radar_settings_btn,
+      force_pre_ap,
       wiper_control,
       wiper_sensitivity,
       high_low_beam,
-      ibooster_enabled,
-      force_pre_ap,
       backup_epas_btn,
       flash_epas_btn,
       restore_epas_btn,
@@ -390,6 +354,7 @@ class NAPLayoutMici(NavScroller):
     def confirm():
       self._params.put_bool(NAPParamKeys.PEDAL_ENABLED, False)
       self._params.put_bool(NAPParamKeys.PEDAL_CALIB_DONE, False)
+      save_ev_settings_backup(self._params)
       self._pedal_enabled.refresh()
       self._pedal_calib_status.set_value(self._pedal_calib_text())
 
@@ -408,16 +373,14 @@ class NAPLayoutMici(NavScroller):
 
     icon = gui_app.texture("icons_mici/buttons/button_circle_red.png", 180, 180)
     gui_app.push_widget(BigConfirmationDialog(
-      "slide to\nreset nap", icon, confirm, red=True,
+      "slide to\nreset ev", icon, confirm, red=True,
     ))
 
   def _refresh_live(self) -> None:
     for control in self._live_controls:
       control.refresh()
     self._pedal_calib_status.set_value(self._pedal_calib_text())
-    self._weights_status.set_value(install_status_summary())
 
   def show_event(self):
     super().show_event()
     self._refresh_live()
-

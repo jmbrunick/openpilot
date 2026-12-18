@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import math
 
-PARAM_ENABLED = "NAPLaneCenterTrim"  # BOOL, default On
+PARAM_ENABLED = "EVLaneCenterTrim"  # BOOL, default On
 OFFROAD_ALERT = "Offroad_LaneCenterTrim"
 
 MIN_SPEED = 15.0

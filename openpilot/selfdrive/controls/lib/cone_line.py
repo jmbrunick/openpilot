@@ -25,7 +25,7 @@ Frames (this is the bug the Oct 7 posts exposed):
                       y / curvature to lat. Those are different frames.
   wouldLimit          path shift, +right, that would open ~1 m of clearance
   wouldSteer          Oct 13 in-lane cone shift, +right, cap 1.0 m, ramped
-                      0.2 m/s. controlsd applies it (NAPConeLineHold) when
+                      0.2 m/s. controlsd applies it (EVConeLineHold) when
                       the driver is not holding his own line.
 
 Thresholds:
@@ -82,7 +82,7 @@ CONFIRM_S = 1.0
 DROP_S = 2.0
 CONFIRM_GAP_S = 0.25
 CLEARANCE_M = 1.0
-# Oct 13 cone shift (steers through controlsd, NAPConeLineHold toggle).
+# Oct 13 cone shift (steers through controlsd, EVConeLineHold toggle).
 # Pass E: Justin held ~1.0 m away with the drums ~2.2 m from path centre.
 SHIFT_TRIGGER_M = 2.6     # line within this of the path centre
 SHIFT_INSIDE_M = 1.2      # closer than this is our own footprint (overpass, queue)

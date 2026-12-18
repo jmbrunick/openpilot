@@ -135,7 +135,7 @@ def test_hidden_toggles_removed_from_normal_lists():
   assert "Hill Climb" in tici_dm
   assert "Hypermile" in tici_dm
   assert "Acceleration" in tici_dm
-  assert "NAPMapSpeedAccel" in tici_dm
+  assert "EVMapSpeedAccel" in tici_dm
   assert "hill climb" in mici_dm
   assert '"acceleration"' in mici_dm
-  assert "NAPMapSpeedAccel" in mici_dm
+  assert "EVMapSpeedAccel" in mici_dm

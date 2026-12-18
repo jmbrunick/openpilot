@@ -1,4 +1,4 @@
-"""Roundabout Steering Assist (NAPRoundaboutAssist, Pre-AP, default Off).
+"""Roundabout Steering Assist (EVRoundaboutAssist, Pre-AP, default Off).
 
 Sep 30: once latched the assist follows the map's lane circle (no blend), capped at 1.15x the model, 2.2 m/s², slew 0.035; released only by a
 held same-side stalk / steering pull / override (no map-only exit); ALC tips are suppressed while latched. R126 / R128 (Sep 28) and
@@ -438,7 +438,7 @@ def test_circle_follow_sign_convention():
 
 def test_params_and_menu_wiring():
   keys = params_keys_text(ROOT)
-  assert '{"NAPRoundaboutAssist", {PERSISTENT, BOOL, "0"}}' in keys
+  assert '{"EVRoundaboutAssist", {PERSISTENT, BOOL, "0"}}' in keys
   assert '{"NAPRoundaboutRing", {CLEAR_ON_MANAGER_START, JSON}}' in keys
   from openpilot.selfdrive.ui.layouts.settings import nap_lateral
   assert nap_lateral.NAP_ROUNDABOUT_ASSIST == RG.PARAM_ROUNDABOUT_ASSIST
@@ -457,7 +457,7 @@ def test_controlsd_applies_assist_before_legacy_bias_and_pins_nothing_else():
   assert i_assist < i_bias < i_handoff
   assert "model_or_plan_curvature = float(model_or_plan_curvature) + (0.0 if self.rb_assist.active else rb_bias)" in src
   # Assist output flows through the unchanged handoff + clip_curvature path.
-  # (NAPRoundaboutCap20 adds one optional accel arg that is the stock value unless the ring template is active)
+  # (EVRoundaboutCap20 adds one optional accel arg that is the stock value unless the ring template is active)
   pin = ("clip_curvature(\n        CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll,\n" +
          "        self.rb_template.max_lat_accel_no_roll(MAX_LATERAL_ACCEL_NO_ROLL))")
   assert pin in src

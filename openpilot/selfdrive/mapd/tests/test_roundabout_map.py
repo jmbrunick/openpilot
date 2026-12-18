@@ -300,7 +300,7 @@ def _run_mapd(monkeypatch, db_path, fixes):
 
   class _Params:
     def get(self, key, *_a, **_k):
-      return db_path if key == "NAPMapSpeedDbPath" else None
+      return db_path if key == "EVMapSpeedDbPath" else None
 
     def put(self, *_a, **_k):
       pass
@@ -490,12 +490,12 @@ def test_card_no_ring_hint_is_identical_with_or_without_ring_fields():
 
 
 def test_card_and_mapd_never_read_the_assist_toggle():
-  """The slow-down is independent of NAPRoundaboutAssist (only the steering assist reads it)."""
+  """The slow-down is independent of EVRoundaboutAssist (only the steering assist reads it)."""
   import inspect
   from openpilot.selfdrive.car import card
   from openpilot.selfdrive.mapd import mapd
   for mod in (card, mapd):
-    assert "NAPRoundaboutAssist" not in inspect.getsource(mod)
+    assert "EVRoundaboutAssist" not in inspect.getsource(mod)
 
 
 def _leave_ring(md):

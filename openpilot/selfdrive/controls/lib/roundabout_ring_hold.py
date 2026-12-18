@@ -1,4 +1,4 @@
-"""Ring hold for the Roundabout Steering Assist (Pre-AP, NAPRoundaboutAssist, default Off).
+"""Ring hold for the Roundabout Steering Assist (Pre-AP, EVRoundaboutAssist, default Off).
 
 Oct 1 pm (0000013c, 9819620): the model's curvature fell to ~0 at the ring edge (it follows the exit branch, not the ring) and the
 latched cap (1.15x the LIVE model) pinned the assist to it; steeringPressed flicker zeroed the weight 45% of the time. Pure functions

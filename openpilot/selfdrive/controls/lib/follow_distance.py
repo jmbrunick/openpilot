@@ -1,6 +1,6 @@
 """City vs highway Follow Distance (Mannerisms 1–7 setpoints).
 
-Two params: NAPFollowDistanceCity and NAPFollowDistanceHwy. Migrates
+Two params: EVFollowDistanceCity and EVFollowDistanceHwy. Migrates
 from the single NAPFollowDistance slider. Available whenever Mannerisms
 FD is used — not gated on Hypermile.
 
@@ -32,9 +32,9 @@ from openpilot.selfdrive.controls.lib.lead_approach import (
 )
 
 PARAM_FOLLOW = "NAPFollowDistance"
-PARAM_FOLLOW_CITY = "NAPFollowDistanceCity"
-PARAM_FOLLOW_HWY = "NAPFollowDistanceHwy"
-PARAM_FOLLOW_MIGRATED = "NAPFollowDistanceSplitMigrated"
+PARAM_FOLLOW_CITY = "EVFollowDistanceCity"
+PARAM_FOLLOW_HWY = "EVFollowDistanceHwy"
+PARAM_FOLLOW_MIGRATED = "EVFollowDistanceSplitMigrated"
 
 FOLLOW_MIN = 1
 FOLLOW_MAX = 7

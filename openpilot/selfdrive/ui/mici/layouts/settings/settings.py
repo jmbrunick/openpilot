@@ -49,7 +49,7 @@ class SettingsLayout(NavScroller):
     firehose_btn.set_click_callback(lambda: gui_app.push_widget(firehose_panel))
 
     self._nap_panel = NAPLayoutMici()
-    nap_btn = SettingsBigButton("nap", "", gui_app.texture("icons_mici/settings/comma_icon.png", 33, 60))
+    nap_btn = SettingsBigButton("ev", "", gui_app.texture("icons_mici/settings/comma_icon.png", 33, 60))
     nap_btn.set_click_callback(self._on_nap_clicked)
     self._nap_triple_tap = TripleTapDetector()
     self._nap_open_at: float | None = None

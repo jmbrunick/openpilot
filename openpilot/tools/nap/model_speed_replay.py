@@ -9,7 +9,7 @@ and stop nodes along his tracks.
 
 The REAL module runs at 20 Hz (model inputs held between 2 Hz samples). NAP's
 own lead-free command is the planner's real map-limit tracking
-(``map_track_decel_ms2`` / ``map_track_accel_ms2`` at NAPMapSpeedAccel 1).
+(``map_track_decel_ms2`` / ``map_track_accel_ms2`` at EVMapSpeedAccel 1).
 A lead, a pedal, a disengagement or an invalid limit hands the simulated speed
 back to the actual speed (lead follow keeps precedence).
 
@@ -40,7 +40,7 @@ from openpilot.selfdrive.mapd.constants import LOOKAHEAD_NORMAL, map_accel_a_ms2
 from openpilot.selfdrive.mapd.map_speed_policy import map_track_accel_ms2, map_track_decel_ms2
 import itertools
 
-A_CLIMB = map_accel_a_ms2(LOOKAHEAD_NORMAL, 1)  # NAPMapSpeedAccel = 1
+A_CLIMB = map_accel_a_ms2(LOOKAHEAD_NORMAL, 1)  # EVMapSpeedAccel = 1
 A_BRAKE = map_brake_a_ms2(LOOKAHEAD_NORMAL)
 
 MPH = 2.23694

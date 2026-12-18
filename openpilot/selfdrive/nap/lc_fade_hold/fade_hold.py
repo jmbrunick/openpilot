@@ -4,7 +4,7 @@ from __future__ import annotations
 from openpilot.selfdrive.controls.lib.lane_change_nudge import SOFT_YIELD_TRIGGER_NM
 from openpilot.selfdrive.controls.lib.lane_change_target import LEFT, LINE_MATCH_GATE_M
 
-PARAM_ENABLED = "NAPLaneChangeFadeHold"  # BOOL, default On
+PARAM_ENABLED = "EVLaneChangeFadeHold"  # BOOL, default On
 
 # Moved this far toward the target (m) since the lock before a fade is held.
 # Dec 5 6:30 PM: 1.14 m at +3 s; Dec 8 6:45 AM: 1.15 m at +3 s.

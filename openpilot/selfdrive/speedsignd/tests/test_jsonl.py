@@ -135,7 +135,7 @@ def test_process_config_wires_default_off_gate():
   cfg = Path(__file__).resolve().parents[3] / "system" / "manager" / "process_config.py"
   text = cfg.read_text(encoding="utf-8")
   assert "speedsignd" in text
-  assert "NAPSpeedSignLog" in text
+  assert "EVSpeedSignLog" in text
   assert "selfdrive.speedsignd.speedsignd" in text
 
 
@@ -144,7 +144,7 @@ def test_settings_and_docs_cover_enable_and_log_path():
   nap = (root / "selfdrive" / "ui" / "layouts" / "settings" / "nap.py").read_text(encoding="utf-8")
   docs = (root.parent / "docs-nap" / "speed-sign-log.md").read_text(encoding="utf-8")
   assert "Speed Sign Logger" in nap
-  assert "NAPSpeedSignLog" in nap or "NAP_SPEED_SIGN_LOG" in nap
+  assert "EVSpeedSignLog" in nap or "NAP_SPEED_SIGN_LOG" in nap
   # Logger sits at the top of NAP (before Force Offroad / Longitudinal).
   assert nap.find("Speed Sign Logger") < nap.find("Force Offroad")
   assert nap.find("Speed Sign Logger") < nap.find("Longitudinal Control")
@@ -160,7 +160,7 @@ def test_settings_and_docs_cover_enable_and_log_path():
   assert "WAIT" in content or "disengaged" in content.lower()
   assert "Force Offroad" in content  # weights install, not the detect gate
   assert "/data/media/0/nap/speed_signs.jsonl" in docs
-  assert "NAPSpeedSignLog" in docs
+  assert "EVSpeedSignLog" in docs
   assert "speed_sign.onnx" in docs
   assert "install_speed_sign_weights" in docs
   assert "export_speed_sign_onnx" in docs
@@ -190,7 +190,7 @@ def test_settings_and_docs_cover_enable_and_log_path():
 
 def test_params_key_default_is_off():
   text = params_keys_text(Path(__file__).resolve().parents[3])
-  assert "NAPSpeedSignLog" in text
+  assert "EVSpeedSignLog" in text
   # Explicit 0, or BOOL with no default (get_bool → false). Either is default-off.
-  assert '{"NAPSpeedSignLog", {PERSISTENT, BOOL, "0"}}' in text or \
-         '{"NAPSpeedSignLog", {PERSISTENT, BOOL}}' in text
+  assert '{"EVSpeedSignLog", {PERSISTENT, BOOL, "0"}}' in text or \
+         '{"EVSpeedSignLog", {PERSISTENT, BOOL}}' in text

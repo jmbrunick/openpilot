@@ -22,8 +22,8 @@ def missing_required_processes(processes: Iterable[Any], optional_names: set[str
 def nap_dash_enabled(started: bool, params: Any, CP: Any) -> bool:
   """Companion Dash. Default on. Missing/corrupt param must not disable or block engage."""
   try:
-    if params is None or params.get("NAPDashEnabled") is None:
+    if params is None or params.get("EVDashEnabled") is None:
       return True
-    return bool(params.get_bool("NAPDashEnabled"))
+    return bool(params.get_bool("EVDashEnabled"))
   except Exception:
     return True
