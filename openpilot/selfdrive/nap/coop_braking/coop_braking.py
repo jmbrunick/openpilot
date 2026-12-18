@@ -64,6 +64,8 @@ class CoopBrake:
     self.decel_time_ms = None
     self.exit_chime = False
     self.launch = False  # this pause was armed by a stalk engage at a stop
+    self.red_hold = False  # from-stop release held back because a red light is ahead
+    self.sign_hold = False  # from-stop release held back because a stop sign is ahead (SET only)
 
   # --- slowing window -------------------------------------------------
   def note_slowing(self, now_ms: float, *, long_on: bool, brake: bool, gas: bool,
@@ -173,6 +175,86 @@ def note_command(CC) -> None:
     _cmd["accel"] = None
 
 
+STOPLIGHT_STALE_S = 2.5  # same as the HUD chip: stoplightd not running / quiet
+_stoplight = {"seen": False, "enabled": False, "gated": False, "red": False, "green": False, "t": 0.0}
+_stoplight_sock = None
+
+
+def poll_stoplight() -> None:
+  """card, once per step: read the newest stoplightNAP (stoplightd, ~4 Hz while stopped).
+
+  Its own conflated socket, opened on first use, so card's SubMaster is unchanged.
+  """
+  global _stoplight_sock
+  try:
+    import openpilot.cereal.messaging as messaging
+    if _stoplight_sock is None:
+      _stoplight_sock = messaging.sub_sock("stoplightNAP", conflate=True)
+    msg = messaging.recv_one_or_none(_stoplight_sock)
+    _poll_stop_signs()
+    if msg is not None:
+      sl = msg.stoplightNAP
+      _stoplight.update(seen=True, enabled=bool(sl.enabled), gated=bool(sl.gated),
+                        red=bool(sl.redLight), green=bool(sl.green), t=time.monotonic())
+  except Exception:
+    pass
+
+
+def _stoplight_live() -> bool:
+  return (bool(_stoplight["seen"]) and bool(_stoplight["enabled"]) and bool(_stoplight["gated"])
+          and time.monotonic() - float(_stoplight["t"]) <= STOPLIGHT_STALE_S)
+
+
+def red_light_ahead() -> bool:
+  """Confirmed red ahead at this stop. Unknown / stale / detector off = False."""
+  return _stoplight_live() and bool(_stoplight["red"]) and not bool(_stoplight["green"])
+
+
+STOP_MAP_STALE_S = 1.5  # stopmapd publishes at ~5 Hz
+STOP_SIGN_NEAR_M = 25.0  # a mapped stop line this close while stopped = stopped at that stop sign
+STOP_VERIFY_STALE_S = 1.5
+_stopmap = {"seen": False, "active": False, "dist": -1.0, "t": 0.0}
+_stopmap_sock = None
+_stopverify = {"seen": False, "active": False, "sign": False, "t": 0.0}
+_stopverify_sock = None
+
+
+def _poll_stop_signs() -> None:
+  global _stopmap_sock, _stopverify_sock
+  try:
+    import openpilot.cereal.messaging as messaging
+    if _stopmap_sock is None:
+      _stopmap_sock = messaging.sub_sock("stopMapNAP", conflate=True)
+      _stopverify_sock = messaging.sub_sock("stopVerifyNAP", conflate=True)
+    msg = messaging.recv_one_or_none(_stopmap_sock)
+    if msg is not None:
+      m = msg.stopMapNAP
+      _stopmap.update(seen=True, active=bool(m.active), dist=float(m.distM), t=time.monotonic())
+    msg = messaging.recv_one_or_none(_stopverify_sock)
+    if msg is not None:
+      v = msg.stopVerifyNAP
+      _stopverify.update(seen=True, active=bool(v.active), sign=bool(v.stopSign), t=time.monotonic())
+  except Exception:
+    pass
+
+
+def stop_sign_ahead() -> bool:
+  """A stop sign at this stop: stopmapd's mapped stop line within STOP_SIGN_NEAR_M,
+  or stopverifyd's confirmed camera stop sign. Unknown / stale = False."""
+  now = time.monotonic()
+  mapped = (bool(_stopmap["seen"]) and bool(_stopmap["active"])
+            and 0.0 <= float(_stopmap["dist"]) <= STOP_SIGN_NEAR_M
+            and now - float(_stopmap["t"]) <= STOP_MAP_STALE_S)
+  camera = (bool(_stopverify["seen"]) and bool(_stopverify["active"]) and bool(_stopverify["sign"])
+            and now - float(_stopverify["t"]) <= STOP_VERIFY_STALE_S)
+  return mapped or camera
+
+
+def green_after_red() -> bool:
+  """stoplightd saw the red turn green at this stop."""
+  return _stoplight_live() and bool(_stoplight["green"])
+
+
 class ExitChimeDetector:
   """selfdrived side: rising edge of the genericToggle pulse from card."""
 
@@ -271,6 +353,8 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
 
   if not self.cruiseEnabled:
     coop.end_pause()
+    coop.red_hold = False
+    coop.sign_hold = False
     coop.prev_time_ms = now_ms
     return result
 
@@ -296,7 +380,29 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
         held = getattr(self, "_nap_held_max_kph", None)
         set_kph = float(held) if held else 0.0
       outcome = coop.released(now_ms, v_ego, set_kph, turn_signal)
-      if outcome == "exit":
+      from_stop = outcome != "exit" and v_ego < MOVING_SPEED
+      sign_hold = from_stop and stop_sign_ahead()
+      red_hold = from_stop and not sign_hold and red_light_ahead()
+      if sign_hold:
+        # Stopped at a stop sign: stay steering-only with the set speed kept.
+        # A stop sign never "turns green", so only the driver goes (stalk SET).
+        coop.sign_hold = True
+        if outcome == "turn_cap_resume":
+          _set_speed(self, turn_launch_kph(speed_units))
+        elif set_kph > 0.0:
+          _set_speed(self, set_kph)
+        self._nap_long_resume_pending = True
+      elif red_hold:
+        # Stopped at a red light: stay steering-only, keep the set speed so one
+        # stalk SET goes. Pulls away by itself only once the detector sees the
+        # red turn green at this stop.
+        coop.red_hold = True
+        if outcome == "turn_cap_resume":
+          _set_speed(self, turn_launch_kph(speed_units))
+        elif set_kph > 0.0:
+          _set_speed(self, set_kph)
+        self._nap_long_resume_pending = True
+      elif outcome == "exit":
         self._nap_held_max_kph = None
         self._nap_long_resume_pending = False
         self.pedal_speed_kph = 0.0
@@ -305,6 +411,25 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
           and not bool(getattr(self, "_one_pedal_pause_latched", False)):
         if outcome == "turn_cap_resume":
           set_kph = turn_launch_kph(speed_units)
+        _set_speed(self, set_kph)
+        _resume_long(self)
+  elif coop.sign_hold:
+    if (set_edge or self.enableLongControl or not self.enableJustCC or brake
+        or not enabled or v_ego >= MOVING_SPEED):
+      coop.sign_hold = False  # SET (driver decides), brake again, rolled, or session changed
+  elif coop.red_hold:
+    if (set_edge or self.enableLongControl or not self.enableJustCC or brake
+        or not enabled):
+      coop.red_hold = False  # SET (driver decides), brake again, or session changed
+    elif (v_ego < MOVING_SPEED and green_after_red() and pedal_long_allowed
+          and not bool(getattr(self, "pedal_unavailable", False))
+          and not bool(getattr(self, "_one_pedal_pause_latched", False))):
+      set_kph = float(getattr(self, "pedal_speed_kph", 0.0) or 0.0)
+      held = getattr(self, "_nap_held_max_kph", None)
+      if set_kph <= 0.0 and held:
+        set_kph = float(held)
+      if set_kph > 0.0:
+        coop.red_hold = False
         _set_speed(self, set_kph)
         _resume_long(self)
   elif was_long and not self.enableLongControl and brake and self.cruiseEnabled and self.enableJustCC:

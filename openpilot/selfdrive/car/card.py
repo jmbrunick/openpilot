@@ -986,8 +986,9 @@ class Car:
 
     if getattr(self, "_tesla_preap", False):
       # NAP co-op braking: the commanded accel decides the 1.5 s slowing window.
-      from openpilot.selfdrive.nap.coop_braking.coop_braking import note_command
+      from openpilot.selfdrive.nap.coop_braking.coop_braking import note_command, poll_stoplight
       note_command(self.sm['carControl'])
+      poll_stoplight()  # red light ahead holds a from-stop co-op release
 
     self.initialized_prev = initialized
     self.CS_prev = CS
