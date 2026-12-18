@@ -167,6 +167,9 @@
     // handsOnLevel >= 1; blend after ~80 ms hands-off. Hard brake during
     // yield fully cancels. Settings can turn Off.
     {"EVDriverLatHandoff", {PERSISTENT, BOOL, "1"}},
+    // Settings -> EV -> Steering -> Handoff Style. 0 = Release (push to take,
+    // release to give back), 1 = Blend (torque blend + mirrored return). Default Blend.
+    {"EVLatHandoffMode", {PERSISTENT, INT, "1"}},
     // Low-visibility lateral back-off. Default On. When lane/road-edge
     // confidence collapses with a wide path, or road-camera exposure
     // collapses (sooner if the sun is low and ahead), lateral eases

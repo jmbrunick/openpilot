@@ -140,6 +140,7 @@ BACKED_UP_OPENPILOT_KEYS: tuple[str, ...] = (
 # Settings introduced on EV* keys directly (no NAP* predecessor).
 EV_ONLY_KEYS: tuple[str, ...] = (
   "EVCoopBraking",
+  "EVLatHandoffMode",
 )
 
 ALL_BACKED_UP_KEYS: tuple[str, ...] = (
@@ -195,6 +196,7 @@ _INT_KEYS = frozenset({
   "EVMapSpeedMode", "EVMapSpeedOffsetMph", "EVMapSpeedLookahead",
   "EVSpeedSignAutoConfirmWindowMph",
   "EVWiperSpeed", "EVWiperSensitivity", "EVHighLowBeam", "EVQuietChimesLevel",
+  "EVLatHandoffMode",
   # Shared hardware ints
   "NAPPedalCanBus", "NAPPedalProfile", "NAPRadarEpasType", "NAPRadarPosition",
   # Stock openpilot ints

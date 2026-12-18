@@ -36,6 +36,10 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   NAP_MODEL_SPEED,
   MODEL_SPEED_DESCRIPTION,
   NAP_DRIVER_LAT_HANDOFF,
+  EV_LAT_HANDOFF_MODE,
+  LAT_HANDOFF_MODE_DEFAULT,
+  LAT_HANDOFF_MODE_LABELS,
+  LAT_HANDOFF_MODE_DESCRIPTION,
   NAP_LOW_VIS_BACKOFF,
   NAP_HYPERMILE,
   NAP_HYPERMILE_HILL_CLIMB,
@@ -285,6 +289,16 @@ class SteeringLayout(Widget):
     )
     self._all_items.append(self._lat_handoff)
 
+    self._lat_handoff_mode = multiple_button_item(
+      "Handoff Style",
+      LAT_HANDOFF_MODE_DESCRIPTION,
+      buttons=LAT_HANDOFF_MODE_LABELS,
+      button_width=150,
+      selected_index=self._lat_handoff_mode_index(),
+      callback=self._on_lat_handoff_mode,
+    )
+    self._all_items.append(self._lat_handoff_mode)
+
     self._low_vis = toggle_item(
       "Low Visibility Back-off",
       description=LOW_VIS_BACKOFF_DESCRIPTION,
@@ -329,6 +343,19 @@ class SteeringLayout(Widget):
     self._params.put_bool(NAP_DRIVER_LAT_HANDOFF, state)
     save_ev_settings_backup(self._params)
 
+  def _lat_handoff_mode_index(self) -> int:
+    try:
+      mode = int(self._params.get(EV_LAT_HANDOFF_MODE, return_default=True))
+    except (TypeError, ValueError):
+      return LAT_HANDOFF_MODE_DEFAULT
+    if 0 <= mode < len(LAT_HANDOFF_MODE_LABELS):
+      return mode
+    return LAT_HANDOFF_MODE_DEFAULT
+
+  def _on_lat_handoff_mode(self, index: int):
+    self._params.put(EV_LAT_HANDOFF_MODE, int(index))
+    save_ev_settings_backup(self._params)
+
   def _on_low_vis(self, state):
     self._params.put_bool(NAP_LOW_VIS_BACKOFF, state)
     save_ev_settings_backup(self._params)
@@ -351,6 +378,7 @@ class SteeringLayout(Widget):
 
   def refresh(self):
     self._lat_handoff.action_item.set_state(self._params.get_bool(NAP_DRIVER_LAT_HANDOFF))
+    self._lat_handoff_mode.action_item.set_selected_button(self._lat_handoff_mode_index())
     self._low_vis.action_item.set_state(self._params.get_bool(NAP_LOW_VIS_BACKOFF))
     self._cone_hold.action_item.set_state(self._params.get_bool(NAP_CONE_LINE_HOLD))
     self._rb_assist.action_item.set_state(self._params.get_bool(NAP_ROUNDABOUT_ASSIST))

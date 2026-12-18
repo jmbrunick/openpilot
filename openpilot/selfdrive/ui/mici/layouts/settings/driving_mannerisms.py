@@ -24,6 +24,9 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   NAP_SCREEN_MUTING,
   NAP_MODEL_SPEED,
   NAP_DRIVER_LAT_HANDOFF,
+  EV_LAT_HANDOFF_MODE,
+  LAT_HANDOFF_MODE_DEFAULT,
+  LAT_HANDOFF_MODE_LABELS,
   NAP_LOW_VIS_BACKOFF,
   NAP_FOLLOW_DISTANCE_CITY,
   NAP_FOLLOW_DISTANCE_HWY,
@@ -146,6 +149,15 @@ class SteeringLayoutMici(NavScroller):
     lat_handoff = BigParamControl("soft lateral handoff", NAP_DRIVER_LAT_HANDOFF, toggle_callback=on_save)
     lat_handoff.set_value("On — free-wheel yield; Off if false-yield")
 
+    lat_handoff_mode = BigMultiValueParamToggle(
+      "handoff style",
+      EV_LAT_HANDOFF_MODE,
+      values=list(range(len(LAT_HANDOFF_MODE_LABELS))),
+      labels=[s.lower() for s in LAT_HANDOFF_MODE_LABELS],
+      default_value=LAT_HANDOFF_MODE_DEFAULT,
+      toggle_callback=on_save,
+    )
+
     low_vis = BigParamControl("low visibility back-off", NAP_LOW_VIS_BACKOFF, toggle_callback=on_save)
     low_vis.set_value("On — ease lateral and show Low visibility")
 
@@ -161,7 +173,7 @@ class SteeringLayoutMici(NavScroller):
     rb_cap20 = BigParamControl("roundabout 20 mph cap", NAP_ROUNDABOUT_CAP20, toggle_callback=on_save)
     rb_cap20.set_value("On — 4.0 m/s² on the ring, ≤ 21 mph")
 
-    self._toggles = (lat_handoff, low_vis, cone_hold, roundabout, rb_template, rb_cap20)
+    self._toggles = (lat_handoff, lat_handoff_mode, low_vis, cone_hold, roundabout, rb_template, rb_cap20)
     self._scroller.add_widgets(list(self._toggles))
 
   def show_event(self):
