@@ -39,6 +39,7 @@ from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_drivi
 from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
 from openpilot.selfdrive.modeld.helpers import MODELS_DIR, modeld_pkl_path, load_oob
 from openpilot.common.nap_preap import is_preap_car
+from openpilot.selfdrive.nap.blinker_turn_desire.desire_state_clear import TurnDesireClear, wipe_state_desire_q
 
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
 
@@ -161,7 +162,10 @@ class ModelState:
     return {k: model_outputs[np.newaxis, v] for k,v in output_slices.items()}
 
   def run(self, bufs: Mapping[str, VisionBuf | np.ndarray], transforms: dict[str, np.ndarray],
-          inputs: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+          inputs: dict[str, np.ndarray], clear_turn_desire: bool = False) -> dict[str, np.ndarray]:
+    if clear_turn_desire:
+      # EV: erase the model's turn-command memory (state_desire_q only) before this forward pass
+      wipe_state_desire_q(self)
     for i, key in enumerate(self.vision_input_names):
       np.copyto(self.frames[i], np.frombuffer(bufs[key].data, dtype=np.uint8, count=self.frame_copy_size))
       self.npy['tfm'][i] = transforms[key]
@@ -262,6 +266,8 @@ def main(demo=False):
   prev_action = log.ModelDataV2.Action()
 
   DH = DesireHelper()
+  turn_desire_clear = TurnDesireClear()
+  clear_turn_desire = False
 
   while True:
     # Keep receiving frames until we are at least 1 frame ahead of previous extra frame
@@ -339,7 +345,7 @@ def main(demo=False):
     }
 
     mt1 = time.perf_counter()
-    model_output = model.run(bufs, transforms, inputs)
+    model_output = model.run(bufs, transforms, inputs, clear_turn_desire=clear_turn_desire)
     mt2 = time.perf_counter()
     model_execution_time = mt2 - mt1
 
@@ -366,6 +372,11 @@ def main(demo=False):
         DH.suppress_tips = params.get_bool(PARAM_RING_LATCHED)   # roundabout ring latched (controlsd): no ALC from a tip
       DH.update(sm['carState'], sm['carControl'].latActive, lane_change_prob,
                 model=modelv2_send.modelV2, engaged=sm['carControl'].enabled)
+      # EV: wipe state_desire_q before the next run when a latched turn ends / finishes, or the
+      # blinker is off while the model still reports a turn. Applied at the top of the next run.
+      clear_turn_desire = turn_desire_clear.update(
+        DH._blinker_turn, sm['carState'], lane_change_state=DH.lane_change_state,
+        desire_state=desire_state, dt=DT_MDL)
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
       modelv2_send.modelV2.meta.laneChangeSignalsRemaining = DH.signals_remaining
