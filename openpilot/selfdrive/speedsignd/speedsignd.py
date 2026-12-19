@@ -102,6 +102,7 @@ from openpilot.selfdrive.speedsignd.paths import (
   OTHER_SIGNS_PARAM, PARAM_KEY, default_log_path, default_onnx_path, default_other_signs_path, default_proposer_path,
 )
 from openpilot.selfdrive.speedsignd import two_stage
+from openpilot.selfdrive.speedsignd import missed_log
 from openpilot.selfdrive.nap.speed_sign_digit import digit_reader as nap_digit   # EVSignDigitReader, shadow, default off
 from openpilot.selfdrive.speedsignd.detect_types import SpeedSign
 from openpilot.selfdrive.speedsignd.yolo import REFINE_OVERRIDE_CONF, SIGN_LIKE_CONF
@@ -806,6 +807,14 @@ def read_digit_param(params) -> bool:
   """EVSignDigitReader (shadow digit reader). Missing / bad -> off."""
   try:
     return bool(params.get_bool(nap_digit.PARAM))
+  except Exception:
+    return False
+
+
+def read_missed_param(params) -> bool:
+  """NAPSignMissedLog. Missing / bad -> off. Default off: no missed-sign I/O."""
+  try:
+    return bool(params.get_bool(missed_log.PARAM_KEY))
   except Exception:
     return False
 
@@ -1563,6 +1572,8 @@ def main():
   others.set_enabled(read_others_param(others_params))
   digit_rd = nap_digit.DigitReader()   # EVSignDigitReader shadow digit reader, default off
   digit_rd.set_enabled(read_digit_param(others_params))
+  missed = missed_log.MissedLogger()   # NAPSignMissedLog, default off: no crop I/O
+  missed.set_enabled(read_missed_param(others_params))
   others_param_t = time.monotonic()
   others_pub_t = 0.0
   others_last_sent = None
@@ -1828,6 +1839,7 @@ def main():
         infer_ms.append(outcome.infer_s * 1000.0)
         raw = list(getattr(debounce, "last_raw", []))
         diag = outcome.diag if outcome.diag is not None else detector.diag_dict()
+        missed_snap = diag.pop("missed_cand", None) if isinstance(diag, dict) else None
         two = isinstance(diag, dict) and bool(diag.get("two_stage"))
         reader_ran = bool(two and diag.get("reader_ran"))
         reader_s = float(diag.get("reader_s") or 0.0) if two else float(outcome.infer_s)
@@ -1839,6 +1851,14 @@ def main():
           )
           if not diag.get("tracker_applied"):
             tracker.update(diag.get("props") or [], float(diag.get("t_frame", now_mono)))
+          t_miss = float(diag.get("t_frame", now_mono))
+          if missed_snap is not None:
+            try:
+              missed.consider(missed_snap, now=t_miss)
+            except Exception:
+              cloudlog.exception("speedsignd: missed-sign candidate dropped")
+            missed_snap = None
+          cam_confirmed = bool(outcome.written)
           read_tid = diag.get("read_tid")
           if reader_ran and read_tid is not None:
             ss_auto.on_read(read_tid, diag.get("read_ctx"))
@@ -1847,6 +1867,8 @@ def main():
                 # v2.2: the HUD sees only a burst decision (2 agreeing reads,
                 # or one >= 0.85 on a >= 56 px box). JSONL already ran.
                 # v2.3: the burst votes on the main reader's raw class mph.
+                # Same mph inside two_stage.REPEAT_COOLDOWN_S returns []. A split
+                # track cannot publish twice; a different mph is released at once.
                 released = tracker.mark_planned_read(
                   tr, raw, diag.get("read_h"), neg=two_stage.neg_read(diag.get("read_diag")),
                   t=float(diag.get("t_frame", now_mono)),
@@ -1855,6 +1877,7 @@ def main():
                 signs = []
                 placed = None
                 if released:
+                  cam_confirmed = True
                   # Locate the sign first: the prompt carries where the sign stands, so a Yes /
                   # auto-confirm starts the map section at the sign, not at the car.
                   placed = place_sign(diag, released, tr, sm)
@@ -1894,6 +1917,10 @@ def main():
                 **{"class": (diag.get("read_diag") or {}).get("peak_name")},
               )
               two_stage.write_pending(meta, diag.get("read_jpg"))
+          if cam_confirmed:
+            missed.note_confirmed(t_miss)
+        elif outcome.written:
+          missed.note_confirmed(now_mono)
         # Proposer-only ticks must not reset the CPU meter. The sample that
         # ends on a read covers the idle plus the proposer, and the proposer
         # seconds are subtracted before the 25% check.
@@ -2109,6 +2136,7 @@ def main():
           int(looked.mph), float(looked.conf),
         )
         if split.confirmed:
+          missed.note_confirmed(now_look)
           lat, lon, bearing, gps_ok = gps_sample_from_sm(sm, now=now_look)
           stalled = bool(sample.controlling) and disk_stalled(collect_host_pressure(sm))
           if gps_ok and not stalled:
@@ -2186,8 +2214,10 @@ def main():
           allow_exempt = now_mono >= exempt_next
           nv12 = strip
           stop_plan_now = other_signs_mod.model_stop_plan(sm["modelV2"], speed_ms) if others.active else False
-          two_job = None if strip is None else (strip, bank, allow_read, t_frame, upper, scan_rect, speed_ms, stop_plan_now, allow_exempt,
-                                                 confirm.map_way_from_sm(sm))
+          two_job = None if strip is None else (
+            strip, bank, allow_read, t_frame, upper, scan_rect, speed_ms, stop_plan_now, allow_exempt,
+            confirm.map_way_from_sm(sm), bool(missed.enabled), missed.keep_score(t_frame),
+          )
         else:
           nv12 = copy_nv12_detect_crop(buf, which) if buf is not None else None
           two_job = None
@@ -2240,7 +2270,8 @@ def main():
             if not detector.compile_allowed_now():
               raise RuntimeError("compile-blocked while driving")
             assert job is not None
-            strip_c, bank_c, allow_read, t_fr, upper_c, scan_rect, v_job, stop_plan_job, allow_ex, way_job = job
+            (strip_c, bank_c, allow_read, t_fr, upper_c, scan_rect, v_job, stop_plan_job, allow_ex, way_job,
+             log_missed, keep_score) = job
             t0 = time.monotonic()
             props = proposer.propose(strip_c)
             if upper_c is not None:
@@ -2303,6 +2334,20 @@ def main():
             )
             d["digit"] = digit_rd.take_last()   # NAP digit reader (shadow); None when off / no YOLO hit
             digit_rd.on_read(tid, d["digit"])
+            # Crop only when the missed-sign log is on, and only a box stronger
+            # than the one already held. JPEG encode and the disk write stay
+            # on the poll thread (consider / observe_mph), not in this infer.
+            if log_missed:
+              try:
+                snap = missed_log.snapshot_weak(
+                  bank_c, props, keep_score=keep_score, t_mono=t_fr,
+                  t_wall=time.time(),  # noqa: TID251  wall-clock log stamp
+                  lat=lat, lon=lon, bearing=bearing, gps_ok=bool(gps_ok), v_ego=v_job,
+                )
+                if snap is not None:
+                  d["missed_cand"] = snap
+              except Exception:
+                pass
             return signs_r, written_r, d
 
           def _run(nv12=nv12, lat=lat, lon=lon, bearing=bearing, gps_ok=gps_ok,
@@ -2402,6 +2447,18 @@ def main():
         cloudlog.info("speedsignd: tiered auto-confirm %s tier=%d src=%s reason=%s", d_ss.action, d_ss.tier, d_ss.source, d_ss.reason)
     except Exception:
       cloudlog.exception("speedsignd: tiered auto-confirm failed")
+    try:
+      md_now = sm["liveMapDataNAP"] if sm.valid.get("liveMapDataNAP", False) else None
+      stalled_map = False
+      if missed.enabled and sample.controlling:
+        stalled_map = disk_stalled(collect_host_pressure(sm))
+      if missed.observe_mph(
+        missed_log.posted_mph(md_now), now_mono,
+        controlling=bool(sample.controlling), disk_stalled=stalled_map,
+      ):
+        cloudlog.info("speedsignd: missed-sign crop logged")
+    except Exception:
+      cloudlog.exception("speedsignd: missed-sign map observe failed")
     _publish_live(
       pm, hold, signs, now_mono, messaging,
       detector.weights_missing(), detect_paused=sample.detect_paused, sign_loc=sign_loc,
@@ -2412,6 +2469,7 @@ def main():
       apply_plan_params(tracker, read_plan_params(others_params))
       others.set_enabled(read_others_param(others_params))
       digit_rd.set_enabled(read_digit_param(others_params))
+      missed.set_enabled(read_missed_param(others_params))
       others.prune(tr.tid for tr in tracker.tracks)
     snap = (others.state.enabled, others.state.track_id, others.state.family, others.state.reads,
             others.state.hud, others.state.confirmed)

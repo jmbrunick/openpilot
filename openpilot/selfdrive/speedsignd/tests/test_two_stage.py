@@ -173,3 +173,35 @@ def test_feedback_yes_no(tmp_path):
   lines = [json.loads(x) for x in _lines(os.path.join(d, ts.FEEDBACK_JSONL))]
   assert [x["answer"] for x in lines] == ["yes", "no"]
   assert len(_lines(os.path.join(d, ts.CONFIRMED_JSONL))) == 1
+
+
+def _agree(mph, conf=0.90):
+  from openpilot.selfdrive.speedsignd.detect_types import SpeedSign
+  return SpeedSign(mph=mph, conf=conf, bbox=(0, 0, 40, 40), class_mph=mph, class_conf=conf,
+                   refine_mph=mph, refine_conf=0.70)
+
+
+def _planned(tid):
+  return ts.Track(tid=tid, box=(1400, 600, 40, 40), score=0.4, first_t=0.0, last_t=0.0, hits=2, planned=True)
+
+
+def test_repeat_cooldown_constant():
+  assert ts.REPEAT_COOLDOWN_S == 5.0
+
+
+def test_same_mph_repeat_suppressed_different_mph_immediate():
+  """Split tracks must not accept the same mph twice inside 5 s. 55 then 35 still publishes."""
+  tr = ts.SignTracker()
+  first = tr.mark_planned_read(_planned(1), [_agree(55)], 40.0, t=10.0)
+  assert [int(s.mph) for s in first] == [55]
+  assert tr.same_mph_on_cooldown(55, 10.0 + ts.REPEAT_COOLDOWN_S - 0.001)
+  twin = _planned(2)
+  assert tr.mark_planned_read(twin, [_agree(55)], 40.0, t=12.0) == []
+  assert twin.done and twin.decided_mph == 55
+  other = tr.mark_planned_read(_planned(3), [_agree(35)], 40.0, t=12.1)
+  assert [int(s.mph) for s in other] == [35]
+  assert not tr.same_mph_on_cooldown(35, 12.1 + ts.REPEAT_COOLDOWN_S)
+  again = tr.mark_planned_read(_planned(4), [_agree(35)], 40.0, t=12.1 + ts.REPEAT_COOLDOWN_S)
+  assert [int(s.mph) for s in again] == [35]
+  blocked = tr.mark_planned_read(_planned(5), [_agree(35)], 40.0, t=12.1 + ts.REPEAT_COOLDOWN_S + 4.999)
+  assert blocked == []
