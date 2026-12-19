@@ -31,7 +31,7 @@ from openpilot.selfdrive.mapd.map_speed_policy import (
   map_slew_a_ms2, read_map_speed_params, should_write_preap_pedal, slew_map_speed_ms,
 )
 from openpilot.selfdrive.nap.max_speed_map_override.max_speed_map_override import (
-  MaxSpeedMapOverride, read_enabled as read_max_speed_map_enabled, save_manual_limit,
+  MaxSpeedMapOverride, read_enabled as read_max_speed_map_enabled, read_sign_confirm_seq, save_manual_limit,
 )
 from openpilot.selfdrive.mapd.roundabout import (
   RB_EXIT_RESTORE_MS2,
@@ -306,6 +306,7 @@ class Car:
     self._map_hold = MapCruiseHold()
     self._max_speed_map = MaxSpeedMapOverride()  # EVMaxSpeedUpdatesMap
     self._max_speed_map_on = True
+    self._sign_confirm_seq: int | None = None
     self._curve_max = CurveMaxHold()
     self._map_slew_ms: float | None = None
     self._last_pedal_kph: float | None = None
@@ -601,6 +602,14 @@ class Car:
     # EVMaxSpeedUpdatesMap: stalk MAX change holds now; save to map after 10 s.
     if not hasattr(self, "_max_speed_map"):
       self._max_speed_map = MaxSpeedMapOverride()
+    msm_anchor = None
+    if md is not None and int(getattr(md, "wayId", 0) or 0) > 0:
+      msm_anchor = {
+        "way_id": int(md.wayId),
+        "lat": float(md.latitude),
+        "lon": float(md.longitude),
+        "heading": float(md.bearingDeg),
+      }
     msm = self._max_speed_map.update(
       enabled=bool(getattr(self, "_max_speed_map_on", False)),
       engaged=session_engaged,
@@ -614,9 +623,20 @@ class Car:
       stalk_routed_elsewhere=bool(follow_stalk),
       take_speed_now=bool(take_speed_now),
       metric=bool(getattr(self, "is_metric", False)),
+      anchor=msm_anchor,
+      sign_confirm_seq=getattr(self, "_sign_confirm_seq", None),
     )
+    if msm.released_by_sign:
+      self._map_hold.sticky_set_kph = None
+      self._map_hold.follow_override_until = 0.0
+      dec.sticky = False
+      dec.follow_override = False
+      if posted_kph is not None and posted_kph > 0:
+        dec.seed_kph = float(posted_kph)
+        self._map_hold.held_max_kph = float(posted_kph)
     if msm.save_mph is not None:
-      if save_manual_limit(msm.save_mph, time.monotonic(), self.params, metric=bool(getattr(self, "is_metric", False))):
+      if save_manual_limit(msm.save_mph, time.monotonic(), self.params,
+                           metric=bool(getattr(self, "is_metric", False)), anchor=msm.save_anchor):
         cloudlog.warning("card: max speed saved as map limit mph=%s", msm.save_mph)
     msm_seed = None
     if msm.hold_kph is not None:
@@ -1044,6 +1064,7 @@ class Car:
     self._map_speed_lookahead = lookahead
     self._map_speed_accel = accel
     self._max_speed_map_on = read_max_speed_map_enabled(self.params)
+    self._sign_confirm_seq = read_sign_confirm_seq(self.params)
 
   def _live_map_offset_kph(self, raw_posted_kph: float | None,
                            maps_posted: bool | None = None) -> float:

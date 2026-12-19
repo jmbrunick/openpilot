@@ -411,9 +411,65 @@ class FakeParams:
 
 def test_save_manual_limit_uses_manual_path():
   p = FakeParams()
-  assert m.save_manual_limit(60, 123.0, p)
-  assert parse_manual(p.d[PARAM_MANUAL]) == {"mph": 60, "seq": 123.0}
+  anchor = {"way_id": 42, "lat": 45.31, "lon": -95.60, "heading": 90.0}
+  assert m.save_manual_limit(60, 123.0, p, anchor=anchor)
+  assert parse_manual(p.d[PARAM_MANUAL]) == {
+    "mph": 60, "seq": 123.0, "forward_only": True,
+    "way_id": 42, "lat": 45.31, "lon": -95.60, "heading": 90.0,
+  }
   assert not m.save_manual_limit(57, 124.0, p)  # not a 5 mph step: rejected by validation
+
+
+def test_stalk_anchors_at_first_bump_not_ten_seconds_later():
+  o = MaxSpeedMapOverride()
+  a0 = {"way_id": 10, "lat": 45.0, "lon": -95.0, "heading": 90.0}
+  a1 = {"way_id": 11, "lat": 45.0, "lon": -94.99, "heading": 90.0}
+  a2 = {"way_id": 12, "lat": 45.0, "lon": -94.98, "heading": 90.0}
+  posted = 55 * CV.MPH_TO_KPH
+  # Steady baseline
+  o.update(enabled=True, engaged=True, mode=MODE_FOLLOW, raw_kph=posted, raw_posted_kph=posted, now=0.0, anchor=a0)
+  # First bump at t=1.0 -> anchors at a0
+  o.update(enabled=True, engaged=True, mode=MODE_FOLLOW, raw_kph=60 * CV.MPH_TO_KPH, raw_posted_kph=posted, now=1.0, anchor=a0)
+  # Second bump at t=4.0 at a1 -> keeps first-bump anchor a0, restarts 10 s timer
+  o.update(enabled=True, engaged=True, mode=MODE_FOLLOW, raw_kph=65 * CV.MPH_TO_KPH, raw_posted_kph=posted, now=4.0, anchor=a1)
+  # Car has moved to a2 when settle fires at t=14.0 -> save_anchor is still a0
+  res = o.update(enabled=True, engaged=True, mode=MODE_FOLLOW, raw_kph=65 * CV.MPH_TO_KPH, raw_posted_kph=posted, now=14.0, anchor=a2)
+  assert res.save_mph == 65
+  assert res.save_anchor == a0
+
+
+def test_confirmed_sign_immediately_releases_hold_and_cancels_pending_save():
+  o = MaxSpeedMapOverride()
+  posted = 55 * CV.MPH_TO_KPH
+  # Initial steady state with an older already-seen sign seq=1
+  o.update(enabled=True, engaged=True, mode=MODE_CAP, raw_kph=posted, raw_posted_kph=posted, now=0.0, sign_confirm_seq=1)
+  # Driver bumps stalk up by 5 mph (55 -> 60) -> hold active, 10 s timer running
+  r1 = o.update(enabled=True, engaged=True, mode=MODE_CAP, raw_kph=60 * CV.MPH_TO_KPH, raw_posted_kph=posted, now=1.0, sign_confirm_seq=1)
+  assert abs(r1.hold_kph - 60 * CV.MPH_TO_KPH) < 1e-6
+  assert o.pending is True
+  # At t=5.0 driver confirms a speed sign (seq=2), even while raw_posted_kph hasn't changed yet
+  r2 = o.update(enabled=True, engaged=True, mode=MODE_CAP, raw_kph=60 * CV.MPH_TO_KPH, raw_posted_kph=posted, now=5.0, sign_confirm_seq=2)
+  assert r2.released_by_sign is True
+  assert r2.hold_kph is None
+  assert o.pending is False
+  # Past 10 s: nothing is saved
+  r3 = o.update(enabled=True, engaged=True, mode=MODE_CAP, raw_kph=60 * CV.MPH_TO_KPH, raw_posted_kph=posted, now=16.0, sign_confirm_seq=2)
+  assert r3.save_mph is None
+  assert r3.hold_kph is None
+
+
+def test_read_sign_confirm_seq():
+  class P:
+    def __init__(self, v):
+      self.v = v
+
+    def get(self, k):
+      return self.v
+  assert m.read_sign_confirm_seq(P(None)) is None
+  assert m.read_sign_confirm_seq(P({"id": 5, "mph": 50, "answered": False})) is None
+  assert m.read_sign_confirm_seq(P({"id": 5, "mph": 50, "answered": True, "yes": False, "answer": "no"})) is None
+  assert m.read_sign_confirm_seq(P({"id": 5, "mph": 50, "answered": True, "yes": True, "answer": "yes"})) == 5
+  assert m.read_sign_confirm_seq(P(json.dumps({"id": 7, "mph": 45, "answered": True, "yes": True}))) == 7
 
 
 def test_param_key_default_on_and_backed_up():
