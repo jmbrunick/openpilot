@@ -5,13 +5,15 @@ engaged in Cap or Follow on a road with a known map limit:
 
 * The new MAX takes effect immediately as the cruise target, in Cap too
   (raising MAX above the posted limit is no longer capped back down). The
-  hold lasts until the road's posted limit changes, the driver disengages,
-  or the toggle is turned Off.
-* A 10 s settle timer starts and restarts on every further stalk change.
+  hold lasts until the road's posted limit changes, a speed sign is confirmed,
+  the driver disengages, or the toggle is turned Off.
+* A 10 s settle timer starts on the first stalk bump — anchoring the car's
+  location (way_id, lat, lon, heading) at that first bump — and restarts on
+  every further stalk change while keeping the first-bump anchor.
 * When MAX has stayed unchanged for 10 s (still engaged, road still valid),
-  that speed is saved as the road's limit through the existing manual
-  override path (NAPSpeedLimitManual, same as the LIMIT-plate popup), so
-  mapd stores it as a confirmed override and the LIMIT plate updates.
+  that speed is saved as a forward-only limit region from the first-bump
+  anchor through NAPSpeedLimitManual, creating a new speed-limit region from
+  that point forward without ever rewriting behind it.
 
 Offset: HUD MAX is the raw map limit plus the live offset (user offset,
 hypermile). The saved value is therefore MAX minus that offset, so the
@@ -20,14 +22,16 @@ overrides are 5 mph steps from 5 to 85, so the result is rounded to the
 nearest 5 mph.
 
 A pending save is cancelled when the driver disengages, turns the toggle
-Off, or the road's posted limit changes, or the map limit drops out before
-the 10 s pass. Nothing is saved when the settled value already equals the
-road's current limit. Params are written once, on the settle transition.
+Off, confirms a speed sign, or the road's posted limit changes, or the map
+limit drops out before the 10 s pass. Nothing is saved when the settled value
+already equals the road's current limit. Params are written once, on the
+settle transition.
 
 Toggle Off: this module does nothing and card behavior is unchanged.
 """
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
 
@@ -35,6 +39,7 @@ from openpilot.common.constants import CV
 from openpilot.selfdrive.nap import speed_units
 
 PARAM_MAX_SPEED_UPDATES_MAP = "EVMaxSpeedUpdatesMap"
+PARAM_SIGN_PROMPT = "NAPSpeedSignPrompt"
 SETTLE_S = 10.0
 POSTED_EPS_KPH = 0.5
 STEP_EPS_KPH = 0.55
@@ -54,6 +59,37 @@ def read_enabled(params) -> bool:
     return bool(params.get_bool(PARAM_MAX_SPEED_UPDATES_MAP))
   except Exception:
     return False
+
+
+def read_sign_confirm_seq(params) -> int | None:
+  """Return the prompt id when the latest NAPSpeedSignPrompt was answered Yes."""
+  try:
+    raw = params.get(PARAM_SIGN_PROMPT)
+    if raw is None or raw == b"" or raw == "":
+      return None
+    if isinstance(raw, (bytes, bytearray)):
+      raw = raw.decode()
+    d = json.loads(raw) if isinstance(raw, str) else dict(raw)
+    if isinstance(d, dict) and d.get("answered") and d.get("yes") and d.get("id") is not None:
+      return int(d["id"])
+  except Exception:
+    return None
+  return None
+
+
+def _valid_anchor(anchor: dict | None) -> dict | None:
+  if not isinstance(anchor, dict):
+    return None
+  try:
+    way_id = int(anchor.get("way_id") or 0)
+    lat = float(anchor["lat"])
+    lon = float(anchor["lon"])
+    heading = float(anchor["heading"])
+  except (KeyError, TypeError, ValueError):
+    return None
+  if way_id <= 0 or not (math.isfinite(lat) and math.isfinite(lon) and math.isfinite(heading)):
+    return None
+  return {"way_id": way_id, "lat": lat, "lon": lon, "heading": heading}
 
 
 def is_stalk_step(prev_kph: float | None, cur_kph: float) -> bool:
@@ -99,10 +135,13 @@ class MaxSpeedMapResult:
   hold_kph: float | None = None   # MAX to use as the cruise target now
   adjust: bool = False            # driver changed MAX on this cycle
   save_mph: int | None = None     # write this to NAPSpeedLimitManual now (once)
+  save_anchor: dict | None = None # first-bump location {way_id, lat, lon, heading}
+  released_by_sign: bool = False  # True on the cycle a confirmed sign released the hold
 
 
 class MaxSpeedMapOverride:
   def __init__(self) -> None:
+    self._last_sign_confirm_seq: int | None = None
     self.reset()
 
   def reset(self) -> None:
@@ -112,10 +151,12 @@ class MaxSpeedMapOverride:
     self.pending = False
     self.pending_since = 0.0
     self.pending_posted_kph: float | None = None
+    self.pending_anchor: dict | None = None
 
   def _cancel_pending(self) -> None:
     self.pending = False
     self.pending_posted_kph = None
+    self.pending_anchor = None
 
   def update(
     self,
@@ -132,8 +173,21 @@ class MaxSpeedMapOverride:
     stalk_routed_elsewhere: bool = False,
     take_speed_now: bool = False,
     metric: bool = False,
+    anchor: dict | None = None,
+    sign_confirm_seq: int | None = None,
   ) -> MaxSpeedMapResult:
     """One card cycle. raw_posted_kph is the raw map limit (no offset)."""
+    # Track confirmed-sign events even while disengaged so a stale confirmation
+    # does not trigger later, while a fresh confirmation immediately releases any
+    # stalk hold and cancels any pending 10 s stalk save.
+    sign_confirmed = False
+    if sign_confirm_seq is not None:
+      seq_i = int(sign_confirm_seq)
+      if seq_i != self._last_sign_confirm_seq:
+        if self._last_sign_confirm_seq is not None or self.hold_kph is not None or self.pending:
+          sign_confirmed = True
+        self._last_sign_confirm_seq = seq_i
+
     maps_control = mode in (MODE_CAP, MODE_FOLLOW)
     if take_speed_now and enabled and engaged:
       # Double SET / take-speed-now: MAX goes back to the posted limit.
@@ -145,6 +199,13 @@ class MaxSpeedMapOverride:
       return MaxSpeedMapResult()
 
     posted_ok = raw_posted_kph is not None and float(raw_posted_kph) > 0.0
+
+    released_by_sign = False
+    if sign_confirmed:
+      self.hold_kph = None
+      self.hold_posted_kph = None
+      self._cancel_pending()
+      released_by_sign = True
 
     # Road's posted limit changed: the new road owns MAX again.
     if posted_ok:
@@ -162,6 +223,9 @@ class MaxSpeedMapOverride:
       self.last_raw_kph = float(raw_kph)
 
     if adjust and posted_ok:
+      # Anchor at the first stalk bump of this adjustment sequence, not 10 s later.
+      if not self.pending or self.pending_anchor is None:
+        self.pending_anchor = _valid_anchor(anchor)
       self.hold_kph = float(raw_kph)
       self.hold_posted_kph = float(raw_posted_kph)
       self.pending = True
@@ -172,22 +236,27 @@ class MaxSpeedMapOverride:
       self._cancel_pending()
 
     save_mph = None
+    save_anchor = None
     if self.pending and posted_ok and float(now) - self.pending_since >= SETTLE_S:
+      anchor_out = self.pending_anchor
       self._cancel_pending()
       if self.hold_kph is not None:
         mph = limit_mph_for_max(self.hold_kph, offset_kph, metric)
         cur_mph = int(round(float(raw_posted_kph) * (1.0 if metric else CV.KPH_TO_MPH)))
         if mph is not None and mph != cur_mph:
           save_mph = mph
+          save_anchor = anchor_out
 
-    return MaxSpeedMapResult(self.hold_kph, adjust, save_mph)
+    return MaxSpeedMapResult(self.hold_kph, adjust, save_mph, save_anchor, released_by_sign)
 
 
-def save_manual_limit(mph: int, seq: float, params=None, metric: bool = False) -> bool:
-  """Save through the LIMIT-popup manual override path (NAPSpeedLimitManual).
+def save_manual_limit(mph: int, seq: float, params=None, metric: bool = False,
+                      anchor: dict | None = None) -> bool:
+  """Save a forward-only stalk limit override through NAPSpeedLimitManual.
   mph is in display units (km/h when metric)."""
   try:
     from openpilot.selfdrive.mapd.limit_source import request_manual
-    return bool(request_manual(int(mph), float(seq), params, metric=metric))
+    return bool(request_manual(int(mph), float(seq), params, metric=metric,
+                               anchor=_valid_anchor(anchor), forward_only=True))
   except Exception:
     return False

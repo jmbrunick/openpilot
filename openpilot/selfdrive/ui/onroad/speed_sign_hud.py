@@ -267,12 +267,16 @@ def _safe_confirm(mph: int, yes, proposal: dict | None = None) -> None:
     if "seq" in prop:
       # Same once-per-id entry the MCU POST uses. Read-time way and heading.
       from openpilot.selfdrive.speedsignd.mcu_prompt import answer_prompt
-      answer_prompt(int(prop["seq"]), yes if yes == "temp" else bool(yes), snapshot={
+      snap = {
         "id": int(prop["seq"]),
         "mph": int(mph),
         "way_id": int(prop.get("way_id") or 0),
         "heading": float(prop.get("heading") or 0.0),
-      })
+      }
+      if prop.get("lat") is not None and prop.get("lon") is not None:
+        snap["lat"] = float(prop["lat"])
+        snap["lon"] = float(prop["lon"])
+      answer_prompt(int(prop["seq"]), yes if yes == "temp" else bool(yes), snapshot=snap)
       return
     on_confirm_accuracy(mph, yes, proposal)
   except Exception:
@@ -375,7 +379,8 @@ class SpeedSignHud(Widget):
     if v.proposal_mode:
       # The way + heading matched when the sign was READ, never the tap-time way.
       proposal = {"seq": int(v.proposed_seq), "way_id": int(v.proposed_way_id),
-                  "heading": float(v.proposed_heading)}
+                  "heading": float(v.proposed_heading),
+                  "lat": float(v.proposed_lat), "lon": float(v.proposed_lon)}
       _GATE.answer_seq(int(v.proposed_seq))
     # Hide the popup (question + prompt) this frame for Yes, No and Temp.
     _GATE.answer(mph, hit, now)
