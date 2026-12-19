@@ -166,6 +166,11 @@ EXIT_HORIZON_S = 4.0
 # Sharp reads allowed after the first mph, so a second HUD vote can land
 # on the same sign. 0 restores "done on the first mph".
 READS_AFTER_MPH = 1
+# Split tracks at night can decide the same posted mph twice in a second.
+# A second acceptance of that exact mph inside this window is dropped (not
+# published). A different mph is released immediately. Exactly REPEAT_COOLDOWN_S
+# later the same mph is allowed again.
+REPEAT_COOLDOWN_S = 5.0
 NEG_NAMES = ("neg_yellow", "neg_other")
 NEG_SUPPRESS_CONF = 0.40
 
@@ -361,6 +366,9 @@ class SignTracker:
     # v2.2: None keeps the v2.1 px triggers; a distance enables planned bursts.
     self.target_m: float | None = target_m      # EVSignReadDistM (floor); None = v2.1 px triggers
     self.read_s = READ_S_DEFAULT
+    # Last mph actually released to the HUD, and the monotonic time of that release.
+    self._repeat_mph: int | None = None
+    self._repeat_t = 0.0
 
   @property
   def planning(self) -> bool:
@@ -575,8 +583,19 @@ class SignTracker:
       per = max(1.0 / PROPOSER_BURST_HZ, nxt - t)   # land a frame on the plan
     return per
 
+  def same_mph_on_cooldown(self, mph: int, t: float) -> bool:
+    """True when `mph` was already released less than REPEAT_COOLDOWN_S ago."""
+    if self._repeat_mph is None:
+      return False
+    return int(mph) == int(self._repeat_mph) and (float(t) - float(self._repeat_t)) < REPEAT_COOLDOWN_S
+
   def mark_planned_read(self, tr: Track, signs, read_h: float | None, neg: bool = False, t: float = 0.0) -> list:
-    """Record a planned read; return the signs released to the HUD (often [])."""
+    """Record a planned read; return the signs released to the HUD (often []).
+
+    A burst decision whose mph matches the previous release inside
+    REPEAT_COOLDOWN_S is not returned. The track is still closed so a split
+    twin cannot publish the same mph again. A different mph is returned at once.
+    """
     tr.reads += 1
     if tr.burst_n < burst_len(tr.votes):
       if tr.burst_n == 0:
@@ -591,9 +610,14 @@ class SignTracker:
       return []
     out = burst_decision(tr.votes)
     if out:
-      tr.decided_mph = int(out[0].mph)
+      mph = int(out[0].mph)
+      tr.decided_mph = mph
       tr.got_mph = True
       tr.done = True
+      if self.same_mph_on_cooldown(mph, t):
+        return []
+      self._repeat_mph = mph
+      self._repeat_t = float(t)
       return out
     if tr.burst_n >= burst_len(tr.votes):
       empty = not any(v[0] for v in tr.votes)

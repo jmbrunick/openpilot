@@ -123,6 +123,9 @@
     // Shadow digit reader (nap/speed_sign_digit): CRNN reads the top YOLO hit and logs digit_mph / digit_agree.
     // Default OFF. Log-only: never changes the plate, prompt or confirm. Weights /data/media/0/nap/digit_crnn.onnx.
     {"EVSignDigitReader", {PERSISTENT, BOOL, "0"}},
+    // Missed-sign crop logger (speedsignd/missed_log.py). Default OFF, same as EVSignDigitReader:
+    // no JPEG and no JSONL until this is 1. Ring-capped under /data/media/0/nap/missed_signs/.
+    {"NAPSignMissedLog", {PERSISTENT, BOOL, "0"}},
     // Tesla Pre-AP map limit (CAN 0x238 mux 3 / 0x2F8) into liveMapDataNAP + review flags. Default off.
     {"EVTeslaLimitEnable", {PERSISTENT, BOOL, "0"}},
     // Tesla Map Limit First. Default ON. The Tesla base map limit (0x238 mux 3, held 3 s at conf >= 90)
