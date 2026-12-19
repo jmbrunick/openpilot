@@ -7,9 +7,9 @@ pinned tests with an AssertionError.
 """
 from tesla_preap_mutation_common import HistoricalMutation
 
-T = "selfdrive/controls/tests/test_crossing_stopped_guard.py"
-CV = "selfdrive/controls/lib/crossing_vehicle.py"
-UL = "selfdrive/controls/lib/unified_lead.py"
+T = "openpilot/selfdrive/controls/tests/test_crossing_stopped_guard.py"
+CV = "openpilot/selfdrive/controls/lib/crossing_vehicle.py"
+UL = "openpilot/selfdrive/controls/lib/unified_lead.py"
 
 _REPLAY = "test_nov17_stopped_car_at_130m_is_not_a_crosser_and_never_accelerates"
 _VY = "test_crossing_vy_required_grows_past_the_reference_range"

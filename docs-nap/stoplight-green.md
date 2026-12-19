@@ -1,6 +1,7 @@
 # Stoplight green chime (`stoplightd`)
 
-While Scallywag sits stopped in Drive, `stoplightd` looks at the top of the
+While Scallywag sits stopped in Drive (about 0 to 3 mph, including a
+little backward drift), `stoplightd` looks at the top of the
 road camera frame about 4 times a second. When it sees a lit red signal it
 puts **RED LIGHT** in the HUD (next to MAX). When that red goes out and a
 green comes on in the same signal head, the HUD shows **GREEN - GO** for 3 s
@@ -19,7 +20,7 @@ camera reads at all.
 
 | piece | file | what |
 | --- | --- | --- |
-| gate | `selfdrive/stoplightd/gate.py` | stopped in Drive: `livePose.velocityDevice` < 0.25 m/s for 1 s, no `wrongGear` / `reverseGear` in `onroadEvents`. Closes > 0.8 m/s or when either input goes stale. |
+| gate | `selfdrive/stoplightd/gate.py` | stopped in Drive: `|livePose.velocityDevice|` < 3 mph (1.341 m/s) for 1 s, including backward drift, no `wrongGear` / `reverseGear` in `onroadEvents`. Closes > 4.5 mph (~2.01 m/s) or when either input goes stale. A mid-band creep (3–4.5 mph) does not open the gate if it was never still. |
 | detector | `selfdrive/stoplightd/detect.py` | numpy only. NV12 half-res grid, top 56 % of the frame. Red: V-128 ≥ 40 with red hue (not amber); green: 128-V ≥ 40 and U-128 ≥ -8. 4x4 cells, 8-connected blobs, lamp-sized and compact. ~5 ms per frame on x86. |
 | lamp sanity | `selfdrive/stoplightd/tracker.py` `lamp_filter` | every frame, before tracking: lens size 10-110 px; red aspect ≤ 1.6 (green ≤ 2.0: night halo smear); bright lens (peak luma ≥ 100 red / 110 green) and a red needs a blown core or chroma ≥ 56 (dull red paint has neither); 2.5-34 lamp sizes above the horizon (row 0.674 of the frame on Scallywag), so lead-car lights at or below the camera and tower / roof lights far too high for their size drop out; not cut by the top edge; two like-sized reds side by side near the horizon (a car's lights) are both dropped. |
 | tracker | `selfdrive/stoplightd/tracker.py` | red is confirmed after 4 hits over 0.6 s **at one spot** (mean wobble ≤ max(4 px, 0.2 size): a lens does not move while stopped; billboard content does). Each confirmed red is one **head**. A head may ding when its red goes out and a **new** green comes on in the **same head** (same column, 0.45-3.2 lens sizes below, ≤ max(8 px, 0.3 size) sideways; or beside it for a horizontal head) within 1 s, seen twice over 0.15 s and steady. |
