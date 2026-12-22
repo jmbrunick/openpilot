@@ -575,6 +575,19 @@ function renderMain() {
   fitPane();
 }
 
+/* QR setup link opens the Tesla Nav tab: /#tesla-nav or /?tab=tesla-nav. */
+function requestedTeslaNavTab() {
+  var hash = String(window.location.hash || "").replace(/^#\/?/, "").toLowerCase();
+  var query = String(window.location.search || "");
+  var m = /[?&]tab=([^&]*)/.exec(query);
+  var tab = m ? decodeURIComponent(m[1]).toLowerCase() : "";
+  if (hash === "tesla-nav" || hash === "tesla_nav" || tab === "tesla-nav" || tab === "tesla_nav") return "tesla_nav";
+  return "";
+}
+window.addEventListener("hashchange", function () {
+  if (requestedTeslaNavTab() && manifest) showPanel("tesla_nav");
+});
+
 /* Tesla MCU2 Nav Sync tab (/api/tesla_nav & /api/tesla_nav/exchange).
    Guided 3-step OAuth setup + VIN auto-discovery + manual fallback. */
 var teslaNavData = null;
@@ -1731,7 +1744,10 @@ getJSON("/api/manifest", function (err, data) {
   if (err) { setStatus("Could not read the settings list"); return; }
   manifest = data;
   if (panels().length) current = panels()[0].id;
+  var wanted = requestedTeslaNavTab();
+  if (wanted) current = wanted;
   renderNav();
+  if (wanted) loadTeslaNav();
   refresh();
   setInterval(refresh, 4000);
 });

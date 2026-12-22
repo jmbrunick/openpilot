@@ -459,6 +459,8 @@ class NAPLayout(Widget):
       save_ev_settings_backup(self._params)
       if needs_reboot:
         self._show_reboot_modal()
+      if k == "EVTeslaNavEnabled":
+        self._on_tesla_nav_toggle(state)
 
     item = toggle_item(
       title,
@@ -773,6 +775,20 @@ class NAPLayout(Widget):
   def show_event(self):
     self._page = "main"
     self._scroller.show_event()
+    self._refresh_toggles()
+
+  def _on_tesla_nav_toggle(self, state: bool):
+    """Tesla MCU2 Nav Sync drives setup: turning it On while unconfigured opens the QR setup screen."""
+    from openpilot.selfdrive.ev.tesla_nav import setup_flow
+    from openpilot.selfdrive.ev.tesla_nav.setup_ui import show_setup_dialog
+    if setup_flow.toggle_needs_setup(self._params, bool(state)):
+      show_setup_dialog(self._params, on_close=self._after_tesla_nav_setup)
+
+  def _after_tesla_nav_setup(self):
+    from openpilot.selfdrive.ev.tesla_nav import setup_flow
+    # Cancelled or unfinished setup must not leave the toggle visually On.
+    if not self._params.get_bool("EVTeslaNavEnabled") or not setup_flow.configured():
+      self._params.put_bool("EVTeslaNavEnabled", False)
     self._refresh_toggles()
 
   def _refresh_toggles(self):
