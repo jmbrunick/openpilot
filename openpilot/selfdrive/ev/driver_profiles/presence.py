@@ -45,10 +45,14 @@ class DriverPresenceTracker:
     leave_debounce_s: float = DEFAULT_LEAVE_DEBOUNCE_S,
     fallback_delay_s: float = DEFAULT_FALLBACK_DELAY_S,
     parked_speed_ms: float = PARKED_SPEED_MS,
+    allow_startup_in_motion: bool = True,
   ) -> None:
     self.leave_debounce_s = float(leave_debounce_s)
     self.fallback_delay_s = float(fallback_delay_s)
     self.parked_speed_ms = float(parked_speed_ms)
+    # Cold boot while already rolling: the first fallback seat entry may happen in motion.
+    self.allow_startup_in_motion = bool(allow_startup_in_motion)
+    self._startup_entry_open = True
 
     self.has_gtw_signal = False
     self._gtw_present = False
@@ -114,7 +118,9 @@ class DriverPresenceTracker:
 
     # Fallback path: non-Pre-AP cars without GTW_status
     if not self.seated:
-      if (now - self._onroad_since) >= self.fallback_delay_s and abs(float(v_ego)) <= self.parked_speed_ms and face_detected:
+      speed_ok = abs(float(v_ego)) <= self.parked_speed_ms or (self.allow_startup_in_motion and self._startup_entry_open)
+      if (now - self._onroad_since) >= self.fallback_delay_s and speed_ok and face_detected:
+        self._startup_entry_open = False
         self.seated = True
         return PresenceEvent(seated=True, seat_entered=True, seat_left=False, source="fallback")
       return PresenceEvent(seated=False, seat_entered=False, seat_left=False, source="fallback")

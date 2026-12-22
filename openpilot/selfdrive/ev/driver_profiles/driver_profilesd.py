@@ -2,9 +2,10 @@
 """Lightweight EV daemon for automatic zero-setup driver profiles.
 
 Subscribes to carState, driverStateV2, and can (for GTW_driverPresent).
-Lazily connects to the cabin camera (VISION_STREAM_CABIN) ONLY while parked
-during one-shot seat-entry identification, then releases it so CPU usage while
-driving is essentially zero.
+Lazily connects to the cabin camera (VISION_STREAM_CABIN) ONLY during the
+one-shot seat-entry identification (or the single startup scan after a cold boot
+while already rolling, once the CPU-headroom gate opens), then releases it so
+CPU usage while driving is essentially zero. Runs at the lowest OS priority.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from typing import Any
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ev.driver_profiles.controller import DriverProfileController
+from openpilot.selfdrive.ev.driver_profiles.cpu_gate import CpuHeadroomGate, set_low_priority
 from openpilot.selfdrive.ev.driver_profiles.face_features import (
   FaceDescriptor,
   extract_descriptor,
@@ -115,9 +117,11 @@ def main() -> None:
   signal.signal(signal.SIGTERM, _handle_sig)
   signal.signal(signal.SIGINT, _handle_sig)
 
+  prio = set_low_priority()
+
   params = Params()
   store = DriverProfileStore()
-  controller = DriverProfileController(store=store)
+  controller = DriverProfileController(store=store, headroom_gate=CpuHeadroomGate())
   grabber = CabinFrameGrabber()
 
   sm = messaging.SubMaster(["carState", "driverStateV2"])
@@ -126,7 +130,8 @@ def main() -> None:
   last_status_key: tuple[Any, ...] | None = None
   last_step_t = 0.0
 
-  cloudlog.info("driver_profilesd: started")
+  cloudlog.info(f"driver_profilesd: started (low_priority={prio}, resumed={controller.resumed_profile_id})")
+  last_v_ego: float | None = None
   try:
     while not stop:
       now = time.monotonic()
@@ -151,6 +156,7 @@ def main() -> None:
       if sm.updated["carState"] or sm.alive["carState"]:
         try:
           v_ego = float(sm["carState"].vEgo)
+          last_v_ego = v_ego
         except Exception:
           v_ego = 0.0
 
@@ -194,6 +200,8 @@ def main() -> None:
       time.sleep(LOOP_DT_S)
   finally:
     grabber.close()
+    # Keep the in-motion latch fresh across a clean restart while driving.
+    controller.on_shutdown(last_v_ego)
 
 
 if __name__ == "__main__":

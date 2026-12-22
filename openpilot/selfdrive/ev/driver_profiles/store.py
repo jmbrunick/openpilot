@@ -44,6 +44,10 @@ def status_path(base_dir: Path | None = None) -> Path:
   return (base_dir or profiles_dir()) / "status.json"
 
 
+def latch_path(base_dir: Path | None = None) -> Path:
+  return (base_dir or profiles_dir()) / "session_latch.json"
+
+
 def atomic_write_json(path: Path, payload: dict[str, Any], mode: int = 0o600) -> None:
   """Write JSON atomically with restricted permissions (0600) and fsync."""
   path.parent.mkdir(parents=True, exist_ok=True)
