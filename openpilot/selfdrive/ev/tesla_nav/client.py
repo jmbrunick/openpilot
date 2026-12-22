@@ -18,6 +18,7 @@ from openpilot.selfdrive.ev.tesla_nav.config import (
 
 TOKEN_REFRESH_MARGIN_S = 300.0  # refresh 5 minutes before expiry
 DEFAULT_TIMEOUT_S = 10.0
+VEHICLE_DATA_ENDPOINTS = "location_data;drive_state"
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,23 @@ def _finite_float(val: Any) -> float | None:
   except (TypeError, ValueError):
     return None
   return f if math.isfinite(f) else None
+
+
+def merge_drive_state(response_obj: dict[str, Any]) -> dict[str, Any] | None:
+  """drive_state block, filled in with any active_route_* fields Tesla put in location_data."""
+  drive_state = response_obj.get("drive_state")
+  location = response_obj.get("location_data")
+  if not isinstance(drive_state, dict):
+    if isinstance(location, dict) and any(k.startswith("active_route_") for k in location):
+      return dict(location)
+    return None
+  if isinstance(location, dict):
+    merged = dict(drive_state)
+    for key, value in location.items():
+      if key.startswith("active_route_") and merged.get(key) in (None, ""):
+        merged[key] = value
+    return merged
+  return drive_state
 
 
 def parse_active_route(drive_state: dict[str, Any] | None) -> ActiveRoute | None:
@@ -178,7 +196,7 @@ def fetch_drive_state(
   config_path: Path | str | None = None,
   timeout: float = DEFAULT_TIMEOUT_S,
 ) -> tuple[DriveStateResult, dict[str, Any]]:
-  """Poll GET /api/1/vehicles/{vin}/vehicle_data?endpoints=drive_state.
+  """Poll GET /api/1/vehicles/{vin}/vehicle_data?endpoints=location_data;drive_state.
 
   Never calls /wake_up; handles 401 with a single automatic token refresh retry.
   """
@@ -201,7 +219,10 @@ def fetch_drive_state(
     headers = {"Authorization": f"Bearer {cfg['access_token']}"}
     calls += 1
     try:
-      resp = http.get(url, params={"endpoints": "drive_state"}, headers=headers, timeout=timeout)
+      # Firmware 2023.38+ only returns location (and the active_route_* fields live
+      # with it) when location_data is requested; drive_state alone can come back
+      # without any route. Ask for both.
+      resp = http.get(url, params={"endpoints": VEHICLE_DATA_ENDPOINTS}, headers=headers, timeout=timeout)
     except requests.RequestException as exc:
       return DriveStateResult(
         ok=False,
@@ -215,7 +236,7 @@ def fetch_drive_state(
       except ValueError:
         return DriveStateResult(ok=False, status_code=200, error="Invalid JSON from Fleet API", api_calls=calls), cfg
       response_obj = payload.get("response") if isinstance(payload, dict) else None
-      drive_state = response_obj.get("drive_state") if isinstance(response_obj, dict) else None
+      drive_state = merge_drive_state(response_obj) if isinstance(response_obj, dict) else None
       if not isinstance(drive_state, dict):
         return DriveStateResult(ok=False, status_code=200, error="Missing drive_state in response", api_calls=calls), cfg
       return DriveStateResult(ok=True, drive_state=drive_state, status_code=200, api_calls=calls), cfg
