@@ -88,6 +88,9 @@ from openpilot.selfdrive.controls.lib.hill_climb import (
 from openpilot.selfdrive.controls.lib.hypermile import (
   effective_nap_follow_dist, read_hypermile_params,
 )
+from openpilot.selfdrive.ev.tesla_nav.turn_speed import (
+  NavTurnSpeedController, nav_turn_slow_enabled,
+)
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 
@@ -275,6 +278,8 @@ class LongitudinalPlanner:
     self._turn_slow = TurnEarlySlow()  # EVTurnModelEarlySlow (nap/turn_model/early_slow.py)
     self._turn_slow_on = turn_param_enabled(self._params) if self._is_preap else False
     self._turn_slow_last_log = -1e9
+    self._nav_turn_speed = NavTurnSpeedController()  # EVNavTurnSlowEnabled (ev/tesla_nav/turn_speed.py)
+    self._nav_turn_slow_on = nav_turn_slow_enabled(self._params)
     self._model_blend_faulted = False
     self._model_blend_last_log = -1e9
     self._model_blend_clock = 0.0
@@ -363,6 +368,7 @@ class LongitudinalPlanner:
       self._cf_mode = read_curve_follow_mode(self._params)
       refresh_curve_speed_scale(self._params)  # EVCurveSpeedScale (nap/curve_speed/scale.py)
       self._turn_slow_on = turn_param_enabled(self._params)
+      self._nav_turn_slow_on = nav_turn_slow_enabled(self._params)
       self._sc_mode = read_sight_cap_mode(self._params)
       self._gap_lock_enabled = gap_lock_param_enabled(self._params)
       self._gap_auth_enabled = authority_param_enabled(self._params)
@@ -484,6 +490,13 @@ class LongitudinalPlanner:
         rb_steer = 0.0
       if self._rb_exit_hold.update(rb_hint is not None and rb_hint.on_roundabout, rb_hint is not None, rb_steer, self.dt):
         v_cruise, v_hud_ms, a_rb_plan = max(v_cruise, v_ego), max(v_hud_ms, v_ego), max(a_rb_plan, 0.0)
+    if (not force_slow_decel) and (not reset_state) and self._nav_turn_slow_on:
+      nav_v_cap = self._nav_turn_speed.update_from_sm(sm, v_ego, v_cruise, self.dt)
+      if nav_v_cap is not None:
+        v_cruise = min(v_cruise, nav_v_cap)
+        v_hud_ms = min(v_hud_ms, nav_v_cap)
+    else:
+      self._nav_turn_speed.reset()
     self._unified_v_cap_ms = float(v_hud_ms)
 
     self.active_nap_follow_dist = effective_nap_follow_dist(self._is_preap, self.nap_follow_dist)

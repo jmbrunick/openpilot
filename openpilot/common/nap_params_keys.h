@@ -272,6 +272,10 @@
     // Reset to Defaults also clear. When on, hardwared keeps started=false
     // after the Pre-AP stock-CC handoff reports ready (or a short timeout).
     {"NAPForceOffroad", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL, "0"}},
+    // Tesla MCU2 Fleet API navigation bridge (selfdrive/ev/tesla_nav). Default Off until configured.
+    {"EVTeslaNavEnabled", {PERSISTENT, BOOL, "0"}},
+    // Pre-turn and highway-exit longitudinal speed ceiling from navInstruction (selfdrive/ev/tesla_nav/turn_speed.py).
+    {"EVNavTurnSlowEnabled", {PERSISTENT, BOOL, "1"}},
     // card → hardwared: stock CC is ENABLED (or handoff gave up). Do not
     // CLEAR_ON_OFFROAD — going offroad is the point. Default off.
     {"NAPForceOffroadHandoffReady", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL, "0"}},

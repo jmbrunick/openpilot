@@ -274,6 +274,25 @@ class NAPLayout(Widget):
     )
     self._main_items.append(self._beam_buttons)
 
+    # ── Navigation ──
+    self._main_items.append(section_header_item("Navigation"))
+
+    self._add_toggle(
+      "NavigationEnabled",
+      "Navigation (alpha)",
+      "Enable openpilot navigation routing (navd) for turn-by-turn route tracking and pre-turn slowing.",
+    )
+    self._add_toggle(
+      "EVTeslaNavEnabled",
+      "Tesla MCU2 Nav Sync",
+      "Poll your Tesla's active navigation destination via Tesla Fleet API while driving and feed it to openpilot. Configure credentials in nap_dash.",
+    )
+    self._add_toggle(
+      "EVNavTurnSlowEnabled",
+      "Slow for Route Turns & Exits",
+      "Smoothly lower cruise speed ahead of upcoming navigation turns and highway exits. Ceiling-only; never raises set speed.",
+    )
+
     # ── Section 5: Actions ──
     self._main_items.append(section_header_item("Actions"))
 
