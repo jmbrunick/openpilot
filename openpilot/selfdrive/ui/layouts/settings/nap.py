@@ -292,6 +292,11 @@ class NAPLayout(Widget):
       "Slow for Route Turns & Exits",
       "Smoothly lower cruise speed ahead of upcoming navigation turns and highway exits. Ceiling-only; never raises set speed.",
     )
+    self._add_toggle(
+      "EVDriverProfilesEnabled",
+      "Auto Driver Profiles",
+      "Automatically recognize each driver from the cabin camera when sitting down and switch saved openpilot preferences. Zero setup required.",
+    )
 
     # ── Section 5: Actions ──
     self._main_items.append(section_header_item("Actions"))

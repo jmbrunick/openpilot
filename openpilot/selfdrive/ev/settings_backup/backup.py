@@ -148,6 +148,7 @@ EV_ONLY_KEYS: tuple[str, ...] = (
   "EVTeslaNavEnabled",
   "EVNavTurnSlowEnabled",
   "EVTeslaNavSetupPrompted",
+  "EVDriverProfilesEnabled",
 )
 
 ALL_BACKED_UP_KEYS: tuple[str, ...] = (
@@ -197,6 +198,7 @@ _BOOL_KEYS = frozenset({
   "DisengageOnAccelerator", "IsMetric", "NavigationEnabled",
   # Tesla MCU2 Nav Sync
   "EVTeslaNavEnabled", "EVNavTurnSlowEnabled", "EVTeslaNavSetupPrompted",
+  "EVDriverProfilesEnabled",
 })
 
 _INT_KEYS = frozenset({

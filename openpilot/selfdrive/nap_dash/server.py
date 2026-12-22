@@ -40,6 +40,9 @@ from openpilot.selfdrive.nap_dash.talk_api import TALK, parse_active
 from openpilot.selfdrive.nap_dash.tesla_nav_api import (
   TeslaNavError, handle_tesla_nav, handle_tesla_nav_exchange, read_tesla_nav,
 )
+from openpilot.selfdrive.nap_dash.driver_profiles_api import (
+  DriverProfilesError, handle_driver_profiles, read_driver_profiles,
+)
 from openpilot.selfdrive.nap_dash.settings import SettingError
 from openpilot.selfdrive.nap_dash.system_api import (
   SoftwareError,
@@ -446,6 +449,11 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(read_tesla_nav(_params()), cache_control="no-store, max-age=0")
       except Exception as exc:
         return self.send_json({"error": str(exc)}, 500, cache_control="no-store, max-age=0")
+    if path == "/api/driver_profiles":
+      try:
+        return self.send_json(read_driver_profiles(_params()), cache_control="no-store, max-age=0")
+      except Exception as exc:
+        return self.send_json({"error": str(exc)}, 500, cache_control="no-store, max-age=0")
     if path == "/api/software":
       try:
         return self.send_json(read_software(_params()))
@@ -464,6 +472,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(handle_tesla_nav(payload, _params()), cache_control="no-store, max-age=0")
       if path == "/api/tesla_nav/exchange":
         return self.send_json(handle_tesla_nav_exchange(payload, _params()), cache_control="no-store, max-age=0")
+      if path == "/api/driver_profiles":
+        return self.send_json(handle_driver_profiles(payload, _params()), cache_control="no-store, max-age=0")
       if path == "/api/software":
         return self.send_json(handle_software(payload, _params()))
       if path == "/api/force_offroad":
@@ -488,7 +498,7 @@ class Handler(BaseHTTPRequestHandler):
       return self.send_json(snap)
     except (AckError, SignError) as exc:
       return self.send_json({"error": str(exc)}, 400)
-    except (SoftwareError, TeslaNavError) as exc:
+    except (SoftwareError, TeslaNavError, DriverProfilesError) as exc:
       return self.send_json({"error": str(exc)}, 400)
     except SettingError as exc:
       return self.send_json({"error": str(exc)}, 400)
