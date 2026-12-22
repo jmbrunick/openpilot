@@ -430,6 +430,7 @@ function showPanel(id) {
   if (id === "network") loadNetwork();
   if (id === "software") loadSoftware();
   if (id === "tesla_nav") loadTeslaNav();
+  if (id === "driver_profiles") loadDriverProfiles();
 }
 
 function renderDrive() {
@@ -488,6 +489,12 @@ function renderNav() {
   if (current === "tesla_nav") tnav.className = "on";
   tnav.onclick = function () { showPanel("tesla_nav"); };
   nav.appendChild(tnav);
+  var dp = document.createElement("button");
+  dp.type = "button";
+  dp.textContent = "Drivers";
+  if (current === "driver_profiles") dp.className = "on";
+  dp.onclick = function () { showPanel("driver_profiles"); };
+  nav.appendChild(dp);
   var bm = document.createElement("button");
   bm.type = "button";
   bm.id = "bookmark";
@@ -541,6 +548,15 @@ function renderMain() {
     box.className = "row span";
     box.textContent = "Loading Tesla Nav…";
     root.appendChild(box);
+    fitPane();
+    return;
+  }
+  if (current === "driver_profiles") {
+    var dpbox = document.createElement("div");
+    dpbox.id = "driverprofiles";
+    dpbox.className = "row span";
+    dpbox.textContent = "Loading driver profiles…";
+    root.appendChild(dpbox);
     fitPane();
     return;
   }
@@ -1751,6 +1767,116 @@ getJSON("/api/manifest", function (err, data) {
   refresh();
   setInterval(refresh, 4000);
 });
+
+function loadDriverProfiles() {
+  getJSON("/api/driver_profiles", function (err, data) {
+    var root = document.getElementById("driverprofiles");
+    if (!root || current !== "driver_profiles") return;
+    if (err) { root.textContent = "Driver profiles unavailable"; return; }
+    renderDriverProfiles(root, data);
+  });
+}
+
+function renderDriverProfiles(root, data) {
+  while (root.firstChild) root.removeChild(root.firstChild);
+  var hdr = document.createElement("div");
+  hdr.style.marginBottom = "10px";
+  var st = (data && data.status) || {};
+  hdr.textContent = "Auto Driver Profiles (" + (data && data.enabled ? "On" : "Off") + ")" +
+    (st.active_profile_name ? " — Active: " + st.active_profile_name : "");
+  root.appendChild(hdr);
+
+  var list = (data && data.profiles) || [];
+  if (!list.length) {
+    var empty = document.createElement("div");
+    empty.textContent = "No driver profiles learned yet. Profiles are created automatically when someone sits down or changes settings.";
+    root.appendChild(empty);
+  } else {
+    for (var i = 0; i < list.length; i++) {
+      (function (p) {
+        var row = document.createElement("div");
+        row.style.display = "flex";
+        row.style.alignItems = "center";
+        row.style.gap = "8px";
+        row.style.flexWrap = "wrap";
+        var label = document.createElement("span");
+        label.style.flex = "1";
+        label.textContent = p.name + " (" + p.settings_count + " settings, " + p.exemplars_count + " snapshots)";
+        row.appendChild(label);
+
+        var ren = document.createElement("button");
+        ren.type = "button";
+        ren.textContent = "Rename";
+        ren.onclick = function () {
+          var nn = window.prompt("New name for " + p.name + ":", p.name);
+          if (!nn || !nn.trim()) return;
+          postJSON("/api/driver_profiles", { action: "rename", id: p.id, name: nn.trim() }, function (err, d) {
+            if (!err && d) renderDriverProfiles(root, d);
+          });
+        };
+        row.appendChild(ren);
+
+        var del = document.createElement("button");
+        del.type = "button";
+        del.textContent = "Delete";
+        del.onclick = function () {
+          if (!window.confirm("Delete profile " + p.name + "?")) return;
+          postJSON("/api/driver_profiles", { action: "delete", id: p.id }, function (err, d) {
+            if (!err && d) renderDriverProfiles(root, d);
+          });
+        };
+        row.appendChild(del);
+
+        var rel = document.createElement("button");
+        rel.type = "button";
+        rel.textContent = "Release Mode: " + (p.release_mode ? "On" : "Off");
+        rel.onclick = function () {
+          postJSON("/api/driver_profiles", { action: "release_mode", id: p.id, enabled: !p.release_mode }, function (err, d) {
+            if (!err && d) renderDriverProfiles(root, d);
+          });
+        };
+        row.appendChild(rel);
+
+        var card = document.createElement("div");
+        card.style.marginBottom = "8px";
+        card.appendChild(row);
+        if (p.release_mode) {
+          var note = document.createElement("div");
+          note.style.fontSize = "0.85em";
+          note.style.opacity = "0.8";
+          var rm = (data && data.release_manifest) || {};
+          var syncTxt = rm.fallback || !rm.synced_at ? "built-in fallback" :
+            ("synced " + new Date(rm.synced_at * 1000).toLocaleString() + (rm.release_commit ? " (" + rm.release_commit + ")" : ""));
+          note.textContent = "Runs the ev-release feature set. Alpha-only features off: " +
+            ((rm.alpha_only_keys || []).join(", ") || "none") + ". ev-release list: " + syncTxt + ".";
+          card.appendChild(note);
+        }
+        root.appendChild(card);
+      })(list[i]);
+    }
+    var rst = document.createElement("button");
+    rst.type = "button";
+    rst.textContent = "Reset All Profiles";
+    rst.onclick = function () {
+      if (!window.confirm("Delete all auto-learned driver profiles?")) return;
+      postJSON("/api/driver_profiles", { action: "reset", confirm: true }, function (err, d) {
+        if (!err && d) renderDriverProfiles(root, d);
+      });
+    };
+    root.appendChild(rst);
+    var sync = document.createElement("button");
+    sync.type = "button";
+    sync.textContent = "Sync ev-release Now";
+    sync.style.marginLeft = "8px";
+    sync.onclick = function () {
+      postJSON("/api/driver_profiles", { action: "sync_release" }, function (err, d) {
+        if (!err && d) renderDriverProfiles(root, d);
+      });
+    };
+    root.appendChild(sync);
+  }
+  fitPane();
+}
 </script>
 </body>
 </html>

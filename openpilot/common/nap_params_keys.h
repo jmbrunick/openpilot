@@ -279,6 +279,12 @@
     // Tesla Nav Sync onboarding: set once the first-run "Set up Tesla Nav Sync?" prompt is answered
     // (or the toggle is used), so the prompt never nags on later boots.
     {"EVTeslaNavSetupPrompted", {PERSISTENT, BOOL, "0"}},
+    // Automatic zero-setup driver profile recognition (selfdrive/ev/driver_profiles).
+    {"EVDriverProfilesEnabled", {PERSISTENT, BOOL, "1"}},
+    // Per-driver Release Mode runtime state (driver_profiles/release_sync.py): "1" while the active
+    // driver uses the ev-release feature set, plus the comma-separated alpha-only keys to hide in Settings -> EV.
+    {"EVActiveDriverReleaseMode", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
+    {"EVDriverProfileHiddenToggles", {CLEAR_ON_MANAGER_START, STRING, ""}},
     // card → hardwared: stock CC is ENABLED (or handoff gave up). Do not
     // CLEAR_ON_OFFROAD — going offroad is the point. Default off.
     {"NAPForceOffroadHandoffReady", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL, "0"}},
