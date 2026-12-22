@@ -4,7 +4,9 @@
 Subscribes to carState, driverStateV2, and can (for GTW_driverPresent).
 Lazily connects to the cabin camera (VISION_STREAM_CABIN) ONLY during the
 one-shot seat-entry identification (or the single startup scan after a cold boot
-while already rolling, once the CPU-headroom gate opens), then releases it so
+while already rolling, once the CPU-headroom gate opens) and during the short
+gentle re-attempt windows while a covered face (sunglasses + mask/scarf) is
+being re-checked, then releases it so
 CPU usage while driving is essentially zero. Runs at the lowest OS priority.
 """
 from __future__ import annotations
@@ -18,8 +20,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ev.driver_profiles.controller import DriverProfileController
 from openpilot.selfdrive.ev.driver_profiles.cpu_gate import CpuHeadroomGate, set_low_priority
 from openpilot.selfdrive.ev.driver_profiles.face_features import (
-  FaceDescriptor,
-  extract_descriptor,
+  extract_face_reading,
   extract_y_plane_from_nv12,
   face_bbox_from_driver_state,
 )
@@ -66,8 +67,12 @@ class CabinFrameGrabber:
     except Exception:
       return False
 
-  def grab_descriptor(self, driver_state_msg: Any, now: float) -> FaceDescriptor | None:
-    """Grab one cabin Y-plane frame and extract a central-face descriptor if face is clear."""
+  def grab_descriptor(self, driver_state_msg: Any, now: float) -> Any:
+    """Grab one cabin Y-plane frame and extract a central-face reading if face is clear.
+
+    Returns a FaceDescriptor, an UnusableFace when both the eyes and the
+    nose/mouth are covered (sunglasses + mask/scarf), or None otherwise.
+    """
     if driver_state_msg is None:
       return None
     try:
@@ -95,7 +100,7 @@ class CabinFrameGrabber:
       sg_prob = float(driver_data.sunglassesProb)
     except Exception:
       sg_prob = 0.0
-    return extract_descriptor(gray, bbox, sunglasses_prob=sg_prob, now=now)
+    return extract_face_reading(gray, bbox, sunglasses_prob=sg_prob, now=now)
 
 
 def _write_status(controller: DriverProfileController) -> None:

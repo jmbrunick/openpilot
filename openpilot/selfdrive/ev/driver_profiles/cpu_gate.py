@@ -47,6 +47,21 @@ class CpuHeadroomGate:
     self.opened: bool = False
     self.last_load: float | None = None
 
+  def has_headroom_now(self, now: float) -> bool:
+    """Current-load check for gentle backoff retries (never latches, no timeout override).
+
+    Re-samples at most every sample_interval_s. Unreadable load -> do not block.
+    """
+    now = float(now)
+    if (now - self._last_sample_at) >= self.sample_interval_s:
+      self._last_sample_at = now
+      try:
+        self.last_load = self.load_reader()
+      except Exception:
+        self.last_load = None
+      self._instant_ok = self.last_load is None or float(self.last_load) <= self.max_load_per_cpu
+    return bool(getattr(self, "_instant_ok", True))
+
   def ready(self, now: float) -> bool:
     now = float(now)
     if self.opened:

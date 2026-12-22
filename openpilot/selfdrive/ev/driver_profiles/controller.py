@@ -19,7 +19,14 @@ Rules:
    - If an unrecognized guest never changes any setting -> no junk profile is created.
 4. Seat exit (GTW_driverPresent False for debounce, or offroad) resets the session lock
    so the next driver who sits down is checked fresh.
-5. In-motion reboot latch (session_latch.json, 0600 atomic): while an identified driver
+5. Dual-occlusion / obscured-face gentle retry: if no clean face reading can be
+   obtained (sunglasses AND mask/scarf covering the face, or the face is
+   temporarily obscured), never create a profile, never lock as UNRECOGNIZED,
+   and never give up after the 20 s / 90 s window. Instead keep the session
+   IDENTIFYING in a low-priority backoff: release the cabin camera between
+   checks and re-attempt about every 14 s (only when the CPU has headroom, and
+   allowed while moving). A clear reading runs the normal match/apply/lock.
+6. In-motion reboot latch (session_latch.json, 0600 atomic): while an identified driver
    is in motion, remember that driver (throttled writes). If the daemon restarts within
    LATCH_MAX_AGE_S and the latch says in_motion, resume that driver without any camera
    scan. Parked + seat exit / offroad clears the latch.
@@ -33,7 +40,11 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from openpilot.selfdrive.ev.driver_profiles.cpu_gate import CpuHeadroomGate
-from openpilot.selfdrive.ev.driver_profiles.face_features import FaceDescriptor
+from openpilot.selfdrive.ev.driver_profiles.face_features import (
+  FaceDescriptor,
+  UnusableFace,
+  is_usable_descriptor,
+)
 from openpilot.selfdrive.ev.driver_profiles.params_allowlist import (
   apply_tracked_settings,
   settings_diff,
@@ -54,6 +65,9 @@ STARTUP_IDENTIFY_TIMEOUT_S = 90.0
 APPLY_SUPPRESS_S = 2.5
 LATCH_REFRESH_S = 30.0
 LATCH_MAX_AGE_S = 300.0
+# Gentle backoff retry after an unusable/obscured face reading.
+RETRY_INTERVAL_S = 14.0        # one re-attempt about every 12-15 s
+RETRY_ATTEMPT_WINDOW_S = 2.5   # camera open at most this long per re-attempt
 
 STATE_EMPTY = "EMPTY"
 STATE_IDENTIFYING = "IDENTIFYING"
@@ -151,6 +165,14 @@ class DriverProfileController:
     self._was_in_motion = False
     self.resumed_profile_id: str | None = self._try_resume_from_latch()
 
+    # Gentle backoff retry bookkeeping
+    self._retry_backoff = False
+    self._retry_attempt_active = False
+    self._next_retry_at = 0.0
+    self._retry_attempt_started: float | None = None
+    self._scan_attempted = False
+    self._retry_count = 0
+
   # ------------------------------------------------------------------ helpers
   def _active_name(self) -> str | None:
     if self.active_profile_id and self.active_profile_id in self.store.profiles:
@@ -162,12 +184,43 @@ class DriverProfileController:
 
   @property
   def needs_camera(self) -> bool:
-    """True only while actively waiting to capture the one-shot seat-entry face."""
+    """True only while actively waiting to capture the one-shot seat-entry face.
+
+    During the gentle backoff retry the camera is released between checks and
+    only needed for the short re-attempt window.
+    """
     if self.session_state != STATE_IDENTIFYING:
       return False
+    if self._retry_backoff:
+      return self._retry_attempt_active
     if self._startup_session and self.headroom_gate is not None and not self.headroom_gate.opened:
       return False
     return True
+
+  @property
+  def retry_backoff(self) -> bool:
+    return self._retry_backoff and self.session_state == STATE_IDENTIFYING
+
+  def _reset_retry(self) -> None:
+    self._retry_backoff = False
+    self._retry_attempt_active = False
+    self._next_retry_at = 0.0
+    self._retry_attempt_started = None
+    self._scan_attempted = False
+
+  def _retry_headroom_ok(self, now: float) -> bool:
+    if self.headroom_gate is None:
+      return True
+    try:
+      return bool(self.headroom_gate.has_headroom_now(now))
+    except Exception:
+      return True
+
+  def _enter_backoff(self, now: float) -> None:
+    self._retry_backoff = True
+    self._retry_attempt_active = False
+    self._retry_attempt_started = None
+    self._next_retry_at = now + RETRY_INTERVAL_S
 
   def status_snapshot(self) -> dict[str, Any]:
     return {
@@ -179,6 +232,8 @@ class DriverProfileController:
       "profiles_count": len(self.store.profiles),
       "last_match_score": round(self._last_match_score, 4) if self._last_match_score is not None else None,
       "resumed_from_latch": self._resumed_from_latch,
+      "retry_backoff": self.retry_backoff,
+      "retry_attempts": self._retry_count,
     }
 
   # ------------------------------------------------------------------ latch
@@ -254,6 +309,93 @@ class DriverProfileController:
       except Exception:
         pass
 
+  # ------------------------------------------------------------------ identification
+  def _finish_identification(self, desc: FaceDescriptor, now: float, params: Any) -> StepResult:
+    """Normal one-shot match / apply / lock for a clean face reading."""
+    self._startup_scan_open = False
+    self._startup_session = False
+    self._retry_backoff = False
+    self._retry_attempt_active = False
+    current_settings = snapshot_tracked_settings(params)
+    # Case A: First driver ever -> auto-baseline Driver 1
+    if not self.store.profiles:
+      prof = self.store.create_profile(desc, current_settings, now=now)
+      self.active_profile_id = prof.id
+      self.session_state = STATE_IDENTIFIED
+      self._last_known_settings = dict(prof.settings)
+      self._last_match_score = 1.0
+      return StepResult(
+        event="baseline_created",
+        session_state=self.session_state,
+        active_profile_id=prof.id,
+        active_profile_name=prof.name,
+        match_score=1.0,
+      )
+
+    # Case B: Match against existing profiles
+    matched, best_score, _second = self.store.match(desc)
+    self._last_match_score = best_score
+    if matched is not None:
+      self.active_profile_id = matched.id
+      self.session_state = STATE_IDENTIFIED
+      applied = apply_tracked_settings(params, matched.settings)
+      # Anti-feedback-loop guard: our own apply must never trigger learning
+      self._last_known_settings = snapshot_tracked_settings(params)
+      self._suppress_watch_until = now + self.apply_suppress_s
+      self.store.touch_seen(matched.id, descriptor=desc, now=now)
+      return StepResult(
+        event="profile_applied",
+        session_state=self.session_state,
+        active_profile_id=matched.id,
+        active_profile_name=matched.name,
+        applied_keys=tuple(applied),
+        match_score=best_score,
+      )
+
+    # Case C: Unrecognized person -> hold descriptor, do NOT create junk profile yet
+    self.pending_unknown_descriptor = desc
+    self.active_profile_id = None
+    self.session_state = STATE_UNRECOGNIZED
+    self._last_known_settings = current_settings
+    return StepResult(
+      event="unrecognized_held",
+      session_state=self.session_state,
+      active_profile_id=None,
+      active_profile_name=None,
+      match_score=best_score,
+    )
+
+  def _step_retry_backoff(
+    self,
+    now: float,
+    params: Any,
+    capture_fn: Callable[[float], Any],
+  ) -> StepResult | None:
+    """Gentle low-priority retry while IDENTIFYING after an unusable reading.
+
+    Camera stays released between checks. About every RETRY_INTERVAL_S, if the
+    CPU has headroom, open a short attempt window (allowed while moving). A
+    clean reading finishes identification and locks for the seat session.
+    """
+    if not self._retry_attempt_active:
+      if now < self._next_retry_at:
+        return None
+      if not self._retry_headroom_ok(now):
+        return None  # busy: keep camera released, check again next tick
+      self._retry_attempt_active = True
+      self._retry_attempt_started = now
+      self._retry_count += 1
+
+    reading = capture_fn(now)
+    if is_usable_descriptor(reading):
+      return self._finish_identification(reading, now, params)
+
+    started = self._retry_attempt_started if self._retry_attempt_started is not None else now
+    if isinstance(reading, UnusableFace) or (now - started) >= RETRY_ATTEMPT_WINDOW_S:
+      # Still covered/obscured -> release camera and sleep until the next gentle retry.
+      self._enter_backoff(now)
+    return None
+
   # ------------------------------------------------------------------ step
   def step(
     self,
@@ -309,6 +451,7 @@ class DriverProfileController:
       self._resumed_from_latch = False
       self._startup_session = False
       self._startup_scan_open = False
+      self._reset_retry()
       self._last_known_settings = snapshot_tracked_settings(params)
       return StepResult(
         event="session_reset",
@@ -345,75 +488,56 @@ class DriverProfileController:
       self._last_scan_tick = None
       self._last_match_score = None
       self._startup_session = self._startup_scan_open
+      self._reset_retry()
       self._last_known_settings = snapshot_tracked_settings(params)
 
     parked = self._is_parked(v_ego)
 
     # 3. One-shot identification. Parked normally; the single startup scan may also
     #    run while already moving (cold boot while rolling), after CPU headroom opens.
-    scan_allowed = parked or (self._startup_session and self._startup_scan_open)
-    if self.session_state == STATE_IDENTIFYING and scan_allowed:
-      gate_open = True
-      if self._startup_session and self.headroom_gate is not None:
-        gate_open = self.headroom_gate.ready(now)
-      if gate_open:
-        if self._last_scan_tick is not None:
-          self._identify_active_s += max(0.0, min(5.0, now - self._last_scan_tick))
-        self._last_scan_tick = now
-        timeout = self.startup_identify_timeout_s if self._startup_session else self.identify_timeout_s
-        timed_out = self._identify_active_s > timeout
-        if not timed_out:
-          desc = capture_fn(now)
-          if desc is not None:
-            self._startup_scan_open = False
-            self._startup_session = False
-            current_settings = snapshot_tracked_settings(params)
-            # Case A: First driver ever -> auto-baseline Driver 1
-            if not self.store.profiles:
-              prof = self.store.create_profile(desc, current_settings, now=now)
-              self.active_profile_id = prof.id
-              self.session_state = STATE_IDENTIFIED
-              self._last_known_settings = dict(prof.settings)
-              self._last_match_score = 1.0
+    if self.session_state == STATE_IDENTIFYING and self._retry_backoff:
+      res = self._step_retry_backoff(now, params, capture_fn)
+      if res is not None:
+        return res
+    else:
+      scan_allowed = parked or (self._startup_session and self._startup_scan_open)
+      if self.session_state == STATE_IDENTIFYING and not scan_allowed and not parked and self._scan_attempted:
+        # The seat-entry scan started while parked but the car pulled away before a
+        # clean reading arrived (e.g. face covered) -> keep gently retrying in motion.
+        self._enter_backoff(now)
+      if self.session_state == STATE_IDENTIFYING and scan_allowed and not self._retry_backoff:
+        gate_open = True
+        if self._startup_session and self.headroom_gate is not None:
+          gate_open = self.headroom_gate.ready(now)
+        if gate_open:
+          if self._last_scan_tick is not None:
+            self._identify_active_s += max(0.0, min(5.0, now - self._last_scan_tick))
+          self._last_scan_tick = now
+          timeout = self.startup_identify_timeout_s if self._startup_session else self.identify_timeout_s
+          timed_out = self._identify_active_s > timeout
+          if not timed_out:
+            reading = capture_fn(now)
+            self._scan_attempted = True
+            if isinstance(reading, UnusableFace):
+              # Sunglasses + mask/scarf: unusable reading -> gentle backoff, no lock.
+              self._enter_backoff(now)
               return StepResult(
-                event="baseline_created",
+                event="face_occluded_retry",
                 session_state=self.session_state,
-                active_profile_id=prof.id,
-                active_profile_name=prof.name,
-                match_score=1.0,
+                active_profile_id=None,
+                active_profile_name=None,
               )
-
-            # Case B: Match against existing profiles
-            matched, best_score, _second = self.store.match(desc)
-            self._last_match_score = best_score
-            if matched is not None:
-              self.active_profile_id = matched.id
-              self.session_state = STATE_IDENTIFIED
-              applied = apply_tracked_settings(params, matched.settings)
-              # Anti-feedback-loop guard: our own apply must never trigger learning
-              self._last_known_settings = snapshot_tracked_settings(params)
-              self._suppress_watch_until = now + self.apply_suppress_s
-              self.store.touch_seen(matched.id, descriptor=desc, now=now)
-              return StepResult(
-                event="profile_applied",
-                session_state=self.session_state,
-                active_profile_id=matched.id,
-                active_profile_name=matched.name,
-                applied_keys=tuple(applied),
-                match_score=best_score,
-              )
-
-            # Case C: Unrecognized person -> hold descriptor, do NOT create junk profile yet
-            self.pending_unknown_descriptor = desc
-            self.active_profile_id = None
-            self.session_state = STATE_UNRECOGNIZED
-            self._last_known_settings = current_settings
+            if is_usable_descriptor(reading):
+              return self._finish_identification(reading, now, params)
+          else:
+            # No clean reading within the initial window: do not give up or lock;
+            # keep gently retrying at low priority for the rest of the seat session.
+            self._enter_backoff(now)
             return StepResult(
-              event="unrecognized_held",
+              event="identify_deferred_retry",
               session_state=self.session_state,
               active_profile_id=None,
               active_profile_name=None,
-              match_score=best_score,
             )
 
     # 4. Settings-change watcher (skipped during anti-feedback suppress window)
@@ -446,9 +570,9 @@ class DriverProfileController:
           # 4b. Unrecognized seated person changed a setting -> auto-create Driver N!
           if self.session_state == STATE_UNRECOGNIZED:
             desc = self.pending_unknown_descriptor
-            if desc is None and parked:
+            if desc is None and parked and not self._retry_backoff:
               desc = capture_fn(now)
-            if desc is not None:
+            if is_usable_descriptor(desc):
               prof = self.store.create_profile(desc, current_settings, now=now)
               self.active_profile_id = prof.id
               self.pending_unknown_descriptor = None
@@ -461,9 +585,9 @@ class DriverProfileController:
               )
 
           # 4c. Setting changed immediately on seat entry while still IDENTIFYING (parked only)
-          if self.session_state == STATE_IDENTIFYING and parked:
+          if self.session_state == STATE_IDENTIFYING and parked and not self._retry_backoff:
             desc = capture_fn(now)
-            if desc is not None:
+            if is_usable_descriptor(desc):
               matched, best_score, _second = self.store.match(desc)
               self._last_match_score = best_score
               if matched is not None:

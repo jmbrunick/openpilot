@@ -39,6 +39,29 @@ CLEAR_LOWER_WEIGHT = 0.55
 OCCLUDED_UPPER_WEIGHT = 0.08
 OCCLUDED_LOWER_WEIGHT = 0.92
 
+# Dual-occlusion (sunglasses + mask/scarf) detection.
+# Eye band counts as occluded at/above this eye_occlusion value.
+EYE_BAND_OCCLUDED_MIN = 0.55
+# Lower band (nose/mouth) counts as covered when the fraction of strong-edge
+# pixels in the raw lower band falls below this (a mask/scarf is mostly flat).
+LOWER_BAND_EDGE_MAG = 40.0
+LOWER_BAND_FLAT_EDGE_FRAC = 0.05   # at/below -> fully flat (occlusion 1.0)
+LOWER_BAND_CLEAR_EDGE_FRAC = 0.14  # at/above -> textured lower face (occlusion 0.0)
+LOWER_BAND_OCCLUDED_MIN = 0.50
+
+
+@dataclass(frozen=True)
+class UnusableFace:
+  """Explicit 'no clean reading' result (never a descriptor, never stored)."""
+  reason: str = "dual_occluded"
+  eye_occlusion: float = 0.0
+  lower_occlusion: float = 0.0
+
+
+def is_usable_descriptor(reading: Any) -> bool:
+  """True only for a real FaceDescriptor (not None, not an UnusableFace)."""
+  return isinstance(reading, FaceDescriptor)
+
 
 @dataclass(frozen=True)
 class FaceDescriptor:
@@ -207,6 +230,37 @@ def estimate_eye_occlusion(
   return float(np.clip(max(prob, heuristic), 0.0, 1.0))
 
 
+def estimate_lower_occlusion(central_patch: np.ndarray) -> float:
+  """Estimate nose/mouth-band occlusion in [0.0, 1.0] (mask, scarf, face covering).
+
+  Uses raw (non-normalized) lower-band edge energy so a mostly flat covering
+  reads as occluded, while a normal nose/mouth/lip structure reads as clear.
+  """
+  if central_patch is None or central_patch.ndim < 2 or central_patch.shape[0] < PATCH_SIZE - 4:
+    return 0.0
+  lower = central_patch[LOWER_START_ROW + 2:, 8:56].astype(np.float32)
+  if lower.size < 16:
+    return 0.0
+  gx = cv2.Sobel(lower, cv2.CV_32F, 1, 0, ksize=3)
+  gy = cv2.Sobel(lower, cv2.CV_32F, 0, 1, ksize=3)
+  mag = np.sqrt(gx * gx + gy * gy)
+  edge_frac = float(np.mean(mag > LOWER_BAND_EDGE_MAG))
+  if edge_frac >= LOWER_BAND_CLEAR_EDGE_FRAC:
+    return 0.0
+  if edge_frac <= LOWER_BAND_FLAT_EDGE_FRAC:
+    return 1.0
+  span = LOWER_BAND_CLEAR_EDGE_FRAC - LOWER_BAND_FLAT_EDGE_FRAC
+  return float(np.clip((LOWER_BAND_CLEAR_EDGE_FRAC - edge_frac) / span, 0.0, 1.0))
+
+
+def is_dual_occluded(eye_occlusion: float, lower_occlusion: float) -> bool:
+  """True when BOTH the eye band and the nose/mouth band are covered."""
+  return (
+    float(eye_occlusion) >= EYE_BAND_OCCLUDED_MIN
+    and float(lower_occlusion) >= LOWER_BAND_OCCLUDED_MIN
+  )
+
+
 def _band_descriptor(norm_band: np.ndarray, grid_cols: int = 4, grid_rows: int = 2) -> np.ndarray:
   """Compute an L2-normalized local gradient + structural descriptor for one face band."""
   h, w = norm_band.shape
@@ -260,18 +314,27 @@ def _band_descriptor(norm_band: np.ndarray, grid_cols: int = 4, grid_rows: int =
   return vec
 
 
-def extract_descriptor(
+def extract_face_reading(
   gray: np.ndarray,
   face_bbox: tuple[int, int, int, int],
   sunglasses_prob: float = 0.0,
   now: float = 0.0,
-) -> FaceDescriptor | None:
-  """Extract a central-face FaceDescriptor from a grayscale cabin camera frame."""
+) -> FaceDescriptor | UnusableFace | None:
+  """Extract a central-face reading from a grayscale cabin camera frame.
+
+  Returns a FaceDescriptor when the face is usable, an UnusableFace when the
+  eyes AND the nose/mouth are both covered (sunglasses + mask/scarf) so the
+  reading must not be matched or stored, or None if the crop failed.
+  """
   central = crop_central_face(gray, face_bbox, out_size=PATCH_SIZE)
   if central is None:
     return None
 
   eye_occ = estimate_eye_occlusion(central, sunglasses_prob=sunglasses_prob)
+  lower_occ = estimate_lower_occlusion(central)
+  if is_dual_occluded(eye_occ, lower_occ):
+    return UnusableFace(reason="dual_occluded", eye_occlusion=eye_occ, lower_occlusion=lower_occ)
+
   # Normalize upper and lower bands independently so sunglasses in the eye band
   # never distort nose/mouth illumination statistics or bleed across the boundary.
   upper_band = _normalize_illumination(central[:UPPER_END_ROW, :])
@@ -286,6 +349,17 @@ def extract_descriptor(
     eye_occlusion=eye_occ,
     captured_at=float(now),
   )
+
+
+def extract_descriptor(
+  gray: np.ndarray,
+  face_bbox: tuple[int, int, int, int],
+  sunglasses_prob: float = 0.0,
+  now: float = 0.0,
+) -> FaceDescriptor | None:
+  """Extract a central-face FaceDescriptor, or None if unusable/dual-occluded."""
+  reading = extract_face_reading(gray, face_bbox, sunglasses_prob=sunglasses_prob, now=now)
+  return reading if isinstance(reading, FaceDescriptor) else None
 
 
 def adaptive_band_weights(eye_occlusion: float) -> tuple[float, float]:
