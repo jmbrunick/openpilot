@@ -51,6 +51,8 @@ class AugmentedRoadView(CameraView):
     self.alert_renderer = AlertRenderer()
     self.driver_state_renderer = DriverStateRenderer()
     self._muted_view = MutedRoadView(lambda: get_alert(ui_state.sm) is not None)  # NAP Screen Muting
+    from openpilot.selfdrive.ev.draggy.hud import DraggyHud
+    self._draggy_hud = DraggyHud(self._hud_renderer, self.alert_renderer)  # EV Draggy (on-command timer)
 
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
@@ -92,6 +94,7 @@ class AugmentedRoadView(CameraView):
     self._radar_hud.render(radar_hud_rect(self._content_rect))
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
+    self._draggy_hud.render(self._content_rect)  # EV Draggy overlay
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
@@ -109,6 +112,8 @@ class AugmentedRoadView(CameraView):
       return
     try:
       if self._hud_renderer.touch_on_hud_button(pos.x, pos.y):
+        return
+      if self._draggy_hud.owns_touch(pos.x, pos.y):  # EV Draggy buttons
         return
     except Exception:
       pass

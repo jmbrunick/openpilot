@@ -431,6 +431,167 @@ function showPanel(id) {
   if (id === "software") loadSoftware();
 }
 
+var draggyTimer = null;
+function draggyPost(action, id) {
+  var body = { action: action };
+  if (id) body.id = id;
+  postJSON("/api/draggy", body, function (err, data) {
+    if (err) { setStatus(err.message || "Draggy request failed", true); return; }
+    if (data && data.ok === false && data.reason === "disabled") setStatus("Draggy is turned off in Settings > NAP");
+    if (current === "draggy") renderDraggyData(data);
+  });
+}
+function draggyFmt(x, suffix, digits) {
+  if (x === null || x === undefined) return "—";
+  return Number(x).toFixed(digits === undefined ? 2 : digits) + (suffix || "");
+}
+function draggyCell(row, text) {
+  var c = document.createElement("span");
+  c.style.display = "table-cell";
+  c.style.padding = "4px 8px";
+  c.textContent = text;
+  row.appendChild(c);
+}
+function renderDraggy(root) {
+  var box = document.createElement("div");
+  box.id = "draggy";
+  box.className = "row span";
+  box.textContent = "Loading Draggy…";
+  root.appendChild(box);
+  loadDraggy();
+  if (draggyTimer) clearInterval(draggyTimer);
+  draggyTimer = setInterval(function () {
+    if (current !== "draggy") { clearInterval(draggyTimer); draggyTimer = null; return; }
+    loadDraggy();
+  }, 1000);
+}
+function loadDraggy() {
+  getJSON("/api/draggy", function (err, data) {
+    if (current !== "draggy") return;
+    if (err || !data || data.error) {
+      var box = document.getElementById("draggy");
+      if (box) box.textContent = (err && err.message) || (data && data.error) || "Draggy unavailable";
+      return;
+    }
+    renderDraggyData(data);
+  });
+}
+function renderDraggyData(data) {
+  var box = document.getElementById("draggy");
+  if (!box || !data) return;
+  while (box.firstChild) box.removeChild(box.firstChild);
+  var st = data.status || {};
+  var state = st.state || "idle";
+  var metric = !!data.metric;
+  var h = document.createElement("div");
+  h.className = "sech";
+  h.textContent = "Draggy performance timer";
+  box.appendChild(h);
+  var line = document.createElement("div");
+  line.className = "rowlabel";
+  var txt;
+  if (!data.enabled) txt = "Off (Settings > NAP > Draggy Performance Timer)";
+  else if (!st.running) txt = "Available while the car is on";
+  else if (state === "idle") txt = st.offer ? "Stopped in Drive — tap Full Send? on the comma, or Arm here" : "Idle — times a run only when you arm it";
+  else if (state === "running") txt = "Running " + draggyFmt(st.elapsed_s, " s");
+  else txt = st.message || state;
+  line.textContent = "Status: " + txt;
+  box.appendChild(line);
+  var bar = document.createElement("div");
+  bar.className = "soft";
+  var b = document.createElement("button");
+  b.type = "button";
+  if (state === "idle") {
+    b.textContent = "Arm";
+    b.className = "on";
+    b.disabled = !data.enabled;
+    b.onclick = function () { draggyPost("arm"); };
+  } else if (state === "done") {
+    b.textContent = "Run Again";
+    b.className = "on";
+    b.onclick = function () { draggyPost("again"); };
+  } else {
+    b.textContent = "Cancel";
+    b.onclick = function () { draggyPost("cancel"); };
+  }
+  bar.appendChild(b);
+  if (state === "done") {
+    var d = document.createElement("button");
+    d.type = "button";
+    d.textContent = "Dismiss";
+    d.onclick = function () { draggyPost("dismiss"); };
+    bar.appendChild(d);
+  }
+  box.appendChild(bar);
+  if (state === "done" && st.result) {
+    var r = st.result;
+    var rl = document.createElement("div");
+    rl.className = "rowlabel";
+    rl.textContent = "Last run: 0-40 " + draggyFmt(r.t_0_40_mph, " s") +
+      (metric ? "  0-100 km/h " + draggyFmt(r.t_0_100_kph, " s") : "  0-60 " + draggyFmt(r.t_0_60_mph, " s")) +
+      "  1/4 mi " + draggyFmt(r.t_quarter_mile, " s") + "  peak " + draggyFmt(r.peak_hp, " hp", 0);
+    box.appendChild(rl);
+  }
+  var bh = document.createElement("div");
+  bh.className = "sech";
+  bh.textContent = "Personal bests";
+  box.appendChild(bh);
+  var bests = data.bests || {};
+  var bl = document.createElement("div");
+  bl.className = "rowlabel";
+  bl.textContent = "0-40 " + draggyFmt(bests.t_0_40_mph, " s") +
+    (metric ? "   0-100 km/h " + draggyFmt(bests.t_0_100_kph, " s") : "   0-60 " + draggyFmt(bests.t_0_60_mph, " s")) +
+    "   1/8 mi " + draggyFmt(bests.t_eighth_mile, " s") + "   1/4 mi " + draggyFmt(bests.t_quarter_mile, " s") +
+    "   peak " + draggyFmt(bests.peak_hp, " hp", 0) + " / " + draggyFmt(bests.peak_kw, " kW", 0);
+  box.appendChild(bl);
+  var hh = document.createElement("div");
+  hh.className = "sech";
+  hh.textContent = "Run history";
+  box.appendChild(hh);
+  var runs = data.runs || [];
+  if (!runs.length) {
+    box.appendChild(document.createTextNode("No runs yet."));
+    return;
+  }
+  var table = document.createElement("div");
+  table.style.display = "table";
+  table.style.width = "100%";
+  var head = document.createElement("div");
+  head.style.display = "table-row";
+  head.style.fontWeight = "bold";
+  var cols = ["When", "0-40", metric ? "0-100 km/h" : "0-60", "1/8 mi", "1/4 mi", "Peak hp", "Grade %", ""];
+  for (var i = 0; i < cols.length; i++) draggyCell(head, cols[i]);
+  table.appendChild(head);
+  for (var j = 0; j < runs.length; j++) {
+    (function (run) {
+      var row = document.createElement("div");
+      row.style.display = "table-row";
+      draggyCell(row, run.wall ? new Date(run.wall * 1000).toLocaleString() : "?");
+      draggyCell(row, draggyFmt(run.t_0_40_mph));
+      draggyCell(row, draggyFmt(metric ? run.t_0_100_kph : run.t_0_60_mph));
+      draggyCell(row, draggyFmt(run.t_eighth_mile));
+      draggyCell(row, draggyFmt(run.t_quarter_mile));
+      draggyCell(row, draggyFmt(run.peak_hp, "", 0));
+      draggyCell(row, draggyFmt(run.avg_grade_pct, "", 1) + (run.note ? " " + run.note : ""));
+      var del = document.createElement("button");
+      del.type = "button";
+      del.textContent = "Delete";
+      del.onclick = function () { draggyPost("delete", run.id); };
+      var cell = document.createElement("span");
+      cell.style.display = "table-cell";
+      cell.appendChild(del);
+      row.appendChild(cell);
+      table.appendChild(row);
+    })(runs[j]);
+  }
+  box.appendChild(table);
+  var clr = document.createElement("button");
+  clr.type = "button";
+  clr.textContent = "Clear all runs";
+  clr.onclick = function () { draggyPost("clear"); };
+  box.appendChild(clr);
+}
+
 function renderDrive() {
   var el = document.getElementById("drive");
   if (snap && snap.engaged) { el.className = "banner on"; el.textContent = "ENGAGED"; }
@@ -486,6 +647,13 @@ function renderNav() {
   bm.id = "bookmark";
   bm.onclick = bookmarkTap;
   nav.appendChild(bm);
+  var dg = document.createElement("button");
+  dg.type = "button";
+  dg.id = "draggytab";
+  dg.textContent = "Draggy";
+  if (current === "draggy") dg.className = "on";
+  dg.onclick = function () { showPanel("draggy"); };
+  nav.appendChild(dg);
   renderBookmark();
   renderDrive();
   if (linkDown) lockActions(true);
@@ -526,6 +694,12 @@ function renderSub() {
 function renderMain() {
   var root = document.getElementById("content");
   while (root.firstChild) root.removeChild(root.firstChild);
+  if (current === "draggy") {
+    renderSub();
+    renderDraggy(root);
+    fitPane();
+    return;
+  }
   renderSub();
   renderDrive();
   var panel = findPanel(current);

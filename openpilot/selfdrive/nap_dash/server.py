@@ -35,6 +35,7 @@ except Exception:  # pragma: no cover - unit tests without zmq
 
 from openpilot.selfdrive.nap_dash.force_offroad_api import AckError, handle_ack, read_ack
 from openpilot.selfdrive.nap_dash.review_api import read_flags
+from openpilot.selfdrive.ev.draggy.dash_api import DraggyError, handle_draggy, read_draggy
 from openpilot.selfdrive.nap_dash.speed_sign_api import SignError, handle_sign, read_sign
 from openpilot.selfdrive.nap_dash.talk_api import TALK, parse_active
 from openpilot.selfdrive.nap_dash.settings import SettingError
@@ -429,6 +430,11 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(read_flags(kind=kind), cache_control="no-store, max-age=0")
       except Exception as exc:
         return self.send_json({"error": str(exc)}, 500)
+    if path == "/api/draggy":
+      try:
+        return self.send_json(read_draggy(_params()), cache_control="no-store, max-age=0")
+      except Exception as exc:
+        return self.send_json({"error": str(exc)}, 500, cache_control="no-store, max-age=0")
     if path == "/api/bookmark":
       try:
         return self.send_json(bookmark_status(_params()))
@@ -460,6 +466,8 @@ class Handler(BaseHTTPRequestHandler):
         out = handle_sign(payload, _params())
         SIGN_WATCH.check(force=True)   # a tap here clears every other open MCU page now
         return self.send_json(out, cache_control="no-store, max-age=0")
+      if path == "/api/draggy":
+        return self.send_json(handle_draggy(payload, _params()), cache_control="no-store, max-age=0")
       if path == "/api/bookmark":
         return self.send_json(bookmark_tap(_params()))
       if path == "/api/talk":
@@ -479,6 +487,8 @@ class Handler(BaseHTTPRequestHandler):
     except SoftwareError as exc:
       return self.send_json({"error": str(exc)}, 400)
     except SettingError as exc:
+      return self.send_json({"error": str(exc)}, 400)
+    except DraggyError as exc:
       return self.send_json({"error": str(exc)}, 400)
     except Exception as exc:
       return self.send_json({"error": str(exc)}, 400)
