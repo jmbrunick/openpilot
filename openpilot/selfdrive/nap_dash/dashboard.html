@@ -804,7 +804,7 @@ function renderTeslaNav(data) {
       teslaNavVehicles = res.vehicles || [];
       renderTeslaNav(res);
       if (res.auto_selected_vin) {
-        setStatus("Connected! Auto-selected VIN " + res.auto_selected_vin);
+        setStatus("Connected! Auto-selected VIN " + res.auto_selected_vin + (res.auto_select_note ? (" (" + res.auto_select_note + ")") : ""));
       } else if (teslaNavVehicles.length > 1) {
         setStatus("Connected! Tap your Tesla below to select its VIN.");
       } else if (res.vehicle_lookup_error) {

@@ -11,6 +11,8 @@ from openpilot.selfdrive.ev.tesla_nav.client import (
 )
 from openpilot.selfdrive.ev.tesla_nav.config import (
   CONFIG_PATH,
+  clean_vin,
+  read_car_vin,
   REGION_HOSTS,
   STATUS_PATH,
   clamp_poll_interval,
@@ -21,6 +23,33 @@ from openpilot.selfdrive.ev.tesla_nav.config import (
   save_config,
 )
 from openpilot.selfdrive.ev.tesla_nav.tesla_navd import TeslaNavPoller
+
+CAN_VIN_MATCH_NOTE = "Matched this car's VIN from CAN"
+
+
+def pick_vehicle_vin(
+  vehicles: list[dict[str, str]],
+  params: Any = None,
+  *,
+  current_vin: str = "",
+) -> tuple[str, str]:
+  """Choose the VIN for this car from the account's vehicles.
+
+  Returns (vin, note). One vehicle -> that vehicle. Several -> the one whose VIN
+  equals this car's CAN VIN (CarParamsPersistent.carVin). Otherwise ("", "").
+  A VIN already saved is kept unless the CAN VIN matches a listed vehicle.
+  """
+  vins = [clean_vin(v.get("vin")) for v in vehicles if isinstance(v, dict)]
+  vins = [v for v in vins if v]
+  can_vin = read_car_vin(params)
+  if len(vins) > 1 and can_vin and can_vin in vins:
+    return can_vin, CAN_VIN_MATCH_NOTE
+  if current_vin:
+    return current_vin, ""
+  if len(vins) == 1:
+    return vins[0], ""
+  return "", ""
+
 
 TOGGLE_KEYS = (
   "NavigationEnabled",
@@ -117,8 +146,19 @@ def handle_tesla_nav(
       updated["access_token"] = ""
       updated["token_expires_at"] = 0.0
 
+    vin_note = ""
+    if not updated.get("vin") and updated.get("access_token"):
+      veh_ok, vehicles, _ = list_vehicles(updated, session=session)
+      if veh_ok:
+        picked, vin_note = pick_vehicle_vin(vehicles, params)
+        if picked:
+          updated["vin"] = picked
     save_config(updated, cfg_p)
-    return read_tesla_nav(params, config_path=cfg_p, status_path=st_p)
+    snap = read_tesla_nav(params, config_path=cfg_p, status_path=st_p)
+    if vin_note:
+      snap["auto_selected_vin"] = updated["vin"]
+      snap["auto_select_note"] = vin_note
+    return snap
 
   if action == "toggle":
     key = str(payload.get("param") or "").strip()
@@ -127,6 +167,11 @@ def handle_tesla_nav(
     if params is None:
       raise TeslaNavError("Params unavailable")
     params.put_bool(key, bool(payload.get("value")))
+    try:
+      from openpilot.selfdrive.ev.settings_backup import save_ev_settings_backup
+      save_ev_settings_backup(params)
+    except Exception:
+      pass
     return read_tesla_nav(params, config_path=cfg_p, status_path=st_p)
 
   if action == "test":
@@ -178,15 +223,18 @@ def handle_tesla_nav_exchange(
     raise TeslaNavError(err)
 
   veh_ok, vehicles, veh_err = list_vehicles(cfg, session=session)
-  selected_vin = str(cfg.get("vin") or "")
-  if veh_ok and len(vehicles) == 1:
-    selected_vin = vehicles[0]["vin"]
+  previous_vin = clean_vin(cfg.get("vin"))
+  picked, vin_note = "", ""
+  if veh_ok:
+    picked, vin_note = pick_vehicle_vin(vehicles, params, current_vin=previous_vin)
+  if picked and picked != previous_vin:
     cfg = dict(cfg)
-    cfg["vin"] = selected_vin
+    cfg["vin"] = picked
     save_config(cfg, cfg_p)
 
   snap = read_tesla_nav(params, config_path=cfg_p, status_path=st_p)
   snap["vehicles"] = vehicles if veh_ok else []
   snap["vehicle_lookup_error"] = "" if veh_ok else veh_err
-  snap["auto_selected_vin"] = selected_vin if (veh_ok and len(vehicles) == 1) else ""
+  snap["auto_selected_vin"] = picked
+  snap["auto_select_note"] = vin_note
   return snap

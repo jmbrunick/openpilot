@@ -41,6 +41,15 @@ NOT_FINISHED_HINT = "Not set up yet. Finish the steps on your phone first, then 
 FINISHED_TEXT = "Tesla Nav Sync is set up and turned on."
 
 
+def backup_settings(params: Any) -> None:
+  """Mirror the Tesla Nav toggles to /data/media/0/ev/settings_backup.json right away."""
+  try:
+    from openpilot.selfdrive.ev.settings_backup import save_ev_settings_backup
+    save_ev_settings_backup(params)
+  except Exception:
+    pass
+
+
 def configured(config_path: Path | str | None = None) -> bool:
   try:
     return is_configured(load_config(config_path if config_path is not None else CONFIG_PATH))
@@ -67,6 +76,7 @@ def should_show_first_run_prompt(params: Any, *, started: bool, config_path: Pat
 def answer_first_run_prompt(params: Any, accepted: bool) -> bool:
   """Record the answer (never ask again). Returns True if the QR setup should open."""
   params.put_bool(PROMPTED_PARAM, True)
+  backup_settings(params)
   if not accepted:
     params.put_bool(SYNC_PARAM, False)
     return False
@@ -83,11 +93,13 @@ def toggle_needs_setup(params: Any, requested_on: bool, *, config_path: Path | s
     params.put_bool(PROMPTED_PARAM, True)
   except Exception:
     pass
+  backup_settings(params)
   return not configured(config_path)
 
 
 def cancel_setup(params: Any) -> None:
   params.put_bool(SYNC_PARAM, False)
+  backup_settings(params)
 
 
 def finish_setup(params: Any, *, config_path: Path | str | None = None) -> bool:
@@ -96,6 +108,7 @@ def finish_setup(params: Any, *, config_path: Path | str | None = None) -> bool:
     return False
   params.put_bool(SYNC_PARAM, True)
   params.put_bool(NAV_PARAM, True)
+  backup_settings(params)
   return True
 
 

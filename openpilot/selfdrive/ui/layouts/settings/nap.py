@@ -789,6 +789,7 @@ class NAPLayout(Widget):
     # Cancelled or unfinished setup must not leave the toggle visually On.
     if not self._params.get_bool("EVTeslaNavEnabled") or not setup_flow.configured():
       self._params.put_bool("EVTeslaNavEnabled", False)
+    save_ev_settings_backup(self._params)
     self._refresh_toggles()
 
   def _refresh_toggles(self):

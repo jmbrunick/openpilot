@@ -29,6 +29,63 @@ POLL_INTERVAL_MAX_S = 60
 SECRET_KEYS = ("client_secret", "refresh_token", "access_token")
 
 
+VIN_LENGTH = 17
+_VIN_RE = None
+
+
+def clean_vin(value: Any) -> str:
+  """Return a valid 17-character uppercase VIN, or "" (empty / all zeros / malformed)."""
+  global _VIN_RE
+  if value is None:
+    return ""
+  if isinstance(value, (bytes, bytearray)):
+    value = bytes(value).decode("ascii", errors="ignore")
+  vin = str(value).strip().strip("\x00").upper()
+  if len(vin) != VIN_LENGTH or vin == "0" * VIN_LENGTH:
+    return ""
+  if _VIN_RE is None:
+    import re
+    _VIN_RE = re.compile(r"[A-HJ-NPR-Z0-9]{17}")  # same rule as opendbc VIN_RE
+  return vin if _VIN_RE.fullmatch(vin) else ""
+
+
+def _car_params_vin(raw: Any) -> str:
+  if raw is None:
+    return ""
+  if hasattr(raw, "carVin"):
+    return clean_vin(raw.carVin)
+  if not isinstance(raw, (bytes, bytearray)) or not raw:
+    return ""
+  data = bytes(raw)
+  try:
+    from opendbc.car.structs import car
+    with car.CarParams.from_bytes(data) as cp:
+      return clean_vin(cp.carVin)
+  except Exception:
+    pass
+  try:
+    import openpilot.cereal.messaging as messaging
+    from opendbc.car.structs import car
+    return clean_vin(messaging.log_from_bytes(data, car.CarParams).carVin)
+  except Exception:
+    return ""
+
+
+def read_car_vin(params: Any) -> str:
+  """This car's VIN as read from CAN by openpilot (CarParamsPersistent, then CarParams)."""
+  if params is None:
+    return ""
+  for key in ("CarParamsPersistent", "CarParams"):
+    try:
+      raw = params.get(key)
+    except Exception:
+      continue
+    vin = _car_params_vin(raw)
+    if vin:
+      return vin
+  return ""
+
+
 def clamp_poll_interval(value: Any) -> int:
   try:
     iv = int(round(float(value)))
