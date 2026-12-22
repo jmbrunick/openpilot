@@ -82,6 +82,8 @@ class DriverProfile:
   last_seen_at: float
   settings: dict[str, Any] = field(default_factory=dict)
   exemplars: list[FaceDescriptor] = field(default_factory=list)
+  # Release Mode: run the live ev-release feature set for this driver (alpha-only features off/hidden).
+  release_mode: bool = False
 
   def add_exemplar(self, desc: FaceDescriptor, max_exemplars: int = MAX_EXEMPLARS) -> None:
     """Append a descriptor, preserving diversity (clear + occluded) within rolling cap."""
@@ -117,6 +119,7 @@ class DriverProfile:
       "last_seen_at": round(float(self.last_seen_at), 3),
       "settings": filter_allowed_settings(self.settings),
       "exemplars": [ex.to_dict() for ex in self.exemplars],
+      "release_mode": bool(self.release_mode),
     }
 
   def public_summary(self) -> dict[str, Any]:
@@ -130,6 +133,7 @@ class DriverProfile:
       "settings_count": len(self.settings),
       "exemplars_count": len(self.exemplars),
       "settings": filter_allowed_settings(self.settings),
+      "release_mode": bool(self.release_mode),
     }
 
   @classmethod
@@ -142,6 +146,7 @@ class DriverProfile:
       last_seen_at=float(data.get("last_seen_at", 0.0)),
       settings=filter_allowed_settings(dict(data.get("settings") or {})),
       exemplars=[FaceDescriptor.from_dict(e) for e in (data.get("exemplars") or [])],
+      release_mode=bool(data.get("release_mode", False)),
     )
 
 
@@ -294,6 +299,15 @@ class DriverProfileStore:
     if not cleaned:
       return None
     prof.name = cleaned
+    prof.updated_at = float(time.time())  # noqa: TID251
+    self.save()
+    return prof
+
+  def set_release_mode(self, profile_id: str, enabled: bool) -> DriverProfile | None:
+    prof = self.profiles.get(profile_id)
+    if prof is None:
+      return None
+    prof.release_mode = bool(enabled)
     prof.updated_at = float(time.time())  # noqa: TID251
     self.save()
     return prof

@@ -180,14 +180,19 @@ def test_in_motion_reboot_latch_resumes_same_driver_without_scan(tmp_path: Path)
   assert stat.S_IMODE(os.stat(lp).st_mode) == 0o600
 
   # Throttled refresh: at most once per ~30 s while in motion
-  m0 = os.stat(lp).st_mtime_ns
+  # Compare the persisted latch stamp (not filesystem mtime, whose resolution can
+  # make two quick writes look identical) to detect whether the latch was rewritten.
+  def _stamp():
+    return json.loads(lp.read_text())["updated_wall_s"]
+
+  s0 = _stamp()
   for i in range(10):
     clock.t += 1.0
     ctrl.step(now=13.0 + i, params=params, onroad=True, v_ego=12.0, face_detected=True, capture_fn=cap, can_frames=PRESENT)
-  assert os.stat(lp).st_mtime_ns == m0, "latch must not spam disk writes"
+  assert _stamp() == s0, "latch must not spam disk writes"
   clock.t += 31.0
   ctrl.step(now=30.0, params=params, onroad=True, v_ego=12.0, face_detected=True, capture_fn=cap, can_frames=PRESENT)
-  assert os.stat(lp).st_mtime_ns != m0
+  assert _stamp() == round(clock.t, 3) and _stamp() != s0
 
   # Reboot while driving: SIGTERM -> latch refreshed
   clock.t += 5.0

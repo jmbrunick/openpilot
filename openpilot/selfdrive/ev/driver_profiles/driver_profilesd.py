@@ -11,6 +11,7 @@ CPU usage while driving is essentially zero. Runs at the lowest OS priority.
 """
 from __future__ import annotations
 
+import dataclasses
 import signal
 import time
 from typing import Any
@@ -23,6 +24,11 @@ from openpilot.selfdrive.ev.driver_profiles.face_features import (
   extract_face_reading,
   extract_y_plane_from_nv12,
   face_bbox_from_driver_state,
+)
+from openpilot.selfdrive.ev.driver_profiles.release_sync import (
+  ReleaseModeManager,
+  ReleaseSync,
+  alpha_only_keys,
 )
 from openpilot.selfdrive.ev.driver_profiles.store import (
   DriverProfileStore,
@@ -103,6 +109,42 @@ class CabinFrameGrabber:
     return extract_face_reading(gray, bbox, sunglasses_prob=sg_prob, now=now)
 
 
+def _alpha_saved(store: DriverProfileStore, rm: ReleaseModeManager) -> dict[str, dict[str, Any]]:
+  keys = alpha_only_keys(rm.manifest)
+  return {
+    pid: {k: p.settings[k] for k in keys if k in p.settings}
+    for pid, p in store.profiles.items()
+    if p.release_mode
+  }
+
+
+def _restore_alpha_saved(
+  store: DriverProfileStore,
+  rm: ReleaseModeManager,
+  before: dict[str, dict[str, Any]],
+  active_profile_id: str | None,
+) -> None:
+  """Put back a Release Mode driver's saved alpha-only preferences after a learning write."""
+  if not before or active_profile_id not in before:
+    return
+  prof = store.profiles.get(active_profile_id)
+  if prof is None or not prof.release_mode:
+    return
+  keys = alpha_only_keys(rm.manifest)
+  saved = before[active_profile_id]
+  changed = False
+  for k in keys:
+    if k in saved:
+      if prof.settings.get(k) != saved[k]:
+        prof.settings[k] = saved[k]
+        changed = True
+    elif k in prof.settings:
+      del prof.settings[k]
+      changed = True
+  if changed:
+    store.save()
+
+
 def _write_status(controller: DriverProfileController) -> None:
   try:
     atomic_write_json(status_path(controller.store.base_dir), controller.status_snapshot(), mode=0o600)
@@ -127,6 +169,8 @@ def main() -> None:
   params = Params()
   store = DriverProfileStore()
   controller = DriverProfileController(store=store, headroom_gate=CpuHeadroomGate())
+  release_mode = ReleaseModeManager(store)
+  release_sync = ReleaseSync(base_dir=store.base_dir)
   grabber = CabinFrameGrabber()
 
   sm = messaging.SubMaster(["carState", "driverStateV2"])
@@ -142,6 +186,7 @@ def main() -> None:
       now = time.monotonic()
       if not params.get_bool("EVDriverProfilesEnabled"):
         grabber.close()
+        release_mode.clear_visibility(params)
         time.sleep(1.0)
         continue
 
@@ -177,9 +222,18 @@ def main() -> None:
 
       onroad = not params.get_bool("IsOffroad")
 
+      # Live ev-release manifest: at most once per 24 h, only while parked, in a background thread.
+      try:
+        release_sync.maybe_start(v_ego)
+      except Exception:
+        pass
+
       # Rate-limit settings & state-machine step to ~1 Hz unless CAN seat event or identifying
       if can_frames or controller.needs_camera or (now - last_step_t) >= SETTINGS_CHECK_INTERVAL_S:
         last_step_t = now
+        # Remember alpha-only preferences so Release Mode forcing them OFF never
+        # overwrites what a Release Mode driver saved for later.
+        alpha_before = _alpha_saved(store, release_mode)
         res = controller.step(
           now=now,
           params=params,
@@ -189,6 +243,15 @@ def main() -> None:
           capture_fn=lambda t: grabber.grab_descriptor(ds_msg, t),
           can_frames=can_frames,
         )
+        _restore_alpha_saved(store, release_mode, alpha_before, controller.active_profile_id)
+        rel_event = release_mode.update(
+          params=params,
+          enabled=True,
+          session_state=controller.session_state,
+          active_profile_id=controller.active_profile_id,
+        )
+        if rel_event and res.event == "idle":
+          res = dataclasses.replace(res, event=rel_event)
         if not controller.needs_camera:
           grabber.close()
 
@@ -205,6 +268,7 @@ def main() -> None:
       time.sleep(LOOP_DT_S)
   finally:
     grabber.close()
+    release_mode.clear_visibility(params)
     # Keep the in-motion latch fresh across a clean restart while driving.
     controller.on_shutdown(last_v_ego)
 

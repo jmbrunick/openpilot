@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from openpilot.selfdrive.ev.driver_profiles.release_sync import ReleaseSync, manifest_status
 from openpilot.selfdrive.ev.driver_profiles.store import (
   DriverProfileStore,
   status_path,
@@ -39,6 +40,7 @@ def read_driver_profiles(params: Any = None, base_dir: Path | None = None) -> di
     "active_profile_id": store.active_profile_id,
     "profiles": store.list_summaries(),
     "status": _read_status(store.base_dir),
+    "release_manifest": manifest_status(store.base_dir),
   }
 
 
@@ -61,6 +63,14 @@ def handle_driver_profiles(payload: dict[str, Any], params: Any = None, base_dir
       raise DriverProfilesError("profile id is required")
     if not store.delete_profile(pid):
       raise DriverProfilesError(f"profile not found: {pid}")
+  elif action == "release_mode":
+    pid = str(payload.get("id") or "").strip()
+    if not pid or "enabled" not in payload:
+      raise DriverProfilesError("profile id and enabled are required")
+    if store.set_release_mode(pid, bool(payload["enabled"])) is None:
+      raise DriverProfilesError(f"profile not found: {pid}")
+  elif action == "sync_release":
+    ReleaseSync(base_dir=store.base_dir).request_sync()
   elif action == "reset":
     if not payload.get("confirm"):
       raise DriverProfilesError("confirm=true required to reset all driver profiles")

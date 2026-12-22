@@ -1798,7 +1798,7 @@ function renderDriverProfiles(root, data) {
         row.style.display = "flex";
         row.style.alignItems = "center";
         row.style.gap = "8px";
-        row.style.marginBottom = "8px";
+        row.style.flexWrap = "wrap";
         var label = document.createElement("span");
         label.style.flex = "1";
         label.textContent = p.name + " (" + p.settings_count + " settings, " + p.exemplars_count + " snapshots)";
@@ -1826,7 +1826,32 @@ function renderDriverProfiles(root, data) {
           });
         };
         row.appendChild(del);
-        root.appendChild(row);
+
+        var rel = document.createElement("button");
+        rel.type = "button";
+        rel.textContent = "Release Mode: " + (p.release_mode ? "On" : "Off");
+        rel.onclick = function () {
+          postJSON("/api/driver_profiles", { action: "release_mode", id: p.id, enabled: !p.release_mode }, function (err, d) {
+            if (!err && d) renderDriverProfiles(root, d);
+          });
+        };
+        row.appendChild(rel);
+
+        var card = document.createElement("div");
+        card.style.marginBottom = "8px";
+        card.appendChild(row);
+        if (p.release_mode) {
+          var note = document.createElement("div");
+          note.style.fontSize = "0.85em";
+          note.style.opacity = "0.8";
+          var rm = (data && data.release_manifest) || {};
+          var syncTxt = rm.fallback || !rm.synced_at ? "built-in fallback" :
+            ("synced " + new Date(rm.synced_at * 1000).toLocaleString() + (rm.release_commit ? " (" + rm.release_commit + ")" : ""));
+          note.textContent = "Runs the ev-release feature set. Alpha-only features off: " +
+            ((rm.alpha_only_keys || []).join(", ") || "none") + ". ev-release list: " + syncTxt + ".";
+          card.appendChild(note);
+        }
+        root.appendChild(card);
       })(list[i]);
     }
     var rst = document.createElement("button");
@@ -1839,6 +1864,16 @@ function renderDriverProfiles(root, data) {
       });
     };
     root.appendChild(rst);
+    var sync = document.createElement("button");
+    sync.type = "button";
+    sync.textContent = "Sync ev-release Now";
+    sync.style.marginLeft = "8px";
+    sync.onclick = function () {
+      postJSON("/api/driver_profiles", { action: "sync_release" }, function (err, d) {
+        if (!err && d) renderDriverProfiles(root, d);
+      });
+    };
+    root.appendChild(sync);
   }
   fitPane();
 }

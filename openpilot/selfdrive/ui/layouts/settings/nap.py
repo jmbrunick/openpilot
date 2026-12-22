@@ -757,7 +757,13 @@ class NAPLayout(Widget):
 
   # ── Render / lifecycle ──
 
+  def _apply_driver_profile_visibility(self):
+    """Release Mode: hide alpha-only Settings -> EV controls for a Release Mode driver."""
+    from openpilot.selfdrive.ev.driver_profiles.release_visibility import apply_release_visibility
+    apply_release_visibility(self)
+
   def _render(self, rect):
+    self._apply_driver_profile_visibility()
     if self._page == "speed_following":
       self._speed_following_page.render(rect)
     elif self._page == "steering":
