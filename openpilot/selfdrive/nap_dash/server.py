@@ -37,6 +37,9 @@ from openpilot.selfdrive.nap_dash.force_offroad_api import AckError, handle_ack,
 from openpilot.selfdrive.nap_dash.review_api import read_flags
 from openpilot.selfdrive.nap_dash.speed_sign_api import SignError, handle_sign, read_sign
 from openpilot.selfdrive.nap_dash.talk_api import TALK, parse_active
+from openpilot.selfdrive.nap_dash.tesla_nav_api import (
+  TeslaNavError, handle_tesla_nav, handle_tesla_nav_exchange, read_tesla_nav,
+)
 from openpilot.selfdrive.nap_dash.settings import SettingError
 from openpilot.selfdrive.nap_dash.system_api import (
   SoftwareError,
@@ -438,6 +441,11 @@ class Handler(BaseHTTPRequestHandler):
       return self.send_json(TALK.poll(parse_active(urlparse(self.path).query)))
     if path == "/api/talk/state":
       return self.send_json(TALK.state())
+    if path == "/api/tesla_nav":
+      try:
+        return self.send_json(read_tesla_nav(_params()), cache_control="no-store, max-age=0")
+      except Exception as exc:
+        return self.send_json({"error": str(exc)}, 500, cache_control="no-store, max-age=0")
     if path == "/api/software":
       try:
         return self.send_json(read_software(_params()))
@@ -452,6 +460,10 @@ class Handler(BaseHTTPRequestHandler):
       if n < 0 or n > 16 * 1024:
         return self.send_json({"error": "payload too large"}, 413)
       payload = json.loads(self.rfile.read(n).decode() or "{}")
+      if path == "/api/tesla_nav":
+        return self.send_json(handle_tesla_nav(payload, _params()), cache_control="no-store, max-age=0")
+      if path == "/api/tesla_nav/exchange":
+        return self.send_json(handle_tesla_nav_exchange(payload, _params()), cache_control="no-store, max-age=0")
       if path == "/api/software":
         return self.send_json(handle_software(payload, _params()))
       if path == "/api/force_offroad":
@@ -476,7 +488,7 @@ class Handler(BaseHTTPRequestHandler):
       return self.send_json(snap)
     except (AckError, SignError) as exc:
       return self.send_json({"error": str(exc)}, 400)
-    except SoftwareError as exc:
+    except (SoftwareError, TeslaNavError) as exc:
       return self.send_json({"error": str(exc)}, 400)
     except SettingError as exc:
       return self.send_json({"error": str(exc)}, 400)

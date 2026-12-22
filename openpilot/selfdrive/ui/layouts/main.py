@@ -11,6 +11,7 @@ from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.selfdrive.ui.layouts.onboarding import OnboardingWindow
 from openpilot.selfdrive.ui.body.layouts.onroad import BodyLayout
 from openpilot.selfdrive.ui.onroad.force_offroad_confirm import maybe_show_force_offroad_confirm
+from openpilot.selfdrive.ev.tesla_nav.setup_ui import maybe_show_first_run_prompt
 
 
 class MainState(IntEnum):
@@ -55,6 +56,8 @@ class MainLayout(Widget):
   def _render(self, _):
     self._handle_onroad_transition()
     maybe_show_force_offroad_confirm()
+    if self._onboarding_window.completed:
+      maybe_show_first_run_prompt()
     self._render_main_content()
 
   def _setup_callbacks(self):

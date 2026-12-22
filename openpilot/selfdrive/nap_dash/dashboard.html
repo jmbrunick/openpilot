@@ -429,6 +429,7 @@ function showPanel(id) {
   renderMain();
   if (id === "network") loadNetwork();
   if (id === "software") loadSoftware();
+  if (id === "tesla_nav") loadTeslaNav();
 }
 
 function renderDrive() {
@@ -481,6 +482,12 @@ function renderNav() {
     })(list[i].id);
     nav.appendChild(btn);
   }
+  var tnav = document.createElement("button");
+  tnav.type = "button";
+  tnav.textContent = "Tesla Nav";
+  if (current === "tesla_nav") tnav.className = "on";
+  tnav.onclick = function () { showPanel("tesla_nav"); };
+  nav.appendChild(tnav);
   var bm = document.createElement("button");
   bm.type = "button";
   bm.id = "bookmark";
@@ -528,6 +535,15 @@ function renderMain() {
   while (root.firstChild) root.removeChild(root.firstChild);
   renderSub();
   renderDrive();
+  if (current === "tesla_nav") {
+    var box = document.createElement("div");
+    box.id = "teslanav";
+    box.className = "row span";
+    box.textContent = "Loading Tesla Nav…";
+    root.appendChild(box);
+    fitPane();
+    return;
+  }
   var panel = findPanel(current);
   if (panel && panel.layout === "software") {
     var soft = document.createElement("div");
@@ -556,6 +572,311 @@ function renderMain() {
     if (ctrls[i].param === "EVTeslaLimitEnable") { appendReviewFlags(root); break; }
   }
   if (linkDown) lockActions(true);
+  fitPane();
+}
+
+/* QR setup link opens the Tesla Nav tab: /#tesla-nav or /?tab=tesla-nav. */
+function requestedTeslaNavTab() {
+  var hash = String(window.location.hash || "").replace(/^#\/?/, "").toLowerCase();
+  var query = String(window.location.search || "");
+  var m = /[?&]tab=([^&]*)/.exec(query);
+  var tab = m ? decodeURIComponent(m[1]).toLowerCase() : "";
+  if (hash === "tesla-nav" || hash === "tesla_nav" || tab === "tesla-nav" || tab === "tesla_nav") return "tesla_nav";
+  return "";
+}
+window.addEventListener("hashchange", function () {
+  if (requestedTeslaNavTab() && manifest) showPanel("tesla_nav");
+});
+
+/* Tesla MCU2 Nav Sync tab (/api/tesla_nav & /api/tesla_nav/exchange).
+   Guided 3-step OAuth setup + VIN auto-discovery + manual fallback. */
+var teslaNavData = null;
+var teslaNavVehicles = [];
+function loadTeslaNav() {
+  getJSON("/api/tesla_nav", function (err, data) {
+    if (err || !data || data.error) {
+      var box = document.getElementById("teslanav");
+      if (box) box.textContent = (err && err.message) || (data && data.error) || "Unavailable";
+      return;
+    }
+    teslaNavData = data;
+    renderTeslaNav(data);
+  });
+}
+
+function renderTeslaNav(data) {
+  var box = document.getElementById("teslanav");
+  if (!box) return;
+  while (box.firstChild) box.removeChild(box.firstChild);
+  var cfg = data.config || {};
+  var st = data.status || {};
+  var tog = data.toggles || {};
+  var authUrl = data.authorize_url || "";
+
+  function addSection(title) {
+    var h = document.createElement("div");
+    h.className = "sech";
+    h.textContent = title;
+    box.appendChild(h);
+  }
+  function makeInput(parent, label, value, placeholder, isPassword) {
+    var wrap = document.createElement("div");
+    wrap.style.margin = "8px 0";
+    var l = document.createElement("div");
+    l.textContent = label;
+    l.style.fontSize = "14px";
+    l.style.color = "#cbd5e1";
+    wrap.appendChild(l);
+    var inp = document.createElement("input");
+    inp.type = isPassword ? "password" : "text";
+    inp.value = value || "";
+    inp.placeholder = placeholder || "";
+    inp.style.width = "100%";
+    inp.style.boxSizing = "border-box";
+    inp.style.padding = "10px";
+    inp.style.marginTop = "4px";
+    inp.style.background = "#111317";
+    inp.style.color = "#f8fafc";
+    inp.style.border = "1px solid #334155";
+    inp.style.borderRadius = "6px";
+    inp.style.fontSize = "15px";
+    wrap.appendChild(inp);
+    parent.appendChild(wrap);
+    return inp;
+  }
+
+  // ── Live Status & Quick Controls ──
+  addSection("Live Status");
+  var stCard = document.createElement("div");
+  stCard.className = "row span";
+  var stateText = "State: " + (st.state || "idle") + (cfg.configured ? (" · VIN " + cfg.vin) : " · setup needed");
+  var destText = st.destination
+    ? ("Destination: " + st.destination + (st.miles_to_arrival != null ? (" · " + Number(st.miles_to_arrival).toFixed(1) + " mi") : "") + (st.minutes_to_arrival != null ? (" · " + Math.round(Number(st.minutes_to_arrival)) + " min") : ""))
+    : "Destination: none synced";
+  var pollText = "Last poll: " + (st.last_poll_ts ? new Date(st.last_poll_ts * 1000).toLocaleTimeString() : "never") + " · API calls: " + (st.api_calls || 0);
+  [stateText, destText, pollText].forEach(function (line) {
+    var p = document.createElement("div");
+    p.textContent = line;
+    p.style.margin = "4px 0";
+    stCard.appendChild(p);
+  });
+  if (st.last_error) {
+    var ep = document.createElement("div");
+    ep.textContent = "Last error: " + st.last_error;
+    ep.style.color = "#f87171";
+    ep.style.margin = "4px 0";
+    stCard.appendChild(ep);
+  }
+  var actRow = document.createElement("div");
+  actRow.className = "soft";
+  actRow.style.marginTop = "8px";
+  var testBtn = document.createElement("button");
+  testBtn.type = "button";
+  testBtn.textContent = "Test Now";
+  testBtn.onclick = function () {
+    setStatus("Polling Tesla Fleet API…");
+    postJSON("/api/tesla_nav", { action: "test" }, function (err, res) {
+      if (err) { setStatus(err.message || "Test failed", true); return; }
+      teslaNavData = res;
+      renderTeslaNav(res);
+      setStatus(res.status && res.status.last_error ? res.status.last_error : "Tesla Nav poll complete", !!(res.status && res.status.last_error));
+    });
+  };
+  actRow.appendChild(testBtn);
+  var clrBtn = document.createElement("button");
+  clrBtn.type = "button";
+  clrBtn.textContent = "Clear Destination";
+  clrBtn.onclick = function () {
+    postJSON("/api/tesla_nav", { action: "clear_destination" }, function (err, res) {
+      if (err) { setStatus(err.message || "Clear failed", true); return; }
+      teslaNavData = res;
+      renderTeslaNav(res);
+      setStatus("NavDestination cleared");
+    });
+  };
+  actRow.appendChild(clrBtn);
+  stCard.appendChild(actRow);
+  box.appendChild(stCard);
+
+  // ── Navigation Toggles ──
+  addSection("Navigation Toggles");
+  [
+    ["NavigationEnabled", "Navigation (alpha)", "Enable openpilot navd routing"],
+    ["EVTeslaNavEnabled", "Tesla MCU2 Nav Sync", "Poll Tesla Fleet API while driving"],
+    ["EVNavTurnSlowEnabled", "Slow for Route Turns & Exits", "Smoothly cap cruise speed ahead of turns & exits"]
+  ].forEach(function (item) {
+    var r = document.createElement("div");
+    r.className = "row span";
+    var tbl = document.createElement("div");
+    tbl.className = "rowtable";
+    var lbl = document.createElement("div");
+    lbl.className = "rowlabel";
+    lbl.textContent = item[1];
+    addSub(lbl, item[2]);
+    var go = document.createElement("div");
+    go.className = "rowgo";
+    var btn = document.createElement("button");
+    btn.type = "button";
+    var on = !!tog[item[0]];
+    btn.className = on ? "go on" : "go";
+    btn.textContent = on ? "ON" : "OFF";
+    btn.onclick = function () {
+      postJSON("/api/tesla_nav", { action: "toggle", param: item[0], value: !on }, function (err, res) {
+        if (err) { setStatus(err.message || "Toggle failed", true); return; }
+        teslaNavData = res;
+        renderTeslaNav(res);
+        setStatus(item[1] + ": " + (!on ? "ON" : "OFF"));
+      });
+    };
+    go.appendChild(btn);
+    tbl.appendChild(lbl);
+    tbl.appendChild(go);
+    r.appendChild(tbl);
+    box.appendChild(r);
+  });
+
+  // ── Step 1: Guided App Setup & Login Link ──
+  addSection("Step 1 — Tesla Developer App");
+  var step1 = document.createElement("div");
+  step1.className = "row span";
+  var s1ClientId = makeInput(step1, "Client ID", cfg.client_id || "", "Tesla Developer App Client ID", false);
+  var s1Secret = makeInput(step1, "Client Secret (leave blank to keep saved)", "", cfg.has_client_secret ? ("Saved: " + cfg.client_secret_masked) : "Paste Client Secret", true);
+  var s1Redirect = makeInput(step1, "Redirect URI", cfg.redirect_uri || "", "https://yourname.github.io/callback", false);
+  var s1Region = makeInput(step1, "Region (na / eu / cn)", cfg.region || "na", "na", false);
+  var s1Row = document.createElement("div");
+  s1Row.className = "soft swact";
+  s1Row.style.marginTop = "10px";
+  var s1Btn = document.createElement("button");
+  s1Btn.type = "button";
+  s1Btn.textContent = "Save & Generate Tesla Login Link";
+  s1Btn.onclick = function () {
+    postJSON("/api/tesla_nav", {
+      action: "save",
+      client_id: s1ClientId.value,
+      client_secret: s1Secret.value,
+      redirect_uri: s1Redirect.value,
+      region: s1Region.value
+    }, function (err, res) {
+      if (err) { setStatus(err.message || "Save failed", true); return; }
+      teslaNavData = res;
+      renderTeslaNav(res);
+      setStatus(res.authorize_url ? "Saved — tap Sign in with Tesla below" : "Saved (enter Client ID + Redirect URI for login link)");
+    });
+  };
+  s1Row.appendChild(s1Btn);
+  step1.appendChild(s1Row);
+  if (authUrl) {
+    var linkWrap = document.createElement("div");
+    linkWrap.style.marginTop = "12px";
+    var a = document.createElement("a");
+    a.href = authUrl;
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.textContent = "Sign in with Tesla →";
+    a.style.display = "inline-block";
+    a.style.padding = "12px 18px";
+    a.style.background = "#2563eb";
+    a.style.color = "#fff";
+    a.style.borderRadius = "8px";
+    a.style.textDecoration = "none";
+    a.style.fontWeight = "600";
+    linkWrap.appendChild(a);
+    step1.appendChild(linkWrap);
+  }
+  box.appendChild(step1);
+
+  // ── Step 2: Paste Redirect URL / Code & Auto-Discover VIN ──
+  addSection("Step 2 — Complete Setup");
+  var step2 = document.createElement("div");
+  step2.className = "row span";
+  var s2Code = makeInput(step2, "Paste redirected URL (or just the code= value) after Tesla sign-in", "", "https://yourname.github.io/callback?code=NA_...", false);
+  var s2Row = document.createElement("div");
+  s2Row.className = "soft swact";
+  s2Row.style.marginTop = "10px";
+  var s2Btn = document.createElement("button");
+  s2Btn.type = "button";
+  s2Btn.textContent = "Complete Setup";
+  s2Btn.onclick = function () {
+    setStatus("Exchanging code & looking up your Tesla…");
+    postJSON("/api/tesla_nav/exchange", { code: s2Code.value }, function (err, res) {
+      if (err) { setStatus(err.message || "Exchange failed", true); return; }
+      teslaNavData = res;
+      teslaNavVehicles = res.vehicles || [];
+      renderTeslaNav(res);
+      if (res.auto_selected_vin) {
+        setStatus("Connected! Auto-selected VIN " + res.auto_selected_vin + (res.auto_select_note ? (" (" + res.auto_select_note + ")") : ""));
+      } else if (teslaNavVehicles.length > 1) {
+        setStatus("Connected! Tap your Tesla below to select its VIN.");
+      } else if (res.vehicle_lookup_error) {
+        setStatus("Tokens saved, but vehicle lookup failed: " + res.vehicle_lookup_error, true);
+      } else {
+        setStatus("Tokens saved!");
+      }
+    });
+  };
+  s2Row.appendChild(s2Btn);
+  step2.appendChild(s2Row);
+
+  if (teslaNavVehicles && teslaNavVehicles.length > 0) {
+    var vWrap = document.createElement("div");
+    vWrap.style.marginTop = "10px";
+    var vLbl = document.createElement("div");
+    vLbl.textContent = "Detected Teslas (tap to select):";
+    vLbl.style.fontSize = "14px";
+    vLbl.style.color = "#cbd5e1";
+    vLbl.style.marginBottom = "6px";
+    vWrap.appendChild(vLbl);
+    var vBtns = document.createElement("div");
+    vBtns.className = "soft";
+    teslaNavVehicles.forEach(function (v) {
+      var vb = document.createElement("button");
+      vb.type = "button";
+      vb.textContent = (v.display_name || v.vin) + " (" + v.vin + ")";
+      if (cfg.vin === v.vin) vb.className = "on";
+      vb.onclick = function () {
+        postJSON("/api/tesla_nav", { action: "save", vin: v.vin }, function (err, res) {
+          if (err) { setStatus(err.message || "Save VIN failed", true); return; }
+          teslaNavData = res;
+          renderTeslaNav(res);
+          setStatus("Selected VIN " + v.vin);
+        });
+      };
+      vBtns.appendChild(vb);
+    });
+    vWrap.appendChild(vBtns);
+    step2.appendChild(vWrap);
+  }
+  box.appendChild(step2);
+
+  // ── Manual / Advanced Fallback ──
+  addSection("Manual / Advanced Settings");
+  var adv = document.createElement("div");
+  adv.className = "row span";
+  var mVin = makeInput(adv, "Vehicle VIN (17 chars)", cfg.vin || "", "5YJSA1...", false);
+  var mRefresh = makeInput(adv, "Manual Refresh Token (optional — leave blank to keep saved)", "", cfg.has_refresh_token ? ("Saved: " + cfg.refresh_token_masked) : "Paste Refresh Token", true);
+  var mPoll = makeInput(adv, "Poll Interval (seconds, 10–60)", String(cfg.poll_interval_s || 20), "20", false);
+  var advRow = document.createElement("div");
+  advRow.className = "soft";
+  advRow.style.marginTop = "10px";
+  var advBtn = document.createElement("button");
+  advBtn.type = "button";
+  advBtn.textContent = "Save Manual Settings";
+  advBtn.onclick = function () {
+    postJSON("/api/tesla_nav", {
+      action: "save",
+      vin: mVin.value,
+      refresh_token: mRefresh.value,
+      poll_interval_s: Number(mPoll.value || 20)
+    }, function (err, res) {
+      if (err) { setStatus(err.message || "Save failed", true); return; }
+      teslaNavData = res;
+      renderTeslaNav(res);
+      setStatus("Manual settings saved");
+    });
+  };
+  advRow.appendChild(advBtn);
+  adv.appendChild(advRow);
+  box.appendChild(adv);
   fitPane();
 }
 
@@ -1423,7 +1744,10 @@ getJSON("/api/manifest", function (err, data) {
   if (err) { setStatus("Could not read the settings list"); return; }
   manifest = data;
   if (panels().length) current = panels()[0].id;
+  var wanted = requestedTeslaNavTab();
+  if (wanted) current = wanted;
   renderNav();
+  if (wanted) loadTeslaNav();
   refresh();
   setInterval(refresh, 4000);
 });

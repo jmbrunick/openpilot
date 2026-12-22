@@ -132,6 +132,8 @@ procs = [
                 and_(only_onroad, lambda s, p, cp: p.get_bool("EVObstacleLog")), optional=True),
   # Stoplight-green ding (camera only, reads frames only while stopped in Drive).
   PythonProcess("stoplightd", "openpilot.selfdrive.stoplightd.stoplightd", and_(only_onroad, lambda s, p, cp: p.get_bool("EVStoplightChime")), optional=True),
+  # Tesla MCU2 Fleet API active-route sync -> NavDestination (opens zero msgq sockets).
+  PythonProcess("tesla_navd", "openpilot.selfdrive.ev.tesla_nav.tesla_navd", and_(only_onroad, lambda s, p, cp: p.get_bool("EVTeslaNavEnabled")), optional=True),
   # NAP stop verification: camera check on demand for the model-speed blend (EVModelSpeed;
   # it reads the camera only while the planner has a stop request up).
   PythonProcess("stopverifyd", "openpilot.selfdrive.nap_stopverify.stopverifyd", nap_model_speed, optional=True),
