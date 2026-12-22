@@ -278,3 +278,6 @@
     // UI Yes on "Ready to resume steering control?". Default off. Handoff
     // and started=false wait for this while onroad. Same clear flags.
     {"NAPForceOffroadConfirmed", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL, "0"}},
+    // EV Draggy on-command performance timer (selfdrive/ev/draggy). Default On.
+    // Off hides the "Launch?" pill on the comma screen and ignores Arm from nap_dash.
+    {"EVDraggyEnabled", {PERSISTENT, BOOL, "1"}},

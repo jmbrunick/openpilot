@@ -274,6 +274,15 @@ class NAPLayout(Widget):
     )
     self._main_items.append(self._beam_buttons)
 
+    # ── EV Draggy on-command performance timer (selfdrive/ev/draggy) ──
+    self._add_toggle(
+      "EVDraggyEnabled",
+      "Draggy Performance Timer",
+      description=("Shows a Full Send? button on the driving screen when stopped in Drive. " +
+                   "Tap it to time your launch (0-40, 0-60, 1/4 mile, peak power). " +
+                   "It never records unless you tap. Results are also on the Draggy tab of the web dashboard."),
+    )
+
     # ── Section 5: Actions ──
     self._main_items.append(section_header_item("Actions"))
 
