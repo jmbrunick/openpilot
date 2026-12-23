@@ -25,11 +25,11 @@ _WARN = rl.Color(253, 186, 116, 255)
 class TeslaNavSetupDialog(Widget):
   """QR code + URL for the nap_dash Tesla Nav tab, with I've Finished Setup / Cancel."""
 
-  def __init__(self, params=None, on_close=None):
+  def __init__(self, params=None, on_close=None, port=None):
     super().__init__()
     self._params = params if params is not None else Params()
     self._on_close = on_close
-    self._url = flow.setup_url()
+    self._url = flow.setup_url(port=port if port is not None else flow.detect_dash_port())
     self._qr = None
     try:
       self._qr = make_texture(self._url)
@@ -121,7 +121,7 @@ def measure_fit(font, text: str, max_w: float, start: int, minimum: int) -> int:
 
 
 def show_setup_dialog(params=None, on_close=None) -> TeslaNavSetupDialog:
-  dlg = TeslaNavSetupDialog(params=params, on_close=on_close)
+  dlg = TeslaNavSetupDialog(params=params, on_close=on_close, port=flow.detect_dash_port())
   gui_app.push_widget(dlg)
   return dlg
 

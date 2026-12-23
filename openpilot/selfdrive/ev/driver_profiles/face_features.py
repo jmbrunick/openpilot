@@ -6,15 +6,175 @@ background do not break matching. Splits features into an upper band
 illumination normalization (day vs. night IR) and adaptive sunglasses/occlusion
 weighting so dark sunglasses smoothly shift weight onto nose & mouth.
 
-Uses only numpy, cv2, and stdlib (no extra dependencies).
+Uses only numpy and stdlib (no OpenCV/cv2, which is not installed in the
+comma 3X runtime). The image ops below reproduce the cv2 results they replace.
+
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
 
-import cv2
 import numpy as np
+
+
+# ---------------------------------------------------------------------------
+# Pure-NumPy image ops (replacements for cv2.cvtColor/resize/CLAHE/GaussianBlur/Sobel)
+# ---------------------------------------------------------------------------
+
+def bgr_to_gray(img: np.ndarray) -> np.ndarray:
+  """cv2.cvtColor(..., COLOR_BGR2GRAY) equivalent (fixed-point BT.601)."""
+  b = img[..., 0].astype(np.float64)
+  g = img[..., 1].astype(np.float64)
+  r = img[..., 2].astype(np.float64)
+  y = (b * 1868.0 + g * 9617.0 + r * 4899.0) / 16384.0
+  if img.dtype == np.uint8:
+    return np.clip(np.rint(y), 0, 255).astype(np.uint8)
+  return y.astype(img.dtype)
+
+
+def _axis_area_matrix(n_src: int, n_dst: int) -> np.ndarray:
+  scale = n_src / n_dst
+  m = np.zeros((n_dst, n_src), dtype=np.float64)
+  for i in range(n_dst):
+    a = i * scale
+    b = (i + 1) * scale
+    lo = int(np.floor(a))
+    hi = min(int(np.ceil(b)), n_src)
+    idx = np.arange(lo, hi)
+    m[i, idx] = (np.minimum(b, idx + 1) - np.maximum(a, idx)) / scale
+  return m
+
+
+def _resize_area(src: np.ndarray, oh: int, ow: int) -> np.ndarray:
+  h, w = src.shape
+  out = src.astype(np.float64)
+  if oh != h:
+    out = _axis_area_matrix(h, oh) @ out
+  if ow != w:
+    out = out @ _axis_area_matrix(w, ow).T
+  return out
+
+
+def resize(src: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+  """cv2.resize(..., interpolation=cv2.INTER_AREA) equivalent for 2D arrays.
+
+  size is (width, height), like cv2.
+  """
+  ow, oh = int(size[0]), int(size[1])
+  h, w = src.shape[:2]
+  if oh == h and ow == w:
+    return src.copy()
+  out = _resize_area(src, oh, ow)
+  if src.dtype == np.uint8:
+    return np.clip(np.rint(out), 0, 255).astype(np.uint8)
+  return out.astype(src.dtype)
+
+
+def _gauss_kernel(sigma: float) -> np.ndarray:
+  ksize = int(round(sigma * 4 * 2 + 1)) | 1
+  x = np.arange(ksize, dtype=np.float64) - (ksize - 1) * 0.5
+  k = np.exp(-0.5 / (sigma * sigma) * x * x)
+  return k / k.sum()
+
+
+def gaussian_blur(src: np.ndarray, sigma: float) -> np.ndarray:
+  """cv2.GaussianBlur(src, (0, 0), sigmaX=sigma) equivalent (float32, reflect-101 borders)."""
+  k = _gauss_kernel(sigma)
+  r = len(k) // 2
+  s = src.astype(np.float64)
+  p = np.pad(s, ((0, 0), (r, r)), mode="reflect")
+  tmp = np.zeros_like(s)
+  for i, kv in enumerate(k):
+    tmp += kv * p[:, i:i + s.shape[1]]
+  p = np.pad(tmp, ((r, r), (0, 0)), mode="reflect")
+  out = np.zeros_like(s)
+  for i, kv in enumerate(k):
+    out += kv * p[i:i + s.shape[0], :]
+  return out.astype(np.float32)
+
+
+def sobel(src: np.ndarray, dx: int, dy: int) -> np.ndarray:
+  """cv2.Sobel(src, cv2.CV_32F, dx, dy, ksize=3) equivalent (reflect-101 borders)."""
+  s = src.astype(np.float64)
+  p = np.pad(s, 1, mode="reflect")
+  h, w = s.shape
+
+  def win(oy, ox):
+    return p[1 + oy:1 + oy + h, 1 + ox:1 + ox + w]
+
+  if dx == 1 and dy == 0:
+    # smooth vertically [1,2,1], differentiate horizontally [-1,0,1]
+    left = win(-1, -1) + 2 * win(0, -1) + win(1, -1)
+    right = win(-1, 1) + 2 * win(0, 1) + win(1, 1)
+    return (right - left).astype(np.float32)
+  if dx == 0 and dy == 1:
+    top = win(-1, -1) + 2 * win(-1, 0) + win(-1, 1)
+    bot = win(1, -1) + 2 * win(1, 0) + win(1, 1)
+    return (bot - top).astype(np.float32)
+  raise ValueError("unsupported Sobel order")
+
+
+def clahe(src: np.ndarray, clip_limit: float = 2.0, tiles: tuple[int, int] = (4, 4)) -> np.ndarray:
+  """cv2.createCLAHE(clipLimit, tileGridSize).apply(uint8) equivalent."""
+  img = src.astype(np.uint8, copy=False)
+  h, w = img.shape
+  tiles_x, tiles_y = tiles
+  hist_size = 256
+  bottom = (tiles_y - (h % tiles_y)) % tiles_y
+  right = (tiles_x - (w % tiles_x)) % tiles_x
+  ext = np.pad(img, ((0, bottom), (0, right)), mode="reflect") if (bottom or right) else img
+  eh, ew = ext.shape
+  th, tw = eh // tiles_y, ew // tiles_x
+  tile_total = th * tw
+  lut_scale = np.float32(hist_size - 1) / np.float32(tile_total)
+  clip = 0
+  if clip_limit > 0.0:
+    clip = max(int(clip_limit * tile_total / hist_size), 1)
+  lut = np.zeros((tiles_y, tiles_x, hist_size), dtype=np.uint8)
+  for ty in range(tiles_y):
+    for tx in range(tiles_x):
+      tile = ext[ty * th:(ty + 1) * th, tx * tw:(tx + 1) * tw]
+      hist = np.bincount(tile.ravel(), minlength=hist_size).astype(np.int64)
+      if clip > 0:
+        over = hist > clip
+        clipped = int((hist[over] - clip).sum())
+        hist[over] = clip
+        batch = clipped // hist_size
+        residual = clipped - batch * hist_size
+        hist += batch
+        if residual != 0:
+          step = max(hist_size // residual, 1)
+          i = 0
+          while i < hist_size and residual > 0:
+            hist[i] += 1
+            residual -= 1
+            i += step
+      cdf = np.cumsum(hist).astype(np.float32) * lut_scale
+      lut[ty, tx] = np.clip(np.rint(cdf), 0, 255).astype(np.uint8)  # cvRound: nearest, ties to even
+  # bilinear interpolation between tile centers
+  xs = np.arange(w, dtype=np.float32) / np.float32(tw) - 0.5
+  tx1 = np.floor(xs).astype(int)
+  tx2 = tx1 + 1
+  xa = (xs - tx1).astype(np.float32)
+  xa1 = 1.0 - xa
+  tx1 = np.clip(tx1, 0, tiles_x - 1)
+  tx2 = np.clip(tx2, 0, tiles_x - 1)
+  ys = np.arange(h, dtype=np.float32) / np.float32(th) - 0.5
+  ty1 = np.floor(ys).astype(int)
+  ty2 = ty1 + 1
+  ya = (ys - ty1).astype(np.float32)
+  ya1 = 1.0 - ya
+  ty1 = np.clip(ty1, 0, tiles_y - 1)
+  ty2 = np.clip(ty2, 0, tiles_y - 1)
+  v = img.astype(int)
+  l11 = lut[ty1[:, None], tx1[None, :], v].astype(np.float32)
+  l12 = lut[ty1[:, None], tx2[None, :], v].astype(np.float32)
+  l21 = lut[ty2[:, None], tx1[None, :], v].astype(np.float32)
+  l22 = lut[ty2[:, None], tx2[None, :], v].astype(np.float32)
+  res = (l11 * xa1[None, :] + l12 * xa[None, :]) * ya1[:, None] + (l21 * xa1[None, :] + l22 * xa[None, :]) * ya[:, None]
+  return np.clip(np.rint(res), 0, 255).astype(np.uint8)
+
 
 # Reference cabin camera dimensions on comma 3X
 REF_WIDTH = 1928
@@ -166,7 +326,7 @@ def crop_central_face(
   if gray is None or gray.ndim < 2:
     return None
   if gray.ndim == 3:
-    gray = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY)
+    gray = bgr_to_gray(gray)
   h_img, w_img = gray.shape[:2]
   x0, y0, x1, y1 = face_bbox
   bw = x1 - x0
@@ -187,16 +347,15 @@ def crop_central_face(
   crop = gray[cy0:cy1, cx0:cx1]
   if crop.shape[0] < 16 or crop.shape[1] < 16:
     return None
-  return cv2.resize(crop, (out_size, out_size), interpolation=cv2.INTER_AREA)
+  return resize(crop, (out_size, out_size))
 
 
 def _normalize_illumination(patch: np.ndarray) -> np.ndarray:
   """Illumination-normalize a uint8 grayscale patch for day/night IR invariance."""
   u8 = patch.astype(np.uint8, copy=False)
-  clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4))
-  eq = clahe.apply(u8).astype(np.float32)
+  eq = clahe(u8, clip_limit=2.0, tiles=(4, 4)).astype(np.float32)
   # Difference-of-Gaussians style local contrast normalization
-  blur = cv2.GaussianBlur(eq, (0, 0), sigmaX=5.0)
+  blur = gaussian_blur(eq, 5.0)
   highpass = eq - blur
   std = float(np.std(highpass))
   if std < 1e-4:
@@ -241,8 +400,8 @@ def estimate_lower_occlusion(central_patch: np.ndarray) -> float:
   lower = central_patch[LOWER_START_ROW + 2:, 8:56].astype(np.float32)
   if lower.size < 16:
     return 0.0
-  gx = cv2.Sobel(lower, cv2.CV_32F, 1, 0, ksize=3)
-  gy = cv2.Sobel(lower, cv2.CV_32F, 0, 1, ksize=3)
+  gx = sobel(lower, 1, 0)
+  gy = sobel(lower, 0, 1)
   mag = np.sqrt(gx * gx + gy * gy)
   edge_frac = float(np.mean(mag > LOWER_BAND_EDGE_MAG))
   if edge_frac >= LOWER_BAND_CLEAR_EDGE_FRAC:
@@ -264,8 +423,8 @@ def is_dual_occluded(eye_occlusion: float, lower_occlusion: float) -> bool:
 def _band_descriptor(norm_band: np.ndarray, grid_cols: int = 4, grid_rows: int = 2) -> np.ndarray:
   """Compute an L2-normalized local gradient + structural descriptor for one face band."""
   h, w = norm_band.shape
-  gx = cv2.Sobel(norm_band, cv2.CV_32F, 1, 0, ksize=3)
-  gy = cv2.Sobel(norm_band, cv2.CV_32F, 0, 1, ksize=3)
+  gx = sobel(norm_band, 1, 0)
+  gy = sobel(norm_band, 0, 1)
   mag = np.sqrt(gx * gx + gy * gy + 1e-8)
   # Unsigned orientation in [0, pi) -> 8 bins
   ang = np.mod(np.arctan2(gy, gx), np.pi)
@@ -292,7 +451,7 @@ def _band_descriptor(norm_band: np.ndarray, grid_cols: int = 4, grid_rows: int =
       feats.append(hist)
 
   # 2. Downsampled illumination-normalized intensity structure (captures nose/mouth/brow shapes)
-  small = cv2.resize(norm_band, (8, 4), interpolation=cv2.INTER_AREA).ravel().astype(np.float32)
+  small = resize(norm_band, (8, 4)).ravel().astype(np.float32)
   small -= float(np.mean(small))
   sn = float(np.linalg.norm(small))
   if sn > 1e-6:
@@ -300,7 +459,7 @@ def _band_descriptor(norm_band: np.ndarray, grid_cols: int = 4, grid_rows: int =
   feats.append(small * 1.35)
 
   # 3. Downsampled edge-magnitude structure (geometry of eyes/nose/mouth contours)
-  small_mag = cv2.resize(mag, (8, 4), interpolation=cv2.INTER_AREA).ravel().astype(np.float32)
+  small_mag = resize(mag, (8, 4)).ravel().astype(np.float32)
   small_mag -= float(np.mean(small_mag))
   mn = float(np.linalg.norm(small_mag))
   if mn > 1e-6:

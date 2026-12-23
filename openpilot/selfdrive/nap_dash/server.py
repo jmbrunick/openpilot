@@ -511,6 +511,21 @@ class DashHTTPServer(ThreadingHTTPServer):
   daemon_threads = True
 
 
+DASH_PORT_FILE = os.environ.get("NAP_DASH_PORT_FILE", "/tmp/nap_dash_port")
+
+
+def record_bound_port(bound_port, path=None):
+  """Write the port nap_dash actually bound so the Tesla Nav QR code can include it."""
+  target = DASH_PORT_FILE if path is None else path
+  try:
+    tmp = f"{target}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+      f.write(str(int(bound_port)))
+    os.replace(tmp, target)
+  except OSError as exc:
+    cloudlog.warning(f"nap_dash could not record bound port: {exc}")
+
+
 def bind_http_server(host=HOST, port=None):
   """Bind port 80, then 7070. Returns None if every port fails.
 
@@ -520,6 +535,7 @@ def bind_http_server(host=HOST, port=None):
   for one in ports:
     try:
       server = DashHTTPServer((host, one), Handler)
+      record_bound_port(server.server_address[1])
       cloudlog.info(f"nap_dash listening on {host}:{one} (Params + software, no cereal)")
       return server
     except OSError as exc:
