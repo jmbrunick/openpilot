@@ -381,15 +381,19 @@ SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION_KPH = (
 SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION = speed_units.units_text(SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION_MPH, SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION_KPH)
 MAX_SPEED_UPDATES_MAP_DESCRIPTION_MPH = (
   "Default On. On: changing MAX with the cruise stalk uses that speed right away (in Cap too). "
-  + "If MAX stays unchanged for 10 seconds, it is saved as this road's speed limit in the map data, "
-  + "minus your speed limit offset, rounded to 5 mph. The save is cancelled if you disengage, "
-  + "turn this Off, or the road's limit changes first. Off: MAX changes never save to map data."
+  + "Changing MAX never saves to the map by itself. If MAX no longer matches this road's speed limit "
+  + "and you pull the cruise stalk toward you within 5 seconds while engaged, that speed is saved as "
+  + "this road's speed limit in the map data from where you started adjusting, minus your speed limit "
+  + "offset, rounded to 5 mph. After 5 seconds with no pull, or if you disengage, turn this Off, or the "
+  + "road's limit changes, nothing is saved. Off: MAX changes never save to map data."
 )
 MAX_SPEED_UPDATES_MAP_DESCRIPTION_KPH = (
   "Default On. On: changing MAX with the cruise stalk uses that speed right away (in Cap too). "
-  + "If MAX stays unchanged for 10 seconds, it is saved as this road's speed limit in the map data, "
-  + "minus your speed limit offset, rounded to 5 km/h. The save is cancelled if you disengage, "
-  + "turn this Off, or the road's limit changes first. Off: MAX changes never save to map data."
+  + "Changing MAX never saves to the map by itself. If MAX no longer matches this road's speed limit "
+  + "and you pull the cruise stalk toward you within 5 seconds while engaged, that speed is saved as "
+  + "this road's speed limit in the map data from where you started adjusting, minus your speed limit "
+  + "offset, rounded to 5 km/h. After 5 seconds with no pull, or if you disengage, turn this Off, or the "
+  + "road's limit changes, nothing is saved. Off: MAX changes never save to map data."
 )
 MAX_SPEED_UPDATES_MAP_DESCRIPTION = speed_units.units_text(MAX_SPEED_UPDATES_MAP_DESCRIPTION_MPH, MAX_SPEED_UPDATES_MAP_DESCRIPTION_KPH)
 

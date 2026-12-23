@@ -1,4 +1,4 @@
-"""Tests for Max Speed Updates Map Limit (EVMaxSpeedUpdatesMap)."""
+"""Tests for Max Speed Updates Map Limit (EVMaxSpeedUpdatesMap): stalk-pull commit within 5 s."""
 from __future__ import annotations
 
 import json
@@ -46,7 +46,7 @@ class Sim:
     return self.posted + self.offset
 
   def step(self, raw_mph=None, engaged=True, enabled=None, posted_mph=-1, long_active=True,
-           self_wrote=False, routed=False, take_now=False, dt=DT):
+           self_wrote=False, routed=False, take_now=False, dt=DT, pull=False):
     if enabled is not None:
       self.enabled = enabled
     if posted_mph != -1:
@@ -65,6 +65,7 @@ class Sim:
       enabled=self.enabled, engaged=engaged, mode=self.mode, raw_kph=self.raw,
       raw_posted_kph=self.posted, offset_kph=self.offset, now=self.t, long_active=long_active,
       self_wrote_pedal=self_wrote, stalk_routed_elsewhere=routed, take_speed_now=take_now,
+      stalk_pull=pull,
     )
     if dec.seed_kph is not None:
       pub = dec.seed_kph
@@ -84,7 +85,13 @@ class Sim:
     out = None
     for _ in range(int(round(seconds / DT))):
       out = self.step(**kw)
-      kw = {k: v for k, v in kw.items() if k not in ("take_now",)}
+      kw = {k: v for k, v in kw.items() if k not in ("take_now", "pull")}
+    return out
+
+  def pull(self, **kw):
+    """One cycle with an engage-stalk pull toward the driver, then one idle cycle."""
+    out = self.step(pull=True, **kw)
+    self.step()
     return out
 
   def engage(self, posted_mph=55):
@@ -180,45 +187,78 @@ def test_tip_steps_1mph():
 
 
 # ------------------------------------------------------------- settle timer
-def test_save_after_10s_once():
+def test_adjusting_max_alone_never_saves_even_after_waiting():
   s = Sim(mode=MODE_CAP)
   s.engage()
-  t0 = s.t
   s.step(raw_mph=60)
-  s.run(9.9)
+  s.run(120.0)
+  assert s.saves == []  # no timer-based auto-save any more
+
+
+def test_pull_within_5s_commits_once():
+  s = Sim(mode=MODE_CAP)
+  s.engage()
+  s.step(raw_mph=60)
+  s.run(2.0)
   assert s.saves == []
-  s.run(0.3)
-  assert len(s.saves) == 1
-  assert s.saves[0][1] == 60
-  assert s.saves[0][0] - t0 == pytest.approx(10.0, abs=0.05)
+  _, res = s.pull()
+  assert res.committed_by_pull is True
+  assert [x[1] for x in s.saves] == [60]
   s.run(30.0)
-  assert len(s.saves) == 1  # never re-written every frame
+  s.pull()
+  assert len(s.saves) == 1  # pending consumed: a later pull does not re-write
 
 
-def test_timer_resets_on_more_clicks():
+def test_window_refreshes_on_more_clicks_and_expires_after_5s():
   s = Sim(mode=MODE_FOLLOW)
   s.engage()
   s.step(raw_mph=60)
-  s.run(6.0)
-  s.step(raw_mph=65)
-  t1 = s.t
-  s.run(6.0)
+  s.run(4.0)
+  s.step(raw_mph=65)  # further bump inside the window restarts the 5 s window
+  s.run(4.0)
   s.step(raw_mph=70)
-  t2 = s.t
-  s.run(9.9)
+  s.run(4.9)
+  s.pull()
+  assert [x[1] for x in s.saves] == [70]  # 4.9 s after the latest bump: still open
+
+  s2 = Sim(mode=MODE_FOLLOW)
+  s2.engage()
+  s2.step(raw_mph=60)
+  s2.run(4.0)
+  s2.step(raw_mph=65)
+  s2.run(5.1)
+  assert s2.mod.pending is False  # expired 5 s after the latest bump
+  s2.pull()
+  assert s2.saves == []
+
+
+def test_pull_after_5s_does_not_commit():
+  s = Sim(mode=MODE_FOLLOW)
+  s.engage()
+  s.step(raw_mph=60)
+  s.run(5.1)
+  assert s.mod.pending is False
+  s.pull()
+  s.run(10.0)
+  s.pull()
   assert s.saves == []
-  s.run(0.3)
-  assert [x[1] for x in s.saves] == [70]
-  assert s.saves[0][0] - t2 == pytest.approx(10.0, abs=0.05)
-  assert t2 > t1
 
 
-def test_hold_continues_after_save_until_road_changes():
+def test_hold_continues_after_commit_and_after_expiry_until_road_changes():
   s = Sim(mode=MODE_CAP)
   s.engage()
   s.step(raw_mph=60)
+  s.run(1.0)
+  s.pull()
   pub, _ = s.run(12.0)
   assert len(s.saves) == 1
+  assert mph_of(pub) == pytest.approx(60, abs=0.1)
+  # Window expiry drops only the pending map change, never the travel-speed hold.
+  s2 = Sim(mode=MODE_CAP)
+  s2.engage()
+  s2.step(raw_mph=60)
+  pub, _ = s2.run(12.0)
+  assert s2.saves == []
   assert mph_of(pub) == pytest.approx(60, abs=0.1)
 
 
@@ -275,7 +315,9 @@ def test_dropout_same_limit_returns_saves_when_valid():
   s.run(8.0, posted_mph=None)
   assert s.saves == []
   s.run(0.5, posted_mph=55)
-  assert [x[1] for x in s.saves] == [60]
+  assert s.saves == []  # the 5 s window passed during the dropout
+  s.pull()
+  assert s.saves == []
 
 
 def test_take_speed_now_clears_hold():
@@ -315,7 +357,8 @@ def test_offset_subtracted_before_save():
   s = Sim(mode=MODE_FOLLOW, posted_mph=55, offset_mph=5)
   s.engage()
   s.step(raw_mph=65)
-  pub, _ = s.run(12.0)
+  s.run(1.0)
+  pub, _ = s.pull()
   assert mph_of(pub) == pytest.approx(65, abs=0.1)
   assert [x[1] for x in s.saves] == [60]  # 65 - 5
 
@@ -334,7 +377,8 @@ def test_negative_offset():
   s = Sim(mode=MODE_CAP, posted_mph=55, offset_mph=-5)
   s.engage()
   s.step(raw_mph=55)
-  s.run(12.0)
+  s.run(1.0)
+  s.pull()
   assert [x[1] for x in s.saves] == [60]
 
 
@@ -420,7 +464,7 @@ def test_save_manual_limit_uses_manual_path():
   assert not m.save_manual_limit(57, 124.0, p)  # not a 5 mph step: rejected by validation
 
 
-def test_stalk_anchors_at_first_bump_not_ten_seconds_later():
+def test_stalk_anchors_at_first_bump_not_at_commit():
   o = MaxSpeedMapOverride()
   a0 = {"way_id": 10, "lat": 45.0, "lon": -95.0, "heading": 90.0}
   a1 = {"way_id": 11, "lat": 45.0, "lon": -94.99, "heading": 90.0}
@@ -430,10 +474,11 @@ def test_stalk_anchors_at_first_bump_not_ten_seconds_later():
   o.update(enabled=True, engaged=True, mode=MODE_FOLLOW, raw_kph=posted, raw_posted_kph=posted, now=0.0, anchor=a0)
   # First bump at t=1.0 -> anchors at a0
   o.update(enabled=True, engaged=True, mode=MODE_FOLLOW, raw_kph=60 * CV.MPH_TO_KPH, raw_posted_kph=posted, now=1.0, anchor=a0)
-  # Second bump at t=4.0 at a1 -> keeps first-bump anchor a0, restarts 10 s timer
-  o.update(enabled=True, engaged=True, mode=MODE_FOLLOW, raw_kph=65 * CV.MPH_TO_KPH, raw_posted_kph=posted, now=4.0, anchor=a1)
-  # Car has moved to a2 when settle fires at t=14.0 -> save_anchor is still a0
-  res = o.update(enabled=True, engaged=True, mode=MODE_FOLLOW, raw_kph=65 * CV.MPH_TO_KPH, raw_posted_kph=posted, now=14.0, anchor=a2)
+  # Second bump at t=3.0 at a1 -> keeps first-bump anchor a0, restarts the 5 s window
+  o.update(enabled=True, engaged=True, mode=MODE_FOLLOW, raw_kph=65 * CV.MPH_TO_KPH, raw_posted_kph=posted, now=3.0, anchor=a1)
+  # Car has moved to a2 when the driver pulls at t=6.0 -> save_anchor is still a0
+  res = o.update(enabled=True, engaged=True, mode=MODE_FOLLOW, raw_kph=65 * CV.MPH_TO_KPH, raw_posted_kph=posted, now=6.0, anchor=a2,
+                 stalk_pull=True)
   assert res.save_mph == 65
   assert res.save_anchor == a0
 
@@ -443,7 +488,7 @@ def test_confirmed_sign_immediately_releases_hold_and_cancels_pending_save():
   posted = 55 * CV.MPH_TO_KPH
   # Initial steady state with an older already-seen sign seq=1
   o.update(enabled=True, engaged=True, mode=MODE_CAP, raw_kph=posted, raw_posted_kph=posted, now=0.0, sign_confirm_seq=1)
-  # Driver bumps stalk up by 5 mph (55 -> 60) -> hold active, 10 s timer running
+  # Driver bumps stalk up by 5 mph (55 -> 60) -> hold active, 5 s commit window open
   r1 = o.update(enabled=True, engaged=True, mode=MODE_CAP, raw_kph=60 * CV.MPH_TO_KPH, raw_posted_kph=posted, now=1.0, sign_confirm_seq=1)
   assert abs(r1.hold_kph - 60 * CV.MPH_TO_KPH) < 1e-6
   assert o.pending is True
@@ -452,8 +497,9 @@ def test_confirmed_sign_immediately_releases_hold_and_cancels_pending_save():
   assert r2.released_by_sign is True
   assert r2.hold_kph is None
   assert o.pending is False
-  # Past 10 s: nothing is saved
-  r3 = o.update(enabled=True, engaged=True, mode=MODE_CAP, raw_kph=60 * CV.MPH_TO_KPH, raw_posted_kph=posted, now=16.0, sign_confirm_seq=2)
+  # A pull after the sign confirm commits nothing
+  r3 = o.update(enabled=True, engaged=True, mode=MODE_CAP, raw_kph=60 * CV.MPH_TO_KPH, raw_posted_kph=posted, now=6.0, sign_confirm_seq=2,
+                stalk_pull=True)
   assert r3.save_mph is None
   assert r3.hold_kph is None
 
@@ -504,3 +550,120 @@ def test_ui_has_toggle():
   for f in ("openpilot/selfdrive/ui/layouts/settings/map_speed.py",
             "openpilot/selfdrive/ui/mici/layouts/settings/map_speed.py"):
     assert "EV_MAX_SPEED_UPDATES_MAP" in open(f).read()
+
+
+# ------------------------------------------------- stalk-pull commit window
+def _upd(o, raw_mph, now, posted_mph=55, engaged=True, pull=False, anchor=None, **kw):
+  return o.update(enabled=True, engaged=engaged, mode=MODE_FOLLOW, raw_kph=kph(raw_mph),
+                  raw_posted_kph=None if posted_mph is None else kph(posted_mph), now=now,
+                  stalk_pull=pull, anchor=anchor, **kw)
+
+
+ANCHOR = {"way_id": 10, "lat": 45.0, "lon": -95.0, "heading": 90.0}
+
+
+def test_tracks_start_location_when_max_diverges():
+  o = MaxSpeedMapOverride()
+  _upd(o, 55, 0.0, anchor=ANCHOR)
+  assert o.pending is False
+  _upd(o, 60, 1.0, anchor=ANCHOR)
+  assert o.pending is True
+  assert o.pending_anchor == ANCHOR
+  assert o.pending_since == 1.0
+
+
+def test_adjust_back_to_current_limit_clears_pending():
+  o = MaxSpeedMapOverride()
+  _upd(o, 55, 0.0, anchor=ANCHOR)
+  _upd(o, 60, 1.0, anchor=ANCHOR)
+  assert o.pending
+  _upd(o, 55, 2.0, anchor=ANCHOR)  # back to the road's limit
+  assert o.pending is False
+  r = _upd(o, 55, 2.5, anchor=ANCHOR, pull=True)
+  assert r.save_mph is None
+
+
+def test_pull_when_max_matches_limit_is_noop():
+  s = Sim(mode=MODE_FOLLOW)
+  s.engage()
+  s.pull()
+  s.run(1.0)
+  s.pull()
+  assert s.saves == []
+
+
+def test_pull_while_disengaged_does_not_commit():
+  o = MaxSpeedMapOverride()
+  _upd(o, 55, 0.0, anchor=ANCHOR)
+  _upd(o, 60, 1.0, anchor=ANCHOR)
+  assert o.pending
+  r = _upd(o, 60, 1.5, engaged=False, anchor=ANCHOR, pull=True)
+  assert r.save_mph is None
+  assert o.pending is False  # disengage clears the pending change
+  r = _upd(o, 60, 2.0, engaged=False, anchor=ANCHOR, pull=True)
+  assert r.save_mph is None
+
+
+def test_disengage_then_reengage_pull_does_not_commit_old_adjustment():
+  s = Sim(mode=MODE_FOLLOW)
+  s.engage()
+  s.step(raw_mph=60)
+  s.run(0.5)
+  s.run(0.5, engaged=False)
+  s.run(0.5)
+  s.pull()
+  assert s.saves == []
+
+
+def test_road_limit_change_clears_pending():
+  o = MaxSpeedMapOverride()
+  _upd(o, 55, 0.0, anchor=ANCHOR)
+  _upd(o, 60, 1.0, anchor=ANCHOR)
+  _upd(o, 60, 1.5, posted_mph=45, anchor=ANCHOR)
+  assert o.pending is False
+  r = _upd(o, 60, 2.0, posted_mph=45, anchor=ANCHOR, pull=True)
+  assert r.save_mph is None
+
+
+def test_double_set_take_speed_now_is_not_a_commit():
+  o = MaxSpeedMapOverride()
+  _upd(o, 55, 0.0, anchor=ANCHOR)
+  _upd(o, 60, 1.0, anchor=ANCHOR)
+  r = _upd(o, 55, 1.3, anchor=ANCHOR, pull=True, take_speed_now=True)
+  assert r.save_mph is None
+  assert o.pending is False
+
+
+def test_pull_during_map_dropout_keeps_pending_until_window_ends():
+  o = MaxSpeedMapOverride()
+  _upd(o, 55, 0.0, anchor=ANCHOR)
+  _upd(o, 60, 1.0, anchor=ANCHOR)
+  r = _upd(o, 60, 2.0, posted_mph=None, anchor=ANCHOR, pull=True)
+  assert r.save_mph is None
+  assert o.pending is True
+  r = _upd(o, 60, 3.0, anchor=ANCHOR, pull=True)
+  assert r.save_mph == 60
+
+
+def test_lower_max_commits_lower_limit_from_start_anchor():
+  o = MaxSpeedMapOverride()
+  a1 = {"way_id": 11, "lat": 45.0, "lon": -94.99, "heading": 90.0}
+  _upd(o, 55, 0.0, anchor=ANCHOR)
+  _upd(o, 50, 1.0, anchor=ANCHOR)
+  _upd(o, 45, 2.0, anchor=a1)
+  r = _upd(o, 45, 3.0, anchor=a1, pull=True)
+  assert r.save_mph == 45
+  assert r.save_anchor == ANCHOR
+
+
+def test_committed_pull_writes_forward_only_manual_request():
+  p = FakeParams()
+  assert m.save_manual_limit(60, 5.0, p, anchor=ANCHOR)
+  d = parse_manual(p.d[PARAM_MANUAL])
+  assert d["mph"] == 60 and d.get("forward_only") is True and d.get("way_id") == 10
+
+
+def test_card_reads_in_session_stalk_pull_counter():
+  src = open("openpilot/selfdrive/car/card.py").read()
+  assert 'getattr(CS, "napStalkSeq", 0)' in src
+  assert "stalk_pull=msm_stalk_pull" in src

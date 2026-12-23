@@ -72,7 +72,7 @@ class SpeedLimitsSignsLayoutMici(NavScroller):
     self._osm_fallback = osm_fallback = BigParamControl("osm when maps differ > 20", NAP_SPEED_LIMIT_OSM_FALLBACK, toggle_callback=on_save)
     osm_fallback.set_value("On — OSM if Tesla and OSM differ by > 20 mph")
     max_speed_map = BigParamControl("max speed updates map limit", EV_MAX_SPEED_UPDATES_MAP, toggle_callback=on_save)
-    max_speed_map.set_value("On — stalk MAX change is used now, saved to map after 10 s")
+    max_speed_map.set_value("On — stalk MAX change is used now, pull the engage stalk within 5 s to save it to the map")
     sign_others = BigParamControl("other signs (display only)", NAP_SIGN_OTHERS, toggle_callback=on_save)
 
     self._map_db_status = BigButton("osm map data", installed_db_summary())
