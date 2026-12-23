@@ -53,6 +53,13 @@ ALPHA_RISE_S = 0.10
 ALPHA_FALL_S = 0.25
 OFFSET_SMOOTH_S = 0.05
 OFFSET_MAX_DEG = 15.0
+# Past-the-cap escape guards: require Blend's own offset to be near the cap
+# and a deliberate sustained driver push, so EPAS tracking lag + brief torsion
+# spikes during rapid 90-deg turn-in never falsely drop latActive and unwind
+# the wheel (which trips the Model S mechanical blinker self-cancel).
+ESCAPE_DELTA_DEG = 12.0
+ESCAPE_TAU_NM = 1.50
+ESCAPE_HOLD_S = 0.15
 RETURN_T_MIN_S = 0.6
 RETURN_T_MAX_S = 2.0
 RETURN_RATE_MIN_DEG_S = 6.0
@@ -265,6 +272,7 @@ class SteerBlendHook:
     # Past-the-cap escape: Blend hands off to the Release lat_handoff.
     self.escape = False
     self._escape_enter = False
+    self._escape_hold_s = 0.0
     self._theta_op_prev: float | None = None
 
   def _read_params(self) -> None:
@@ -295,16 +303,22 @@ class SteerBlendHook:
     self._read_params()
     return self.blend_selected and not self.escape
 
-  def check_escape(self, CS, *, engaged: bool) -> None:
-    """Start of the controlsd cycle: trip the escape as soon as the wheel is
-    past the cap, so Release frees the wheel in this same cycle."""
+  def check_escape(self, CS, *, engaged: bool, dt: float | None = None) -> None:
+    """Start of the controlsd cycle: trip the escape once a deliberate driver
+    push past the cap has been sustained for ESCAPE_HOLD_S."""
     self._read_params()
+    step_dt = self.blend.dt if dt is None else float(dt)
     if (self.blend_selected and engaged and not self.escape
         and self._theta_op_prev is not None and self._past_cap(self._theta_op_prev, CS)):
-      self.escape = True
-      self._escape_enter = True
-      self.blend.reset()
-      self._theta_op_prev = None
+      self._escape_hold_s += step_dt
+      if self._escape_hold_s >= ESCAPE_HOLD_S - 1e-9:
+        self.escape = True
+        self._escape_enter = True
+        self._escape_hold_s = 0.0
+        self.blend.reset()
+        self._theta_op_prev = None
+    else:
+      self._escape_hold_s = 0.0
 
   def escape_entered(self) -> bool:
     """True once, on the first cycle after the escape triggered."""
@@ -323,12 +337,15 @@ class SteerBlendHook:
       self.escape = False
 
   def _past_cap(self, theta_op: float, CS) -> bool:
-    # Blending, driver still pushing, and the wheel is >= 15 deg past
-    # openpilot's own command in the push direction.
+    # Blending, Blend's own offset has saturated near the cap in the push
+    # direction, driver is applying deliberate takeover torque, and the wheel
+    # is >= 15 deg past openpilot's own command in the push direction.
     b = self.blend
     if b.mode != "blend" or b.push_sign == 0.0:
       return False
-    if abs(b.tau_f) < TAU_HOLD_NM:
+    if b.tau_f * b.push_sign < ESCAPE_TAU_NM:
+      return False
+    if b.delta * b.push_sign < ESCAPE_DELTA_DEG - 1e-6:
       return False
     try:
       theta = float(getattr(CS, "steeringAngleDeg", 0.0) or 0.0)
