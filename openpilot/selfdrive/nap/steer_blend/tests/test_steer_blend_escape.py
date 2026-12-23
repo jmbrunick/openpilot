@@ -158,3 +158,35 @@ def test_disengage_clears_escape():
   assert r.hook.escape
   r.run(5, theta=30.0, tau=0.0, engaged=False)
   assert not r.hook.escape
+
+
+def test_epas_lag_and_brief_torsion_spike_during_turn_does_not_escape():
+  """Reproduces Dec 23 seg 13 & seg 33: openpilot cranking right (-101.7 deg)
+  while EPAS lags at -83.1 deg (18.6 deg gap) and a brief torsion spike hits."""
+  r = Rig()
+  r.theta_op = -101.7
+  # 50 ms quiet tracking lag -> 80 ms brief +1.65 Nm torsion spike -> quiet again
+  r.run(5, theta=-83.1, tau=0.0)
+  r.run(8, theta=-83.1, tau=1.65)
+  recs = r.run(20, theta=-83.1, tau=-0.12)
+  assert not r.hook.escape
+  assert all(not x["yielded"] and x["lat_active"] for x in recs)
+
+
+def test_light_touch_below_escape_torque_does_not_escape():
+  """Light hand (1.0 Nm < 1.50 Nm) even with wheel > 15 deg from theta_op must
+  stay in Blend instead of dropping latActive and unwinding the wheel."""
+  r = Rig()
+  r.theta_op = -60.0
+  recs = r.run(200, theta=-40.0, tau=1.0)
+  assert not any(x["escape"] or x["yielded"] for x in recs)
+
+
+def test_deliberate_sustained_takeover_in_turn_still_escapes():
+  """Reproduces Dec 23 seg 16: openpilot at -85 deg while driver pulls hard
+  (-3.0 Nm sustained) further right past the cap -> escapes cleanly."""
+  r = Rig()
+  r.theta_op = -85.0
+  recs = r.run(80, theta=lambda i: -85.0 - 0.8 * i, tau=-3.0)
+  assert any(x["escape"] for x in recs)
+  assert recs[-1]["yielded"]

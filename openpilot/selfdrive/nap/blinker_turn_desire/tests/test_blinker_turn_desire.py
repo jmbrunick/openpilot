@@ -176,3 +176,48 @@ def test_module_opposite_blinker_clears():
 
 def test_repulse_constant():
   assert TURN_REPULSE_S == 1.0
+
+
+def _model_ll(left_p: float, right_p: float):
+  return SimpleNamespace(laneLineProbs=[0.0, left_p, right_p, 0.0], meta=SimpleNamespace(desirePrediction=[0.0] * 32))
+
+
+def test_solid_side_lane_line_blocks_early_turn_desire_then_fires_cleanly():
+  b = BlinkerTurnDesire()
+  # Latch left blinker while approaching at 24 mph with strong left lane line (0.90)
+  cs_approach = SimpleNamespace(leftBlinker=True, rightBlinker=False, turnSignalStalkState=1, vEgo=24.0 * 0.44704, steeringAngleDeg=0.5)
+  m_solid = _model_ll(0.90, 0.90)
+  desires = [b.update(cs_approach, engaged=True, lane_change_state=log.LaneChangeState.off, dt=0.05, model=m_solid) for _ in range(40)]
+  assert b.active
+  assert all(d == log.Desire.none for d in desires)
+  # Intersection mouth opens: left lane line drops to 0.20 -> immediate rising edge on very next frame
+  m_open = _model_ll(0.20, 0.20)
+  d_open = b.update(cs_approach, engaged=True, lane_change_state=log.LaneChangeState.off, dt=0.05, model=m_open)
+  assert d_open == log.Desire.turnLeft
+
+
+def test_highway_speed_left_turn_bay_entry_stays_blocked_while_right_offramp_fires():
+  # Left blinker at 52 mph crossing dashed line into a left-turn bay (sideLL=0.10): must stay blocked
+  b_left = BlinkerTurnDesire()
+  cs_left = SimpleNamespace(leftBlinker=True, rightBlinker=False, turnSignalStalkState=1, vEgo=52.0 * 0.44704, steeringAngleDeg=0.0)
+  m_open = _model_ll(0.10, 0.10)
+  for _ in range(20):
+    assert b_left.update(cs_left, engaged=True, lane_change_state=log.LaneChangeState.off, dt=0.05, model=m_open) == log.Desire.none
+
+  # Right blinker at 55 mph at an off-ramp gore (sideLL=0.25): allowed to fire
+  b_right = BlinkerTurnDesire()
+  cs_right = SimpleNamespace(leftBlinker=False, rightBlinker=True, turnSignalStalkState=2, vEgo=55.0 * 0.44704, steeringAngleDeg=0.0)
+  out = [b_right.update(cs_right, engaged=True, lane_change_state=log.LaneChangeState.off, dt=0.05, model=_model_ll(0.80, 0.25)) for _ in range(15)]
+  assert log.Desire.turnRight in out
+
+
+def test_low_speed_crawl_and_mid_turn_not_blocked_by_lane_line():
+  # Crawling <= 12 mph at stop bar: allowed even if laneLineProbs is still high
+  b = BlinkerTurnDesire()
+  cs_slow = SimpleNamespace(leftBlinker=True, rightBlinker=False, turnSignalStalkState=1, vEgo=8.0 * 0.44704, steeringAngleDeg=0.0)
+  out = [b.update(cs_slow, engaged=True, lane_change_state=log.LaneChangeState.off, dt=0.05, model=_model_ll(0.85, 0.85)) for _ in range(15)]
+  assert log.Desire.turnLeft in out
+
+  # Already mid-turn (>= 25 deg into turn): lane-line flicker never re-blocks
+  cs_mid = SimpleNamespace(leftBlinker=True, rightBlinker=False, turnSignalStalkState=1, vEgo=18.0 * 0.44704, steeringAngleDeg=35.0)
+  assert b.update(cs_mid, engaged=True, lane_change_state=log.LaneChangeState.off, dt=0.05, model=_model_ll(0.90, 0.90)) == log.Desire.turnLeft

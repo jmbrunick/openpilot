@@ -28,12 +28,63 @@ so DesireHelper's tip / ALC classification is untouched.
 """
 from __future__ import annotations
 
+import math
+
 from openpilot.cereal import log
 from openpilot.selfdrive.controls.lib.blinker_lateral_pause import LAMP_OFF_DEBOUNCE_S
 from openpilot.selfdrive.controls.lib.stalk_tip_turn import StalkTipTurn
 from openpilot.selfdrive.nap.blinker_turn_desire.turn_completion import TurnCompletion, model_turn_prob
 
 TURN_REPULSE_S = 1.0
+
+# Turn-entry readiness gate: avoid pulsing turnLeft / turnRight while the car
+# is still cruising down a straight road or turn bay bounded by a strong
+# turn-side lane line before the intersection / exit gore actually opens.
+SIDE_LL_BLOCK_PROB = 0.40
+LOW_SPEED_READY_MS = 12.0 * 0.44704      # <= 12 mph: already crawling at the turn
+LEFT_TURN_MAX_SPEED_MS = 30.0 * 0.44704  # > 30 mph: never pulse 90-deg turnLeft
+MID_TURN_STEER_DEG = 25.0                # once turned >= 25 deg into turn, don't re-block
+
+
+def _side_lane_line_prob(model, direction: int) -> float | None:
+  if model is None or direction not in (1, 2):
+    return None
+  probs = getattr(model, "laneLineProbs", None)
+  if probs is None or len(probs) < 3:
+    return None
+  idx = 1 if direction == 1 else 2
+  try:
+    p = float(probs[idx])
+  except (TypeError, ValueError, IndexError):
+    return None
+  return p if math.isfinite(p) else None
+
+
+def turn_entry_blocked(direction: int, *, v_ego: float, steering_angle_deg: float, model) -> bool:
+  """True while the car is still approaching before the turn / exit opens."""
+  if direction not in (1, 2):
+    return False
+  sign = 1.0 if direction == 1 else -1.0
+  try:
+    steer = float(steering_angle_deg or 0.0)
+  except (TypeError, ValueError):
+    steer = 0.0
+  if math.isfinite(steer) and steer * sign >= MID_TURN_STEER_DEG:
+    return False
+  try:
+    v = float(v_ego or 0.0)
+  except (TypeError, ValueError):
+    v = 0.0
+  if not math.isfinite(v):
+    v = 0.0
+  if direction == 1 and v > LEFT_TURN_MAX_SPEED_MS:
+    return True
+  if v <= LOW_SPEED_READY_MS:
+    return False
+  side_ll = _side_lane_line_prob(model, direction)
+  if side_ll is not None and side_ll >= SIDE_LL_BLOCK_PROB:
+    return True
+  return False
 
 
 def _lamp_dir(left, right) -> int:
@@ -135,6 +186,18 @@ class BlinkerTurnDesire:
       dt=dt)
     if done:
       # Turn / off-ramp finished: stop asking for the turn until the blinker is off.
+      self._on_s = 0.0
+      self._gap = False
+      return log.Desire.none
+
+    if turn_entry_blocked(
+      self.direction,
+      v_ego=getattr(carstate, "vEgo", 0.0),
+      steering_angle_deg=getattr(carstate, "steeringAngleDeg", 0.0),
+      model=model,
+    ):
+      # Still bounded by the turn-side lane line (or highway-speed left approach):
+      # hold Desire.none with _on_s reset so the turn fires cleanly when it opens.
       self._on_s = 0.0
       self._gap = False
       return log.Desire.none
