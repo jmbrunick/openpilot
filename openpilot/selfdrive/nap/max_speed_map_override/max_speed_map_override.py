@@ -7,25 +7,28 @@ engaged in Cap or Follow on a road with a known map limit:
   (raising MAX above the posted limit is no longer capped back down). The
   hold lasts until the road's posted limit changes, a speed sign is confirmed,
   the driver disengages, or the toggle is turned Off.
-* A 10 s settle timer starts on the first stalk bump — anchoring the car's
-  location (way_id, lat, lon, heading) at that first bump — and restarts on
-  every further stalk change while keeping the first-bump anchor.
-* When MAX has stayed unchanged for 10 s (still engaged, road still valid),
-  that speed is saved as a forward-only limit region from the first-bump
-  anchor through NAPSpeedLimitManual, creating a new speed-limit region from
-  that point forward without ever rewriting behind it.
+* Changing MAX never saves to the map data by itself, no matter how long it
+  sits. Instead, when the stalk change leaves MAX different from the road's
+  current limit (MAX minus offset, rounded to 5), a pending map-limit change is
+  tracked: anchored at the car's location (way_id, lat, lon, heading) on the
+  first bump, with a 5 s commit window. Every further stalk change keeps the
+  first-bump anchor and restarts the 5 s window from that latest change.
+* Pulling the engage stalk toward the driver (Pre-AP MAIN pull, counted by
+  carState.napStalkSeq) while openpilot is engaged and the window is open
+  commits the pending speed as a forward-only limit region from the first-bump
+  anchor through NAPSpeedLimitManual. mapd stores it and republishes the
+  road's limit, so the HUD speed limit follows on its next map update.
+* The pending change is cleared, without saving, when the 5 s window passes
+  with no pull, when MAX is adjusted back to the road's current limit, or when
+  the driver disengages, turns the toggle Off, confirms a speed sign, does a
+  double SET (take-speed-now), the road's posted limit changes, or the map
+  limit drops out.
 
 Offset: HUD MAX is the raw map limit plus the live offset (user offset,
 hypermile). The saved value is therefore MAX minus that offset, so the
 offset is not counted twice when the saved limit is used later. Manual
 overrides are 5 mph steps from 5 to 85, so the result is rounded to the
 nearest 5 mph.
-
-A pending save is cancelled when the driver disengages, turns the toggle
-Off, confirms a speed sign, or the road's posted limit changes, or the map
-limit drops out before the 10 s pass. Nothing is saved when the settled value
-already equals the road's current limit. Params are written once, on the
-settle transition.
 
 Toggle Off: this module does nothing and card behavior is unchanged.
 """
@@ -40,7 +43,7 @@ from openpilot.selfdrive.nap import speed_units
 
 PARAM_MAX_SPEED_UPDATES_MAP = "EVMaxSpeedUpdatesMap"
 PARAM_SIGN_PROMPT = "NAPSpeedSignPrompt"
-SETTLE_S = 10.0
+COMMIT_WINDOW_S = 5.0
 POSTED_EPS_KPH = 0.5
 STEP_EPS_KPH = 0.55
 STALK_STEPS_KPH = (1.0, CV.MPH_TO_KPH, 5.0, 5.0 * CV.MPH_TO_KPH)
@@ -134,8 +137,9 @@ def _valid(kph: float | None) -> bool:
 class MaxSpeedMapResult:
   hold_kph: float | None = None   # MAX to use as the cruise target now
   adjust: bool = False            # driver changed MAX on this cycle
-  save_mph: int | None = None     # write this to NAPSpeedLimitManual now (once)
+  save_mph: int | None = None     # write this to NAPSpeedLimitManual now (once), on a stalk pull
   save_anchor: dict | None = None # first-bump location {way_id, lat, lon, heading}
+  committed_by_pull: bool = False # True on the cycle an engage-stalk pull committed the pending limit
   released_by_sign: bool = False  # True on the cycle a confirmed sign released the hold
 
 
@@ -175,11 +179,13 @@ class MaxSpeedMapOverride:
     metric: bool = False,
     anchor: dict | None = None,
     sign_confirm_seq: int | None = None,
+    stalk_pull: bool = False,
   ) -> MaxSpeedMapResult:
-    """One card cycle. raw_posted_kph is the raw map limit (no offset)."""
+    """One card cycle. raw_posted_kph is the raw map limit (no offset).
+    stalk_pull: the driver pulled the engage stalk toward them this cycle."""
     # Track confirmed-sign events even while disengaged so a stale confirmation
     # does not trigger later, while a fresh confirmation immediately releases any
-    # stalk hold and cancels any pending 10 s stalk save.
+    # stalk hold and cancels any pending stalk save.
     sign_confirmed = False
     if sign_confirm_seq is not None:
       seq_i = int(sign_confirm_seq)
@@ -192,6 +198,7 @@ class MaxSpeedMapOverride:
     if take_speed_now and enabled and engaged:
       # Double SET / take-speed-now: MAX goes back to the posted limit.
       self.reset()
+      stalk_pull = False  # the second pull of a double SET is take-speed-now, not a commit
     if not enabled or not engaged or not maps_control:
       self.reset()
       if long_active and _valid(raw_kph):
@@ -223,7 +230,7 @@ class MaxSpeedMapOverride:
       self.last_raw_kph = float(raw_kph)
 
     if adjust and posted_ok:
-      # Anchor at the first stalk bump of this adjustment sequence, not 10 s later.
+      # Anchor at the first stalk bump of this adjustment sequence, not when it is committed.
       if not self.pending or self.pending_anchor is None:
         self.pending_anchor = _valid_anchor(anchor)
       self.hold_kph = float(raw_kph)
@@ -235,19 +242,37 @@ class MaxSpeedMapOverride:
       # No valid road: nothing to save to, and no override of an unknown limit.
       self._cancel_pending()
 
+    def pending_mph() -> int | None:
+      """Pending limit (display units) when it differs from the road's current limit."""
+      if not (self.pending and posted_ok and self.hold_kph is not None):
+        return None
+      mph = limit_mph_for_max(self.hold_kph, offset_kph, metric)
+      cur_mph = int(round(float(raw_posted_kph) * (1.0 if metric else CV.KPH_TO_MPH)))
+      if mph is None or mph == cur_mph:
+        return None
+      return mph
+
+    # MAX adjusted back to the road's current limit: nothing left to commit.
+    if adjust and self.pending and posted_ok and pending_mph() is None:
+      self._cancel_pending()
+
+    # 5 s commit window passed with no engage-stalk pull: drop the pending change.
+    if self.pending and float(now) - self.pending_since >= COMMIT_WINDOW_S:
+      self._cancel_pending()
+
     save_mph = None
     save_anchor = None
-    if self.pending and posted_ok and float(now) - self.pending_since >= SETTLE_S:
+    committed = False
+    if stalk_pull and self.pending and posted_ok:
+      mph = pending_mph()
       anchor_out = self.pending_anchor
       self._cancel_pending()
-      if self.hold_kph is not None:
-        mph = limit_mph_for_max(self.hold_kph, offset_kph, metric)
-        cur_mph = int(round(float(raw_posted_kph) * (1.0 if metric else CV.KPH_TO_MPH)))
-        if mph is not None and mph != cur_mph:
-          save_mph = mph
-          save_anchor = anchor_out
+      if mph is not None:
+        save_mph = mph
+        save_anchor = anchor_out
+        committed = True
 
-    return MaxSpeedMapResult(self.hold_kph, adjust, save_mph, save_anchor, released_by_sign)
+    return MaxSpeedMapResult(self.hold_kph, adjust, save_mph, save_anchor, committed, released_by_sign)
 
 
 def save_manual_limit(mph: int, seq: float, params=None, metric: bool = False,

@@ -599,7 +599,14 @@ class Car:
       self._map_slew_ms = None
     elif not map_valid:
       self._map_slew_ms = None
-    # EVMaxSpeedUpdatesMap: stalk MAX change holds now; save to map after 10 s.
+    # EVMaxSpeedUpdatesMap: stalk MAX change holds now; the map limit is saved
+    # only when the driver pulls the engage stalk within the 5 s commit window.
+    # Pre-AP napStalkSeq bumps once per in-session engage-stalk pull (a pull
+    # while already engaged); a fresh engage from off does not bump it.
+    stalk_seq = int(getattr(CS, "napStalkSeq", 0) or 0) & 0xFF
+    prev_stalk_seq = getattr(self, "_msm_stalk_seq", None)
+    self._msm_stalk_seq = stalk_seq
+    msm_stalk_pull = prev_stalk_seq is not None and stalk_seq != prev_stalk_seq
     if not hasattr(self, "_max_speed_map"):
       self._max_speed_map = MaxSpeedMapOverride()
     msm_anchor = None
@@ -625,6 +632,7 @@ class Car:
       metric=bool(getattr(self, "is_metric", False)),
       anchor=msm_anchor,
       sign_confirm_seq=getattr(self, "_sign_confirm_seq", None),
+      stalk_pull=msm_stalk_pull,
     )
     if msm.released_by_sign:
       self._map_hold.sticky_set_kph = None
@@ -637,7 +645,7 @@ class Car:
     if msm.save_mph is not None:
       if save_manual_limit(msm.save_mph, time.monotonic(), self.params,
                            metric=bool(getattr(self, "is_metric", False)), anchor=msm.save_anchor):
-        cloudlog.warning("card: max speed saved as map limit mph=%s", msm.save_mph)
+        cloudlog.warning("card: stalk pull saved max speed as map limit mph=%s", msm.save_mph)
     msm_seed = None
     if msm.hold_kph is not None:
       self._map_hold.held_max_kph = float(msm.hold_kph)
