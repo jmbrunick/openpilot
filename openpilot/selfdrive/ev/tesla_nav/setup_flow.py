@@ -11,6 +11,7 @@ The "Tesla MCU2 Nav Sync" toggle drives setup; there is no separate setup button
 from __future__ import annotations
 
 import ipaddress
+import os
 import socket
 import struct
 from pathlib import Path
@@ -131,6 +132,52 @@ def _usable_ip(ip: str) -> bool:
   except ValueError:
     return False
   return not (addr.is_loopback or addr.is_unspecified or addr.is_link_local)
+
+
+DASH_PORTS = (80, 7070)
+DASH_PORT_FILE = "/tmp/nap_dash_port"
+# nap_dash runs as the non-root "comma" user on the comma 3X, so it normally
+# cannot bind port 80 and falls back to 7070.
+DASH_FALLBACK_PORT = 7070
+
+
+def _recorded_dash_port(path: str | None = None) -> int | None:
+  try:
+    target = path or os.environ.get("NAP_DASH_PORT_FILE", DASH_PORT_FILE)
+    port = int(Path(target).read_text().strip())
+  except Exception:
+    return None
+  return port if 0 < port < 65536 else None
+
+
+def _port_listening(port: int, host: str = "127.0.0.1", timeout: float = 0.2) -> bool:
+  try:
+    with socket.create_connection((host, int(port)), timeout=timeout):
+      return True
+  except OSError:
+    return False
+
+
+def detect_dash_port(port_file: str | None = None, probe=None) -> int:
+  """Return the port nap_dash is actually serving on (80 or 7070).
+
+  Prefers the port nap_dash recorded when it bound, confirmed by a quick local
+  TCP probe; otherwise probes 80 then 7070. If nothing answers (nap_dash not
+  running yet), uses the recorded port, else 7070.
+  """
+  probe = _port_listening if probe is None else probe
+  recorded = _recorded_dash_port(port_file)
+  candidates: list[int] = []
+  for port in ([recorded] if recorded is not None else []) + list(DASH_PORTS):
+    if port not in candidates:
+      candidates.append(port)
+  for port in candidates:
+    try:
+      if probe(port):
+        return port
+    except Exception:
+      continue
+  return recorded if recorded is not None else DASH_FALLBACK_PORT
 
 
 def setup_url(wifi_ip: str | None = None, *, port: int | None = None) -> str:
