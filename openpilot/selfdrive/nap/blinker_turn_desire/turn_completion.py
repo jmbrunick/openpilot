@@ -25,6 +25,16 @@ SETTLE_S, with the model no longer asking for the turn (or the settle held
 longer when the model never showed the turn / still shows it). Short tips
 (ALC lane changes) never latch a turn, so they are never tracked.
 
+Sharp-turn exit without a straight wheel: over a railroad crossing the lane
+lines can vanish while the blinker is still latched, so the model keeps
+following turnLeft / turnRight and holds the wheel turned. Waiting for a
+straight wheel then deadlocks (Dec 24, 11:10 AM). A sharp turn (wheel peak
+>= SHARP_PEAK_DEG) that has already swung the heading by SHARP_HEADING_DEG
+and whose wheel has unwound to UNWIND_FRAC of its peak and kept unwinding
+for UNWIND_HOLD_S counts as finished too. Mid-turn the wheel stays near its
+peak, and roundabouts / gentle curves keep the wheel turned, so they are not
+cut short.
+
 Runs at whatever rate the caller uses (modeld 20 Hz, selfdrived 100 Hz);
 everything is timed in seconds.
 """
@@ -54,6 +64,12 @@ MODEL_RISE = 0.30
 MODEL_FALL = 0.15
 # Below this speed the kinematic estimate is meaningless; hold the timers.
 MIN_SPEED_MS = 0.5
+# Sharp-turn exit while the wheel is still held off straight.
+SHARP_PEAK_DEG = 50.0       # wheel peak in the blinker direction: a real sharp turn, not a ramp / curve
+SHARP_HEADING_DEG = 40.0   # heading already swung this far in the blinker direction
+UNWIND_FRAC = 0.65         # wheel back to this fraction of its peak...
+UNWIND_HOLD_S = 0.30       # ...and still unwinding (lower than UNWIND_LOOKBACK_S ago), held this long
+UNWIND_LOOKBACK_S = 0.30
 
 
 def _f(value, default=0.0) -> float:
@@ -98,6 +114,10 @@ class TurnCompletion:
     self.model_fell = False
     self.straight_s = 0.0
     self.complete = False
+    self.unwind_s = 0.0
+    self.exit_unwound = False   # completed by the sharp-turn unwind exit
+    self._hist: list[tuple[float, float]] = []   # (time, signed wheel angle)
+    self._t = 0.0
 
   def update(self, *, direction: int, steering_angle_deg: float, v_ego: float,
              model_prob: float | None, dt: float) -> bool:
@@ -125,6 +145,11 @@ class TurnCompletion:
       self.heading_deg += sign * yaw_left * dt
     self.peak_steer_deg = max(self.peak_steer_deg, steer)
 
+    self._t += dt
+    self._hist.append((self._t, steer))
+    while self._hist and self._hist[0][0] < self._t - UNWIND_LOOKBACK_S - 0.2:
+      self._hist.pop(0)
+
     if model_prob is not None:
       if model_prob >= MODEL_RISE:
         self.model_rose = True
@@ -149,4 +174,28 @@ class TurnCompletion:
       need_s = SETTLE_NO_MODEL_S
     if self.straight_s >= need_s - 1e-9:
       self.complete = True
+      return True
+
+    # Sharp-turn exit: heading swung well into the turn, wheel unwound from a
+    # large peak and still unwinding, even though it is not straight yet.
+    past = None
+    for ht, hs in self._hist:
+      if ht <= self._t - UNWIND_LOOKBACK_S + 1e-9:
+        past = hs
+      else:
+        break
+    unwinding = (
+      self.peak_steer_deg >= SHARP_PEAK_DEG
+      and self.heading_deg >= SHARP_HEADING_DEG
+      and steer <= UNWIND_FRAC * self.peak_steer_deg
+      and past is not None and steer < past - 1.0
+      and v >= MIN_SPEED_MS
+    )
+    if unwinding:
+      self.unwind_s += dt
+    else:
+      self.unwind_s = 0.0
+    if self.unwind_s >= UNWIND_HOLD_S - 1e-9:
+      self.complete = True
+      self.exit_unwound = True
     return self.complete
