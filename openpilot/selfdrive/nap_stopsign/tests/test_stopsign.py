@@ -174,14 +174,33 @@ def test_tracker_confirms_after_three_of_four():
 def test_verifier_reports_a_camera_stop_sign():
   planes = sign_frame("stop", d=30.0)
   cv = CameraVerifier()
-  outs = [cv.step(0.2 * k, 9, straight(), (0.0, 0.0, 0.0, 1.22), lambda now: ((planes, W), "")) for k in range(3)]
-  assert not outs[1]["stopSign"]
+  # Alternating passes: stop signs are scanned on odd frames (1, 3, 5 -> 3 hits by step 6).
+  outs = [cv.step(0.2 * k, 9, straight(), (0.0, 0.0, 0.0, 1.22), lambda now: ((planes, W), "")) for k in range(6)]
+  assert not outs[3]["stopSign"]
   last = outs[-1]
   assert last["stopSign"] and last["stopSignSource"] == 1 and last["stopSignHits"] == 3
   assert 24.0 < last["stopSignDistM"] < 36.0
   # A new request starts over.
-  out = cv.step(1.0, 10, straight(), (0.0, 0.0, 0.0, 1.22), lambda now: ((blank(), W), ""))
+  out = cv.step(2.0, 10, straight(), (0.0, 0.0, 0.0, 1.22), lambda now: ((blank(), W), ""))
   assert not out["stopSign"] and out["stopSignHits"] == 0
+
+
+def test_backlit_shadowed_stop_sign_is_found():
+  # Backlit daytime sign: Y ~ 50, raw V - 128 ~ 9, bright sky keeps chroma_gain near 1.0.
+  planes = sign_frame("stop", d=25.0)
+  y, u, v = planes
+  m = (v.astype(int) - 128) > 40
+  y[m], u[m], v[m] = 50, 128 - 1, 128 + 9
+  assert SS.chroma_gain(u, v, y) == 1.0
+  s = found((y, u, v))
+  assert len(s) == 1 and 20.0 < s[0].dist_m < 30.0
+
+
+def test_tightened_band_excludes_upper_sky_and_far_left():
+  b = SS.band(CAM, VIEW, straight())
+  assert b is not None
+  r0, r1, c0, c1 = b
+  assert r0 > 0 and c0 > 200 and r1 < H - 400
 
 
 def test_verifier_can_turn_the_camera_finder_off():

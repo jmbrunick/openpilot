@@ -64,6 +64,8 @@ class CameraVerifier:
       self.signs.reset()
     self.sign_dist = -1.0
     self.sign_conf = 0.0
+    self.last_hit = None
+    self.last_counts = (0, 0, 0)
 
   def step(self, now: float, req_id: int, path, calib, frame_fn, sign=None) -> dict:
     """One check. sign: (family, confirmed, conf, reader_ok, age_s) from otherSignsNAP, or None."""
@@ -100,27 +102,32 @@ class CameraVerifier:
     roll, pitch, yaw = calib[0], calib[1], calib[2]
     t0 = time.monotonic()
     view = PR.view_from_calib(roll, pitch, yaw)
-    fl = L.scan(y_half, u, v, cam, path, view, self.lateral_max_m)
-    if self.stop_sign_cam:
+    # Alternate light and stop-sign passes across scans so each scan stays well under BUDGET_MS.
+    run_sign = self.stop_sign_cam and (self.frames % 2 == 1)
+    if run_sign:
       try:
         _, self.sign_dist, self.sign_conf = self.signs.update(SS.find_stop_signs(y_half, u, v, cam, view, path))
       except Exception:
         self.sign_dist, self.sign_conf = -1.0, 0.0
+    else:
+      fl = L.scan(y_half, u, v, cam, path, view, self.lateral_max_m)
+      if fl.color and fl.color == self.color:
+        self.streak = min(self.streak + 1, 255)
+      else:
+        self.color, self.streak = fl.color, (1 if fl.color else 0)
+      if self.color and self.streak >= CONFIRM_FRAMES[self.color]:
+        self.seen[self.color] = True
+      self.last_hit = fl.hit
+      self.last_counts = (min(fl.n_red, 255), min(fl.n_yellow, 255), min(fl.n_green, 255))
     out["scanMs"] = (time.monotonic() - t0) * 1e3
     self._budget(now, out["scanMs"])
     self.frames = min(self.frames + 1, 65535)
-    if fl.color and fl.color == self.color:
-      self.streak = min(self.streak + 1, 255)
-    else:
-      self.color, self.streak = fl.color, (1 if fl.color else 0)
-    if self.color and self.streak >= CONFIRM_FRAMES[self.color]:
-      self.seen[self.color] = True
     self._fill(out)
-    out.update(nRed=min(fl.n_red, 255), nYellow=min(fl.n_yellow, 255), nGreen=min(fl.n_green, 255))
-    if fl.hit is not None:
-      out["lightDistM"] = float(fl.hit.dist_m)
-      out["lightLateralM"] = float(fl.hit.lateral_m)
-      out["lightConf"] = float(PR.confidence(fl.hit, self.streak))
+    out.update(nRed=self.last_counts[0], nYellow=self.last_counts[1], nGreen=self.last_counts[2])
+    if self.last_hit is not None:
+      out["lightDistM"] = float(self.last_hit.dist_m)
+      out["lightLateralM"] = float(self.last_hit.lateral_m)
+      out["lightConf"] = float(PR.confidence(self.last_hit, self.streak))
     return out
 
   def _fill(self, out: dict) -> None:

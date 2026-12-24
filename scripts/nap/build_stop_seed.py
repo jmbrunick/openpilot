@@ -23,7 +23,7 @@ import os
 import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_SEED = os.path.join(_HERE, "..", "..", "selfdrive", "nap_stopmap", "seed.py")
+_SEED = os.path.join(_HERE, "..", "..", "openpilot", "selfdrive", "nap_stopmap", "seed.py")
 _spec = importlib.util.spec_from_file_location("nap_stop_seed", _SEED)
 assert _spec is not None and _spec.loader is not None
 S = importlib.util.module_from_spec(_spec)
