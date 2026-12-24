@@ -20,6 +20,9 @@ def _install(monkeypatch):
   cb.install_coop_braking()
   monkeypatch.setattr(cb, "coop_braking_enabled", lambda: True)
   yield
+  # These hooks are process-global; undo them so later suites (one-pedal,
+  # gas-lift handoff) still see the stock opendbc methods.
+  cb.uninstall_gas_override_hooks()
 
 
 class Sim:

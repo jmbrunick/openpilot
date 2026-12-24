@@ -58,7 +58,7 @@ def test_low_speed_gentle_brake_without_prior_decel_pauses():
 
 def test_low_speed_gentle_brake_behind_lead_pauses_and_holds_on_release():
   s = LeadSim(set_mph=40.0, v_mph=20.0)
-  set_lead(v_lead_mph=5.0, v_rel_mph=-15.0)
+  set_lead(v_lead_mph=0.0, v_rel_mph=-15.0)
   s.step(20, slowing=False)
   s.step(100, brake=True, a=-1.5, v_mph=8.0)
   assert s.coop.paused and lat_only(s)
@@ -151,8 +151,15 @@ def test_release_from_stop_behind_stopped_lead_stays_paused():
 
 
 def test_release_while_closing_on_slow_moving_lead_stays_paused():
-  s = _release_behind_lead(v_mph=18.0, v_lead_mph=10.0, v_rel_mph=-8.0)
+  # Lead barely moving (under 0.5 m/s) and we are closing on it: stay held.
+  s = _release_behind_lead(v_mph=18.0, v_lead_mph=0.8, v_rel_mph=-8.0)
   assert s.coop.lead_hold and lat_only(s)
+
+
+def test_release_while_closing_on_lead_already_moving_off_resumes():
+  # Lead above 0.5 m/s for 0.2 s counts as moved off, even if the gap is still closing.
+  s = _release_behind_lead(v_mph=18.0, v_lead_mph=10.0, v_rel_mph=-8.0)
+  assert not s.coop.lead_hold and s.eng.enableLongControl
 
 
 def test_release_behind_lead_pulling_away_resumes():
@@ -203,13 +210,26 @@ def test_lead_hold_resumes_when_stopped_lead_pulls_away():
   assert s.set_mph() == pytest.approx(40.0)
 
 
-def test_lead_hold_waits_until_no_longer_closing():
-  s = _release_behind_lead(v_mph=18.0, v_lead_mph=10.0, v_rel_mph=-8.0)
+def test_lead_hold_releases_when_lead_moves_off_for_0_2s():
+  s = _release_behind_lead(v_mph=18.0, v_lead_mph=0.0, v_rel_mph=-8.0)
   assert s.coop.lead_hold
-  set_lead(v_lead_mph=17.0, v_rel_mph=-1.0)  # lead faster, still closing a bit
+  set_lead(v_lead_mph=0.8, v_rel_mph=-8.0)  # under 0.5 m/s: still held
   s.step(50)
   assert s.coop.lead_hold
-  set_lead(v_lead_mph=19.0, v_rel_mph=1.0)
+  set_lead(v_lead_mph=3.0, v_rel_mph=-5.0)  # over 0.5 m/s
+  s.step(10)  # 0.1 s: not yet
+  assert s.coop.lead_hold
+  s.step(15)  # past 0.2 s
+  assert not s.coop.lead_hold and s.eng.enableLongControl
+
+
+def test_lead_hold_releases_when_gap_opens_by_half_meter():
+  s = _release_behind_lead(v_mph=0.0, v_lead_mph=0.0, v_rel_mph=0.0, d=6.0)
+  assert s.coop.lead_hold
+  set_lead(v_lead_mph=0.0, v_rel_mph=0.0, d=6.3)
+  s.step(20)
+  assert s.coop.lead_hold
+  set_lead(v_lead_mph=0.0, v_rel_mph=0.0, d=6.6)
   s.step(2)
   assert not s.coop.lead_hold and s.eng.enableLongControl
 
@@ -292,10 +312,10 @@ def test_stop_sign_hold_still_holds_with_stopped_lead():
   cb._stopmap.update(seen=True, active=True, dist=10.0, t=time.monotonic())
   try:
     s.step(1, brake=False)
-    assert s.coop.sign_hold and not s.coop.lead_hold and lat_only(s)
+    assert s.coop.sign_hold and lat_only(s)
     set_lead(v_lead_mph=8.0, v_rel_mph=8.0)
     s.step(100)
-    assert lat_only(s)  # stop sign: only the driver goes
+    assert not lat_only(s) and s.eng.enableLongControl  # stop sign queue: go when the lead moves off
   finally:
     cb._stopmap.update(seen=False, active=False, dist=-1.0, t=0.0)
 

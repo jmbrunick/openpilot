@@ -298,7 +298,7 @@ class StopGap:
 #   end       p reaches 1 (ego at the speed limit), or ego stops again.
 # ---------------------------------------------------------------------------
 
-LAUNCH_SETTLE_S = 0.5
+LAUNCH_SETTLE_S = 0.18  # was 0.5 s: confirm the lead is moving off sooner so the launch is not late
 # Lead moving off: filtered lead speed above this.
 LAUNCH_LEAD_MOVE_MS = 0.3
 # Standing lead (arm).
@@ -317,6 +317,7 @@ LAUNCH_W_TAU_S = 0.3
 LAUNCH_CLOSE_V_K = 0.15       # 1/s: extra closing speed per meter of slack
 LAUNCH_CLOSE_V_MAX_MS = 0.8   # ... capped
 LAUNCH_K_V = 0.5    # 1/s
+LAUNCH_GAP_OPEN_SPEED_FRAC = 0.875  # below the follow setpoint, target ~0.85-0.9x lead speed
 LAUNCH_A_LEAD_MAX_MS2 = 1.6
 # Smallest standstill part of the launch setpoint (never closer than this).
 LAUNCH_STANDSTILL_MIN_M = STOP_GAP_SETTLE_M
@@ -420,4 +421,9 @@ def launch_accel(gap: float, v_ego: float, v_lead: float, a_lead: float, gap_set
   slack = max(0.0, float(gap) - float(gap_set_launch))
   v_close_des = min(LAUNCH_CLOSE_V_MAX_MS, LAUNCH_CLOSE_V_K * slack)
   v_target = float(v_lead) + v_close_des
+  # Below the follow setpoint, aim for ~0.875x the lead speed so a smooth gap
+  # opens right away instead of the car lagging behind the lead.
+  if float(gap) < float(gap_set_launch) and float(v_lead) > 0.5:
+    if float(v_ego) <= LAUNCH_GAP_OPEN_SPEED_FRAC * float(v_lead):
+      v_target = min(v_target, LAUNCH_GAP_OPEN_SPEED_FRAC * float(v_lead))
   return a_l + LAUNCH_K_V * (v_target - float(v_ego))

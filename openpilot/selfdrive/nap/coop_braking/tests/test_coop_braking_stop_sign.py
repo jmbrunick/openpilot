@@ -6,7 +6,7 @@ import pytest
 from opendbc.car.tesla.values import CruiseButtons
 from openpilot.selfdrive.nap.coop_braking import coop_braking as cb
 from openpilot.selfdrive.nap.coop_braking.tests.test_coop_braking import Sim
-from openpilot.selfdrive.nap.coop_braking.tests.test_coop_braking_red_light import light, stopped_coop_pause
+from openpilot.selfdrive.nap.coop_braking.tests.test_coop_braking_red_light import stopped_coop_pause
 
 
 @pytest.fixture(autouse=True)
@@ -25,23 +25,20 @@ def camera_sign(*, sign=True, active=True, age=0.0):
   cb._stopverify.update(seen=True, active=active, sign=sign, t=time.monotonic() - age)
 
 
-def test_stopped_at_mapped_stop_sign_does_not_pull_away():
+def test_stopped_at_mapped_stop_sign_pulls_away_on_brake_release_when_clear():
+  # Stop sign now uses the brake-release rule: clear ahead -> go when the brake is lifted.
   s = stopped_coop_pause()
   mapped(8.0)
   s.step(1, brake=False)
-  assert not s.eng.enableLongControl and s.eng.cruiseEnabled
-  assert s.coop.sign_hold
-  assert s.set_mph() == pytest.approx(35.0)
-  light(green=True)
-  s.step(200, brake=False)
-  assert not s.eng.enableLongControl  # a stop sign never auto-goes, even on a green flag
+  assert s.eng.enableLongControl and s.eng.cruiseEnabled
+  assert not s.coop.sign_hold
 
 
-def test_stopped_with_camera_stop_sign_does_not_pull_away():
+def test_stopped_with_camera_stop_sign_pulls_away_on_brake_release_when_clear():
   s = stopped_coop_pause()
   camera_sign()
   s.step(1, brake=False)
-  assert not s.eng.enableLongControl and s.coop.sign_hold
+  assert s.eng.enableLongControl and not s.coop.sign_hold
 
 
 def test_stop_sign_hold_ends_on_set():

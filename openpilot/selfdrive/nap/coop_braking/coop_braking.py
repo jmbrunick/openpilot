@@ -63,7 +63,10 @@ DT_CTRL_S = 0.01
 LOW_SPEED = 30.0 * CV.MPH_TO_MS  # m/s; at or below this a gentle brake is co-op even outside the slowing window
 LEAD_STALE_S = 1.0  # radarState older than this = no lead info
 LEAD_STOPPED_MPS = 0.5  # lead slower than this = stopped (enter the hold)
-LEAD_MOVING_MPS = 1.5  # stopped lead faster than this = moving again (leave the hold)
+LEAD_MOVING_MPS = 1.5  # (legacy hysteresis, kept for reference)
+LEAD_RELEASE_MPS = 0.5  # lead faster than this (0.5 m/s = 1.1 mph) counts as moving off
+LEAD_RELEASE_S = 0.2  # ... for this long
+LEAD_GAP_OPEN_M = 0.5  # ... or the gap opened by this much since the hold started
 CLOSING_MPS = -0.5  # vRel below this = closing on the lead (enter the hold)
 NOT_CLOSING_MPS = 0.3  # vRel above this = no longer closing (leave the hold)
 LEAD_GONE_S = 1.0  # lead lost this long while held (not stopped behind it) = hold ends
@@ -96,6 +99,11 @@ class CoopBrake:
     self.lead_closing = False  # latched: closing on the lead (hysteresis)
     self.lead_lost_ms = None
     self.v_ego = 0.0
+    self.lead_v = 0.0
+    self.lead_d = None
+    self.lead_moving_ms = 0.0  # how long the lead has been above LEAD_RELEASE_MPS
+    self.lead_hold_d = None  # gap when the lead hold started
+    self._track_prev_ms = None
 
   # --- slowing window -------------------------------------------------
   def note_slowing(self, now_ms: float, *, long_on: bool, brake: bool, gas: bool,
@@ -124,7 +132,18 @@ class CoopBrake:
   def track_lead(self, now_ms: float, v_ego: float, lead: dict | None) -> None:
     """Latch 'lead stopped' / 'closing on lead' with hysteresis so radar noise does not chatter."""
     self.v_ego = float(v_ego or 0.0)
+    dt_ms = 0.0 if self._track_prev_ms is None else max(0.0, min(100.0, now_ms - self._track_prev_ms))
+    self._track_prev_ms = now_ms
     present = bool(lead) and bool(lead.get("present"))
+    if present:
+      self.lead_v = float(lead.get("vLead", 0.0) or 0.0)
+      self.lead_d = float(lead.get("dRel", 0.0) or 0.0)
+      if self.lead_v > LEAD_RELEASE_MPS:
+        self.lead_moving_ms += dt_ms
+      else:
+        self.lead_moving_ms = 0.0
+    else:
+      self.lead_moving_ms = 0.0
     if not present:
       if self.lead_lost_ms is None:
         self.lead_lost_ms = now_ms
@@ -164,6 +183,19 @@ class CoopBrake:
   def start_lead_hold(self, set_kph: float) -> None:
     self.lead_hold = True
     self.lead_hold_set_kph = float(set_kph or 0.0)
+    self.lead_hold_d = self.lead_d if self.lead_present_recently_safe() else None
+
+  def lead_present_recently_safe(self) -> bool:
+    return self.lead_lost_ms is None and self.lead_d is not None
+
+  def lead_moved_off(self) -> bool:
+    # Lead hold release: lead moving (> 0.5 m/s for 0.2 s) or gap opened by +0.5 m.
+    if self.lead_moving_ms + 1e-6 >= LEAD_RELEASE_S * 1000.0:
+      return True
+    if (self.lead_hold_d is not None and self.lead_d is not None and self.lead_lost_ms is None
+        and self.lead_d >= self.lead_hold_d + LEAD_GAP_OPEN_M):
+      return True
+    return False
 
   def track(self, now_ms: float, turn_signal: bool, steering_angle: float) -> None:
     if turn_signal:
@@ -495,6 +527,7 @@ def _resume_long(engagement) -> None:
   engagement._nap_long_resume_pending = False
   engagement._nap_resume_wait_gas = False
   engagement._nap_set_resume_long = True  # quiet resume at the held MAX (card overlay)
+  engagement._nap_brake_resume = True  # brake / lead resume: no 0.5 s engage pedal ramp
   if hasattr(engagement, "_clear_one_pedal_pause_latch"):
     engagement._clear_one_pedal_pause_latch()
   if hasattr(engagement, "longCtrlEvent"):
@@ -583,8 +616,8 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
       park_hold = from_stop and (map_parking_or_offroad() or coop.stall_pull_in())
       sign_hold = from_stop and not park_hold and stop_sign_ahead()
       red_hold = from_stop and not park_hold and not sign_hold and red_light_ahead()
-      lead_hold = (outcome != "exit" and not park_hold and not sign_hold and not red_hold
-                   and coop.lead_blocks(now_ms))
+      lead_hold = (outcome != "exit" and not park_hold and not red_hold
+                   and coop.lead_blocks(now_ms) and not coop.lead_moved_off())
       if park_hold:
         # Stopped in a parking lot / off road / pulled into a stall: stay
         # steering-only with the set speed kept, like a stop sign. Never pulls
@@ -595,10 +628,11 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
         elif set_kph > 0.0:
           _set_speed(self, set_kph)
         self._nap_long_resume_pending = True
-      elif sign_hold:
-        # Stopped at a stop sign: stay steering-only with the set speed kept.
-        # A stop sign never "turns green", so only the driver goes (stalk SET).
+      elif sign_hold and coop.lead_blocks(now_ms) and not coop.lead_moved_off():
+        # Stopped at a stop sign behind a stopped / closing lead: stay paused
+        # (long off, set speed kept) until the lead moves off, then go.
         coop.sign_hold = True
+        coop.lead_hold_d = coop.lead_d if coop.lead_lost_ms is None else None
         if outcome == "turn_cap_resume":
           _set_speed(self, turn_launch_kph(speed_units))
         elif set_kph > 0.0:
@@ -641,6 +675,16 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
     if (set_edge or self.enableLongControl or not self.enableJustCC or brake
         or not enabled or v_ego >= MOVING_SPEED):
       coop.sign_hold = False  # SET (driver decides), brake again, rolled, or session changed
+    elif coop.lead_gone(now_ms) or coop.lead_moved_off():
+      # Lead moved off (> 0.5 m/s for 0.2 s, or gap +0.5 m): go at the held set speed.
+      set_kph = float(getattr(self, "pedal_speed_kph", 0.0) or 0.0)
+      held = getattr(self, "_nap_held_max_kph", None)
+      if set_kph <= 0.0 and held:
+        set_kph = float(held)
+      coop.sign_hold = False
+      if (set_kph > 0.0 and pedal_long_allowed and not bool(getattr(self, "pedal_unavailable", False))):
+        _set_speed(self, set_kph)
+        _resume_long(self)
   elif coop.red_hold:
     if (set_edge or self.enableLongControl or not self.enableJustCC or brake
         or not enabled):
@@ -670,7 +714,7 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
       a_ego = float(getattr(self, "_nap_coop_a_ego", 0.0) or 0.0)
       if a_ego > PANIC_ACCEL:
         coop.start_pause(angle)
-    elif coop.lead_gone(now_ms) or not coop.lead_blocks(now_ms):
+    elif coop.lead_gone(now_ms) or coop.lead_moved_off() or not coop.lead_blocks(now_ms):
       set_kph = coop.lead_hold_set_kph or float(getattr(self, "pedal_speed_kph", 0.0) or 0.0)
       held = getattr(self, "_nap_held_max_kph", None)
       if set_kph <= 0.0 and held:
@@ -764,6 +808,137 @@ def nap_use_pedal() -> bool:
     return True
 
 
+# ---------------------------------------------------------------------------
+# Gas is a live pedal override only (never a latched SET-only pause), plus a
+# short coast float after the driver lifts off the gas, and no 0.5 s engage
+# pedal ramp when longitudinal resumes after a brake / lead hold.
+# ---------------------------------------------------------------------------
+GAS_FLOAT_S = 0.5  # after gas lift, hold the pedal at coast (0 accel) this long
+GAS_FLOAT_FLAG_S = 1.0  # a brake/lead resume flag older than this is stale
+
+_gas_hooks_installed = False
+_ORIG_KICK = None
+_ORIG_CTRL_UPDATE = None
+_ORIG_PAUSE = None
+
+
+def _gas_override_only_kick(self, gas_pressed, one_pedal_long, interceptor_di=None):
+  # Gas press / tap: live override only. Never drops long, never latches a pause.
+  if bool(getattr(self, "_one_pedal_pause_latched", False)) and hasattr(self, "_clear_one_pedal_pause_latch"):
+    self._clear_one_pedal_pause_latch()
+  return False
+
+
+def _gas_override_only_pause(self, CS, gas_pressed, requested_long):
+  engagement = getattr(CS, "engagement", None)
+  if engagement is not None and bool(getattr(engagement, "_one_pedal_pause_latched", False)):
+    if hasattr(engagement, "_clear_one_pedal_pause_latch"):
+      engagement._clear_one_pedal_pause_latch()
+  self._saw_long_without_gas = False
+  try:
+    CS.one_pedal_pause_latched = False
+  except Exception:
+    pass
+  return requested_long, False
+
+
+class _CoastCC:
+  # Proxy of carControl whose actuator accel reads 0 (coast) during the gas float.
+
+  def __init__(self, cc):
+    object.__setattr__(self, "_cc", cc)
+    object.__setattr__(self, "actuators", _CoastActuators(cc.actuators))
+
+  def __getattr__(self, name):
+    return getattr(object.__getattribute__(self, "_cc"), name)
+
+
+class _CoastActuators:
+  def __init__(self, act):
+    object.__setattr__(self, "_act", act)
+
+  def __getattr__(self, name):
+    if name == "accel":
+      return 0.0
+    return getattr(object.__getattribute__(self, "_act"), name)
+
+
+def _driver_brake(CS) -> bool:
+  return bool(getattr(CS, "real_brake_pressed", False)) or bool(
+    getattr(getattr(CS, "out", None), "driverBrakeApplied", False))
+
+
+def _long_update_with_gas_float(self, CC, CS, frame, tesla_can, can_bus_party, now_nanos=0):
+  now = (now_nanos / 1e9) if now_nanos else time.monotonic()
+  engagement = getattr(CS, "engagement", None)
+  gas = bool(getattr(CS.out, "gasPressed", False))
+  brake = _driver_brake(CS)
+  # CC.longActive drops while the driver is on the gas (override), so use the engagement state.
+  long_on = bool(getattr(CS, "cruiseEnabled", False)) and bool(getattr(CS, "enableLongControl", False))
+
+  # Brake / lead resume: skip the 0.5 s engage pedal ramp (same path as the gas-lift handoff).
+  if engagement is not None and bool(getattr(engagement, "_nap_brake_resume", False)):
+    t_flag = float(getattr(engagement, "_nap_brake_resume_t", 0.0) or 0.0)
+    if t_flag == 0.0:
+      engagement._nap_brake_resume_t = now
+      t_flag = now
+    if long_on and not gas and not brake:
+      self.gas_long_handoff_pending = True
+      engagement._nap_brake_resume = False
+      engagement._nap_brake_resume_t = 0.0
+    elif now - t_flag > GAS_FLOAT_FLAG_S:
+      engagement._nap_brake_resume = False
+      engagement._nap_brake_resume_t = 0.0
+
+  prev_gas = bool(getattr(self, "_nap_prev_gas", False))
+  if gas and long_on:
+    self._nap_gas_seen = True
+  if prev_gas and not gas and bool(getattr(self, "_nap_gas_seen", False)):
+    self._nap_gas_seen = False
+    if not brake and long_on:
+      self._nap_float_until = now + GAS_FLOAT_S
+  if brake or not long_on or gas:
+    self._nap_float_until = None
+  self._nap_prev_gas = gas
+
+  until = getattr(self, "_nap_float_until", None)
+  floating = until is not None and now < until
+  if until is not None and not floating:
+    self._nap_float_until = None
+  self._nap_floating = floating
+  if floating:
+    CC = _CoastCC(CC)
+  return _ORIG_CTRL_UPDATE(self, CC, CS, frame, tesla_can, can_bus_party, now_nanos)
+
+
+def install_gas_override_hooks() -> None:
+  global _gas_hooks_installed, _ORIG_KICK, _ORIG_CTRL_UPDATE, _ORIG_PAUSE
+  if _gas_hooks_installed:
+    return
+  from opendbc.car.tesla.preap.engagement import PreAPEngagement
+  from opendbc.car.tesla.preap.carcontroller import PreAPLongController
+  _ORIG_KICK = PreAPEngagement.maybe_one_pedal_gas_kick
+  _ORIG_PAUSE = PreAPLongController._apply_one_pedal_pause
+  _ORIG_CTRL_UPDATE = PreAPLongController.update
+  PreAPEngagement.maybe_one_pedal_gas_kick = _gas_override_only_kick
+  PreAPLongController._apply_one_pedal_pause = _gas_override_only_pause
+  PreAPLongController.update = _long_update_with_gas_float
+  _gas_hooks_installed = True
+
+
+def uninstall_gas_override_hooks() -> None:
+  """Test helper: put the original opendbc gas-pause methods back."""
+  global _gas_hooks_installed
+  if not _gas_hooks_installed:
+    return
+  from opendbc.car.tesla.preap.engagement import PreAPEngagement
+  from opendbc.car.tesla.preap.carcontroller import PreAPLongController
+  PreAPEngagement.maybe_one_pedal_gas_kick = _ORIG_KICK
+  PreAPLongController._apply_one_pedal_pause = _ORIG_PAUSE
+  PreAPLongController.update = _ORIG_CTRL_UPDATE
+  _gas_hooks_installed = False
+
+
 def install_coop_braking() -> None:
   """Wrap the patched Pre-AP engagement. Call after install_blinker_lat_pause()."""
   global _installed, _ORIG_PROCESS, _ORIG_UPDATE
@@ -780,6 +955,7 @@ def install_coop_braking() -> None:
   tesla_carstate.update_preap = _update_preap
   _installed = True
   _update_wrapper = _update_preap
+  install_gas_override_hooks()
 
 
 def rewire_after_blinker_install() -> None:
