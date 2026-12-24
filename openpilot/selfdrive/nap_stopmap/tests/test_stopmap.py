@@ -324,3 +324,14 @@ def test_planner_stop_map_input():
   assert f(_SM(msg, seen=False)) == {}
   assert f(_SM(types.SimpleNamespace(active=False, distM=-1.0, trust=0))) == {}
   assert f(_SM(types.SimpleNamespace(active=True, distM=math.nan, trust=1))) == {}
+
+
+def test_texas_seed_files_exist_compact_and_cover_south_texas():
+  tx_files = [p for p in seed.seed_files() if os.path.basename(p).startswith("stops_tx")]
+  assert tx_files
+  for p in tx_files:
+    assert os.path.getsize(p) < 120_000
+  apps = [a for p in tx_files for a in seed.load_file(p)]
+  assert len(apps) > 50_000
+  south_tx = [a for a in apps if 27.6 <= a.lat <= 28.2 and -97.7 <= a.lon <= -97.2]
+  assert len(south_tx) > 100

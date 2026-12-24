@@ -31,6 +31,8 @@ from dataclasses import dataclass
 import numpy as np
 
 RED_MIN_V = 22
+RED_SHADOW_MIN_V = 7        # backlit/shadowed red paint: V-128 scales with Y (~0.15..0.22 * Y)
+RED_SHADOW_V_PER_Y = 0.14
 RED_MAX_U = 12
 RED_HUE_K = 1.5
 CHROMA_SPREAD_REF = 60.0    # U + V 1..99 percentile spread of a normal daytime frame
@@ -54,6 +56,8 @@ SUNLIT_RING_Y = 110         # ... except that a sunlit face (bright surround, st
 SUNLIT_RED_V = 45
 LIT_K = 0.9
 DULL_K = 0.4                # red_v below this share of red_y is a dull red-brown (brick, unlit rail-crossing lamp head)
+SHADOW_MAX_Y = 60.0         # backlit/shadowed sign face against a brighter surround
+SHADOW_DULL_K = 0.14
 EDGE_HOLE_MAX = 0.4         # non-red share of the top + bottom bands: a face is solid red there
 LEGEND_MARGIN = 0.1         # middle-band non-red share must beat the top and bottom bands by this
 SIGN_M = 0.76               # R1-1 30 in (36 in on multilane roads reads ~20 percent near)
@@ -102,8 +106,13 @@ def signed(u: np.ndarray, v: np.ndarray, gain: float = 1.0) -> tuple[np.ndarray,
 
 
 def red_mask(y, uu, vv) -> np.ndarray:
-  """Red paint on signed (minus 128, gain applied) chroma."""
-  return (vv >= RED_MIN_V) & (uu <= RED_MAX_U) & (vv * 2 >= RED_HUE_K * 2 * (-uu)) & (y >= 25)
+  """Red paint on signed (minus 128, gain applied) chroma.
+
+  In limited-range YUV, V - 128 scales with luma Y, so a backlit/shadowed daytime sign
+  against a bright sky (where global chroma_gain stays near 1) can read V - 128 of 7..12
+  at Y ~ 50. Use a luma-proportional V floor below RED_MIN_V for shadowed pixels."""
+  v_min = np.minimum(RED_MIN_V, np.maximum(RED_SHADOW_MIN_V, (y.astype(np.int16) * int(RED_SHADOW_V_PER_Y * 100)) // 100))
+  return (vv >= v_min) & (uu <= RED_MAX_U) & (vv * 2 >= RED_HUE_K * 2 * (-uu)) & (y >= 25)
 
 
 def _cells(mask: np.ndarray) -> np.ndarray:
@@ -258,7 +267,8 @@ def guard(f: dict) -> str:
     return "lamp_glow"
   if f["red_v"] > LIT_K * f["red_y"]:
     return "lit"
-  if f["red_v"] < DULL_K * f["red_y"]:
+  dull_k = SHADOW_DULL_K if (f["red_y"] <= SHADOW_MAX_Y and f["ring_y"] >= f["red_y"]) else DULL_K
+  if f["red_v"] < dull_k * f["red_y"]:
     return "dull"
   if f["hole_mid"] < max(f["hole_top"], f["hole_bot"]) + LEGEND_MARGIN or f["hole_top"] + f["hole_bot"] > EDGE_HOLE_MAX:
     return "no_legend"
@@ -279,21 +289,25 @@ def place(cx: float, cy: float, side_px: float, cam, view: np.ndarray, path) -> 
   return fwd, float(p[1]) - y_path, z_road - float(p[2])
 
 
+BAND_DISTS = (12.0, 16.0, 22.0, 32.0, 45.0, MAX_DIST_M)
+BAND_HEIGHT_M = (HEIGHT_M[0], 3.6)
+
+
 def band(cam, view: np.ndarray, path) -> tuple[int, int, int, int] | None:
   """Full-res (row0, row1, col0, col1) where a sign in the allowed place can project."""
   from openpilot.selfdrive.nap_stopverify import pathregion as PR
   us, vs = [], []
-  for d in (MIN_DIST_M, 9.0, 13.0, 20.0, 30.0, 45.0, MAX_DIST_M):
+  for d in BAND_DISTS:
     y_p, z_p = path.at(d)
     for lat in (-LEFT_MAX_M, RIGHT_MAX_M):
-      for hgt in HEIGHT_M:
+      for hgt in BAND_HEIGHT_M:
         px = PR.project(cam, view, (d, y_p + lat, z_p - hgt))
         if px is not None:
           us.append(px[0])
           vs.append(px[1])
   if not us:
     return None
-  pad = cam.focal * SIGN_M / MIN_DIST_M / 2.0
+  pad = cam.focal * SIGN_M / 18.0 / 2.0
   r0 = int(max(0, min(vs) - pad))
   r1 = int(min(cam.height, max(vs) + pad))
   c0 = int(max(0, min(us) - pad))
