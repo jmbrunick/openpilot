@@ -16,7 +16,7 @@ from pathlib import Path
 
 CI_DIR = Path(__file__).resolve().parent
 REPO_ROOT = CI_DIR.parents[1]
-ASSEMBLE_PATH = REPO_ROOT / "tools" / "ci" / "assemble_replay_release.py"
+ASSEMBLE_PATH = REPO_ROOT / "openpilot" / "tools" / "ci" / "assemble_replay_release.py"
 ACTIVE_INVENTORY = CI_DIR / "process_replay_active_inventory.json"
 
 SOURCE_SHA = "a" * 40
