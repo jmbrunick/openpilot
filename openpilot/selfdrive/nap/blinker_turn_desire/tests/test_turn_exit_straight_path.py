@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from openpilot.cereal import log
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
-from openpilot.selfdrive.nap.blinker_turn_desire.turn_completion import STEER_RATIO, WHEELBASE_M, yaw_rate_estimate_dps
+from openpilot.selfdrive.nap.blinker_turn_desire.blinker_turn_desire import STEER_RATIO, WHEELBASE_M, UTURN_HOLD_CURV_RAD_M, yaw_rate_estimate_dps
 
 D = log.Desire
 LCS = log.LaneChangeState
@@ -58,14 +58,14 @@ def test_railroad_deadlock_exits_when_wheel_unwinds_with_blinker_still_on():
   s.latch(2)
   s.step(3.0, lamp=2, v=9.0)                                          # approach, straight
   s.step(2.5, lamp=2, steer=-105.0, v=6.5, m_right=1.0)               # sharp right, wheel held
-  assert s.turn.completion.started and not s.turn.completed
+  assert s.turn.started and not s.turn.completed
   assert s.heading < -35.0
   # Road straightens but the model keeps holding the wheel; it unwinds slowly, never reaching straight.
   for steer in (-95.0, -85.0, -75.0, -68.0, -62.0, -58.0):
     s.step(0.25, lamp=2, steer=steer, v=6.7, m_right=1.0)
   s.step(0.5, lamp=2, steer=-58.0, v=6.7, m_right=1.0)
   assert s.turn.active                                               # blinker still latched
-  assert s.turn.completed and s.turn.completion.exit_unwound
+  assert s.turn.completed and s.turn.exit_unwound
   n = len(s.desires)
   s.step(2.0, lamp=2, steer=-55.0, v=6.7, m_right=1.0)
   assert all(d == D.none for _, d in s.desires[n:])                   # no more turnRight while latched
@@ -111,7 +111,7 @@ def test_gentle_curve_unwind_does_not_trigger_sharp_exit():
   s.step(1.0, lamp=2, v=20.0)
   s.step(3.0, lamp=2, steer=-40.0, v=20.0, m_right=0.6)
   s.step(1.0, lamp=2, steer=-22.0, v=20.0, m_right=0.6)              # unwinding but still curved
-  assert not s.turn.completion.exit_unwound
+  assert not s.turn.exit_unwound
 
 
 # Dec 24 11:10 AM, route 0000007b--f56352e07b segment 23 (starts 11:09:54.12 CST), ev-alpha e30333d52.
@@ -281,3 +281,36 @@ def test_replay_1110_railroad_turn_right_clears_before_driver_correction():
       assert dh.desire == D.none, (t, dh.desire)
   assert saw_turn
   assert cleared_t is not None and cleared_t < CORRECTION_T, cleared_t
+
+
+def test_uturn_high_predicted_curvature_does_not_unwind_exit_halfway():
+  """Ongoing U-turn: brief wheel relaxation while model still predicts sharp turn curvature does not end turn halfway."""
+  s = Sim()
+  s.latch(1)
+  s.step(1.0, lamp=1, v=7.0)
+  # Sharp left U-turn builds heading > 40 deg and peak steer > 50 deg.
+  for _ in range(int(round(2.5 / DT))):
+    c = cs(left=True, v=7.0, steer=120.0)
+    m = model(turn_left=1.0)
+    m.action = SimpleNamespace(desiredCurvature=-0.035)  # sharp left predicted
+    s.dh.update(c, True, 0.0, model=m, engaged=True)
+    s.t += DT
+  assert s.turn.started and not s.turn.completed
+  # Wheel relaxes to ~60% of peak while model STILL predicts sharp left U-turn (-0.030 rad/m).
+  for steer in (100.0, 85.0, 75.0, 70.0, 68.0):
+    for _ in range(int(round(0.20 / DT))):
+      c = cs(left=True, v=7.0, steer=steer)
+      m = model(turn_left=1.0)
+      m.action = SimpleNamespace(desiredCurvature=-0.030)
+      s.dh.update(c, True, 0.0, model=m, engaged=True)
+      s.t += DT
+  assert not s.turn.completed and not s.turn.exit_unwound
+  # Once model curvature drops (exiting U-turn), unwind exit completes normally.
+  for steer in (64.0, 58.0, 52.0, 46.0):
+    for _ in range(int(round(0.20 / DT))):
+      c = cs(left=True, v=7.0, steer=steer)
+      m = model(turn_left=1.0)
+      m.action = SimpleNamespace(desiredCurvature=-0.008)
+      s.dh.update(c, True, 0.0, model=m, engaged=True)
+      s.t += DT
+  assert s.turn.completed and s.turn.exit_unwound

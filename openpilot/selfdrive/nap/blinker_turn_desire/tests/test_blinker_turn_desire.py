@@ -322,3 +322,62 @@ def test_stop_map_dist_m_helper():
   assert stop_map_dist_m(FakeSM(True, 7.5, age_s=3.0)) is None
   assert stop_map_dist_m(FakeSM(True, 7.5, seen=False)) is None
   assert stop_map_dist_m(sm_ok) is None
+
+
+def test_braking_approach_does_not_unlock_on_cars_own_steer_angle():
+  """Dec 26 1:38 PM bug: model auto-steering wheel >= 25 deg while driver is braking must NOT unlock turn desire."""
+  from openpilot.selfdrive.nap.blinker_turn_desire.blinker_turn_desire import TurnState
+  dh = DesireHelper()
+  # Latch left blinker while braking toward a T-intersection at 15 mph.
+  for _ in range(15):
+    c = SimpleNamespace(
+      vEgo=6.7, leftBlinker=True, rightBlinker=False, turnSignalStalkState=1,
+      steeringAngleDeg=0.0, steeringPressed=False, steeringTorque=0.0,
+      standstill=False, driverBrakeApplied=True, brakePressed=False,
+      leftBlindspot=False, rightBlindspot=False,
+    )
+    dh.update(c, True, 0.0, engaged=True)
+  assert dh._blinker_turn.state == TurnState.APPROACHING
+  assert dh.desire == log.Desire.none
+
+  # Car's own auto-steer hits 25..60 deg while driver is still braking (hands not steering left).
+  for deg in (26.0, 40.0, 60.0):
+    c = SimpleNamespace(
+      vEgo=3.0, leftBlinker=True, rightBlinker=False, turnSignalStalkState=0,
+      steeringAngleDeg=deg, steeringPressed=False, steeringTorque=-0.5,
+      standstill=False, driverBrakeApplied=True, brakePressed=False,
+      leftBlindspot=False, rightBlindspot=False,
+    )
+    dh.update(c, True, 0.0, engaged=True)
+    assert dh._blinker_turn.state == TurnState.APPROACHING
+    assert dh.desire == log.Desire.none
+
+  # Once driver reaches near-stop (<= 2.5 mph), gate opens cleanly -> TURNING.
+  c_stop = SimpleNamespace(
+    vEgo=0.8, leftBlinker=True, rightBlinker=False, turnSignalStalkState=0,
+    steeringAngleDeg=30.0, steeringPressed=False, steeringTorque=0.0,
+    standstill=False, driverBrakeApplied=True, brakePressed=False,
+    leftBlindspot=False, rightBlindspot=False,
+  )
+  dh.update(c_stop, True, 0.0, engaged=True)
+  assert dh._blinker_turn.state == TurnState.TURNING
+  assert dh.desire == log.Desire.turnLeft
+
+
+def test_driver_nudge_while_braking_still_unlocks_turn():
+  """Genuine driver steering input into the turn while braking DOES unlock."""
+  from openpilot.selfdrive.nap.blinker_turn_desire.blinker_turn_desire import TurnState, turn_entry_ready
+  assert turn_entry_ready(
+    1, v_ego=4.0, steering_angle_deg=30.0,
+    steering_pressed=True, steering_torque=1.2, driver_brake=True,
+  )
+  assert not turn_entry_ready(
+    1, v_ego=4.0, steering_angle_deg=30.0,
+    steering_pressed=False, steering_torque=-0.5, driver_brake=True,
+  )
+  # Rolling turn without braking (e.g. 1:19 PM bridge turnaround) still unlocks at >= 25 deg.
+  assert turn_entry_ready(
+    1, v_ego=7.5, steering_angle_deg=30.0,
+    steering_pressed=False, steering_torque=0.0, driver_brake=False,
+  )
+  assert TurnState.IDLE == "idle"

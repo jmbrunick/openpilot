@@ -39,8 +39,7 @@ from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_drivi
 from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
 from openpilot.selfdrive.modeld.helpers import MODELS_DIR, modeld_pkl_path, load_oob
 from openpilot.common.nap_preap import is_preap_car
-from openpilot.selfdrive.nap.blinker_turn_desire.blinker_turn_desire import stop_map_dist_m
-from openpilot.selfdrive.nap.blinker_turn_desire.desire_state_clear import TurnDesireClear, wipe_state_desire_q
+from openpilot.selfdrive.nap.blinker_turn_desire.blinker_turn_desire import stop_map_dist_m, wipe_state_desire_q
 
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
 
@@ -267,7 +266,6 @@ def main(demo=False):
   prev_action = log.ModelDataV2.Action()
 
   DH = DesireHelper()
-  turn_desire_clear = TurnDesireClear()
   clear_turn_desire = False
 
   while True:
@@ -374,11 +372,8 @@ def main(demo=False):
       DH.update(sm['carState'], sm['carControl'].latActive, lane_change_prob,
                 model=modelv2_send.modelV2, engaged=sm['carControl'].enabled,
                 stop_dist_m=stop_map_dist_m(sm))
-      # EV: wipe state_desire_q before the next run when a latched turn ends / finishes, or the
-      # blinker is off while the model still reports a turn. Applied at the top of the next run.
-      clear_turn_desire = turn_desire_clear.update(
-        DH._blinker_turn, sm['carState'], lane_change_state=DH.lane_change_state,
-        desire_state=desire_state, dt=DT_MDL)
+      # EV: unified turn state machine flags state_desire_q wipe for next forward pass.
+      clear_turn_desire = DH._blinker_turn.consume_wipe()
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
       modelv2_send.modelV2.meta.laneChangeSignalsRemaining = DH.signals_remaining

@@ -6,7 +6,7 @@ from openpilot.cereal import log
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, DT_MDL
 from openpilot.selfdrive.nap.blinker_turn_desire.blinker_turn_desire import BlinkerTurnDesire
 from openpilot.selfdrive.nap.blinker_turn_desire.cancel_reminder import BlinkerCancelReminder, REMINDER_GRACE_S
-from openpilot.selfdrive.nap.blinker_turn_desire.turn_completion import (
+from openpilot.selfdrive.nap.blinker_turn_desire.blinker_turn_desire import (
   MIN_HEADING_DEG, STEER_RATIO, WHEELBASE_M, yaw_rate_estimate_dps,
 )
 
@@ -101,7 +101,7 @@ def test_offramp_completes_after_peel_off_and_straightening():
   offramp(s)
   assert -26.0 < s.heading < -15.0
   assert s.turn.active and s.turn.completed
-  assert s.turn.completion.heading_deg >= MIN_HEADING_DEG
+  assert s.turn.heading_deg >= MIN_HEADING_DEG
 
 
 def test_90_degree_left_turn_completes():
@@ -142,7 +142,7 @@ def test_no_completion_mid_turn_before_straightening():
   s.latch(1)
   s.step(2.0, lamp=1, v=8.0)
   s.step(2.0, lamp=1, steer=150.0, v=5.0, m_left=0.7)
-  assert s.turn.completion.started
+  assert s.turn.started
   assert not s.turn.completed
 
 
