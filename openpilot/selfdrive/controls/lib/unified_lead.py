@@ -77,8 +77,14 @@ from openpilot.selfdrive.controls.lib.crossing_vehicle import (
 from openpilot.selfdrive.controls.lib.lead_leaving import CLEAR_MARGIN_M, EGO_HALF_WIDTH_M, LEAD_HALF_WIDTH_M
 from openpilot.selfdrive.controls.lib.stop_gap import LAUNCH_EASE_MIN_MS2, LaunchGap, StopGap, launch_accel, launch_gap_set_m
 
-# Same standstill gap long_mpc uses for the follow obstacle.
+# Highway standstill/braking reference (used by highway kinematic margin).
 STOP_DISTANCE_M = 6.0
+# Tight stopped bumper-to-bumper buffer (matches STOP_GAP_SETTLE_M = 3.0 m) so
+# d_target = d_stop(v) + t_follow * v scales as a pure time gap from 0 mph
+# through town speeds (0-34 mph) and blends smoothly into highway follow.
+STOP_BUFFER_M = 3.0
+HWY_BLEND_LO_MS = 7.0   # ~15.7 mph: pure low-speed time-gap regime below here
+HWY_BLEND_HI_MS = 12.0  # ~27 mph: full highway anti-lunge / margin regime above here
 
 # Hard plant bounds. Full regen is ACCEL_MIN.
 A_MIN_MS2 = -3.5
@@ -213,10 +219,13 @@ TRICKLE_SCALE = 0.15
 TRICKLE_FAR_LO_M = 25.0
 TRICKLE_FAR_HI_M = 60.0
 TRICKLE_IN_M = 6.0
-# Opening lead: the relative-speed gain is small near the gap and grows
-# with slack, so a lead pulling away is not chased.
+# Opening lead: on the highway a lead pulling away slightly near the gap is not
+# chased (K_V_OPEN_NEAR = 0.07); in town/low speed (<= 34 mph) use a responsive
+# velocity-matching gain (K_V_OPEN_LOW = 0.22) so the car accelerates smoothly
+# with the lead and maintains the selected time gap.
 K_V_OPEN_NEAR = 0.07
 K_V_OPEN_FAR = 0.16
+K_V_OPEN_LOW = 0.22
 OPEN_INSIDE_M = 6.0  # inside by this much: opening uses the closing gain
 
 # Speed ceiling (MAX, curve). Below the cap: a <= (v_cap - v)/tau (0 at cap).
@@ -364,9 +373,30 @@ def _filt(prev: float | None, sample: float, dt: float, tau: float) -> float:
   return float(prev) + a * (float(sample) - float(prev))
 
 
-def gap_set_m(v_lead: float, t_follow: float) -> float:
-  """Selected follow gap, including standstill distance."""
-  return float(t_follow) * max(0.0, float(v_lead)) + STOP_DISTANCE_M
+def _hwy_weight(v_ms: float) -> float:
+  """0.0 at/below ~34 mph (town/low-speed unified regime), 1.0 at/above ~51 mph (highway)."""
+  return _smooth01((max(0.0, float(v_ms)) - HWY_BLEND_LO_MS) / (HWY_BLEND_HI_MS - HWY_BLEND_LO_MS))
+
+
+def stop_buffer_m(v_lead: float, v_ego: float | None = None) -> float:
+  """Stopped bumper-to-bumper buffer: 3.0 m from stop through town (<= 22 mph),
+  blending smoothly to 6.0 m at highway speeds (>= 40 mph) or on a fast closing
+  approach (v_close > 2 m/s) so early braking margin is never lost."""
+  v_l = max(0.0, float(v_lead))
+  v_ref = v_l
+  close_w = 0.0
+  if v_ego is not None:
+    v_e = max(0.0, float(v_ego))
+    v_ref = max(v_l, v_e)
+    close_w = _smooth01((max(0.0, v_e - v_l) - 2.0) / 3.0)
+  w = max(_hwy_weight(v_ref), close_w)
+  return STOP_BUFFER_M + (STOP_DISTANCE_M - STOP_BUFFER_M) * w
+
+
+def gap_set_m(v_lead: float, t_follow: float, v_ego: float | None = None) -> float:
+  """Unified time-gap setpoint: d_stop(v) + t_follow * v_lead."""
+  v_l = max(0.0, float(v_lead))
+  return float(t_follow) * v_l + stop_buffer_m(v_l, v_ego)
 
 
 def _severity(slack: float, v_err: float) -> float:
@@ -747,7 +777,7 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
   v_l = max(0.0, float(v_lead))
   v_e = max(0.0, float(v_ego))
   a_l = float(a_lead)
-  gap_set = gap_set_m(v_l, t_follow)
+  gap_set = gap_set_m(v_l, t_follow, v_e)
   if gap_set_override_m is not None:
     gap_set = float(gap_set_override_m)
   slack = gap_f - gap_set
@@ -774,7 +804,9 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
     # chased), growing with slack. Inside the gap the opening speed keeps the
     # closing gain so braking unwinds as soon as the gap starts recovering.
     open_far = _smooth01((slack - 5.0) / 30.0)
-    k_v_open = K_V_OPEN_NEAR + (K_V_OPEN_FAR - K_V_OPEN_NEAR) * open_far
+    k_v_open_hwy = K_V_OPEN_NEAR + (K_V_OPEN_FAR - K_V_OPEN_NEAR) * open_far
+    hwy_w = _hwy_weight(v_e)
+    k_v_open = (1.0 - hwy_w) * K_V_OPEN_LOW + hwy_w * k_v_open_hwy
     inside_w = _smooth01(-slack / OPEN_INSIDE_M)
     k_v_open = inside_w * k_v_close + (1.0 - inside_w) * k_v_open
     # Blend the two across v_err = 0 so the gain has no step.
@@ -838,16 +870,16 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
     a_far = ((1.0 - gate) * a_pd_far) + (gate * min(a_pd_far, a_bound_cmd))
     a_cmd = min(a_cmd, max(a_far, 0.0))
 
-  # Pulling away near the gap: trickle, not a catch-up lunge.
-  # A locked setpoint is the distance the driver asked to hold, so a
-  # positive error is not trickled down to the 0.12 m/s² cap.
+  # Highway-only gentle trickle near the gap (prevents highway catch-up lunges
+  # at 55-70 mph). Completely off (0.0) below 34 mph so town / stop-and-go
+  # acceleration tracks the unified time-gap equation without starving.
   if a_cmd > 0.0 and not locked:
-    # Compression weight rises across the setpoint (recovering from inside
-    # is not compressed) and fades once the slack is a real catch-up.
-    far = _smooth01((slack - TRICKLE_FAR_LO_M) / (TRICKLE_FAR_HI_M - TRICKLE_FAR_LO_M))
-    w = _smooth01((slack + TRICKLE_IN_M) / TRICKLE_IN_M) * (1.0 - far)
-    trickle = TRICKLE_A * math.tanh(a_cmd / TRICKLE_SCALE)
-    a_cmd = w * min(a_cmd, trickle) + (1.0 - w) * a_cmd
+    hwy_w = _hwy_weight(v_e)
+    if hwy_w > 0.0:
+      far = _smooth01((slack - TRICKLE_FAR_LO_M) / (TRICKLE_FAR_HI_M - TRICKLE_FAR_LO_M))
+      w = _smooth01((slack + TRICKLE_IN_M) / TRICKLE_IN_M) * (1.0 - far) * hwy_w
+      trickle = TRICKLE_A * math.tanh(a_cmd / TRICKLE_SCALE)
+      a_cmd = w * min(a_cmd, trickle) + (1.0 - w) * a_cmd
 
   # Off-path / leaving lead: its command (brake included) fades toward 0.
   # Curve still applies below. MAX applies only when the gap is not locked.
@@ -1205,47 +1237,15 @@ class UnifiedLeadController:
       # the quicker of the two to go positive.
       a_lead=min(float(a_eff), float(a_lead)), a_move=max(float(a_eff), float(a_lead)),
       law=lambda g, vl, al: unified_follow_desired(g, v_ego, vl, al, t_follow, **law_kw),
-      gap_set_m=gap_set_m(float(self._v_f), t_follow), stop_distance_m=STOP_DISTANCE_M,
+      gap_set_m=gap_set_m(float(self._v_f), t_follow), stop_distance_m=stop_buffer_m(float(self._v_f)),
       hint=bool(stop_hint),
       on_path=1.0 - _leave_fade(y_rel, curvature, gap, path_lat, leave_w),
     )
     self.stop_gap_w = float(self._stop_gap.w)
-    # Launch time gap (stop_gap.LaunchGap): from a stop behind a lead that has
-    # been moving off for LAUNCH_SETTLE_S, follow the launch setpoint (standstill
-    # + t_follow * progress * v) without the pull-away trickle, so the car leaves
-    # with the lead and the gap grows as a time gap up to the full one at the
-    # speed limit. Only raises a non-braking command. Gap Lock keeps its meters.
-    lw = self._launch.update(
-      dt=frame_dt, enabled=bool(launch_on) and bool(stop_gap_on) and gap_set_override_m is None,
-      gap=float(gap), v_ego=float(v_ego), v_lead=float(self._v_f), a_lead=float(a_lead),
-      stop_w=float(self._stop_gap.w) if stop_gap_on else 0.0,
-      stop_distance_m=STOP_DISTANCE_M, v_limit=v_ceiling,
-      on_path=1.0 - _leave_fade(y_rel, curvature, gap, path_lat, leave_w),
-      t_follow=float(t_follow),
-    )
-    self.launch_w = float(lw)
-    if self._launch.holding() and float(v_ego) < 0.3 and float(desired) > 0.0:
-      # Settle pause: the lead has just started to move; keep holding.
-      desired = 0.0
-    elif (lw >= 1e-3 and not self._pullaway
-          and (float(desired) >= 0.0
-               or (float(desired) > LAUNCH_EASE_MIN_MS2
-                   and float(gap) > gap_set_m(float(self._v_f), t_follow)))):
-      gs_launch = launch_gap_set_m(
-        float(v_ego), float(self._v_f), float(t_follow), self._launch.standstill_m, self._launch.progress)
-      a_launch = launch_accel(float(gap), float(v_ego), float(self._v_f), float(a_eff), gs_launch)
-      # Speed ceilings (MAX / speed limit, curve) still cap the launch.
-      if v_ceiling is not None and float(v_ceiling) > 0.5:
-        a_launch = min(a_launch, speed_ceiling_accel(float(v_ego), float(v_ceiling)))
-      if v_curve_cap is not None and float(v_curve_cap) > 0.5:
-        a_launch = min(a_launch, speed_ceiling_accel(float(v_ego), float(v_curve_cap)))
-      if a_ceiling is not None and math.isfinite(float(a_ceiling)):
-        a_launch = min(a_launch, float(a_ceiling))
-      a_launch = min(a_launch, A_MAX_MS2)
-      if a_max is not None:
-        a_launch = min(a_launch, float(a_max))
-      if a_launch > desired:
-        desired = (1.0 - lw) * float(desired) + lw * float(a_launch)
+    # Unified equation owns launch through highway (no competing LaunchGap
+    # override or 0.875x lead-speed handicap).
+    self._launch.reset()
+    self.launch_w = 0.0
     # Crossing lead: the law sees a smoothed fraction of the closing speed,
     # so it eases off instead of stopping. A pulling-away cut-in is left
     # on its own rule. When the exit sweep begins and the driver has not

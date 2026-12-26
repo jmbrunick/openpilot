@@ -135,6 +135,16 @@ class CoopBrake:
     dt_ms = 0.0 if self._track_prev_ms is None else max(0.0, min(100.0, now_ms - self._track_prev_ms))
     self._track_prev_ms = now_ms
     present = bool(lead) and bool(lead.get("present"))
+    # Clear-visibility guardrail: an unconfirmed radar-only stationary return
+    # does not block brake-release launch when camera visibility is clear.
+    # In poor or unknown visibility (default False), keep trusting radar.
+    if (present
+        and bool(lead.get("visibility_clear", False))
+        and bool(lead.get("radar", False))
+        and float(lead.get("modelProb", 1.0) or 0.0) < 0.25
+        and abs(float(lead.get("vLead", 0.0) or 0.0)) < 0.6
+        and 0.0 < float(lead.get("dRel", 0.0) or 0.0) < 16.0):
+      present = False
     if present:
       self.lead_v = float(lead.get("vLead", 0.0) or 0.0)
       self.lead_d = float(lead.get("dRel", 0.0) or 0.0)
@@ -455,7 +465,29 @@ def green_after_red() -> bool:
   return _stoplight_live() and bool(_stoplight["green"])
 
 
-_lead = {"seen": False, "valid": False, "present": False, "vLead": 0.0, "vRel": 0.0, "dRel": 0.0, "t": 0.0}
+_lead = {"seen": False, "valid": False, "present": False, "vLead": 0.0, "vRel": 0.0, "dRel": 0.0,
+         "radar": False, "modelProb": 1.0, "visibility_clear": False, "t": 0.0}
+_cam_vis_sock = None
+_cam_vis_clear = False
+_cam_vis_t = 0.0
+CAM_VIS_STALE_S = 2.0
+
+
+def _poll_cam_visibility() -> bool:
+  """Read wideRoadCameraState via a conflated socket (keeps card's SubMaster unchanged)."""
+  global _cam_vis_sock, _cam_vis_clear, _cam_vis_t
+  try:
+    import openpilot.cereal.messaging as messaging
+    from openpilot.selfdrive.controls.lib.radar_launch_filter import camera_visibility_clear
+    if _cam_vis_sock is None:
+      _cam_vis_sock = messaging.sub_sock("wideRoadCameraState", conflate=True)
+    msg = messaging.recv_one_or_none(_cam_vis_sock)
+    if msg is not None:
+      _cam_vis_clear = camera_visibility_clear(wide_cam=msg.wideRoadCameraState, model_valid=True)
+      _cam_vis_t = time.monotonic()
+  except Exception:
+    return False
+  return _cam_vis_clear and (time.monotonic() - _cam_vis_t <= CAM_VIS_STALE_S)
 
 
 def note_lead(sm) -> None:
@@ -465,8 +497,13 @@ def note_lead(sm) -> None:
       _lead["seen"] = False
       return
     lead = sm["radarState"].leadOne
+    vis_clear = _poll_cam_visibility()
     _lead.update(seen=True, valid=bool(sm.valid.get("radarState", False)), present=bool(lead.present),
-                 vLead=float(lead.vLead), vRel=float(lead.vRel), dRel=float(lead.dRel), t=time.monotonic())
+                 vLead=float(lead.vLead), vRel=float(lead.vRel), dRel=float(lead.dRel),
+                 radar=bool(getattr(lead, "radar", False)),
+                 modelProb=float(getattr(lead, "modelProb", 1.0) or 0.0),
+                 visibility_clear=vis_clear,
+                 t=time.monotonic())
   except Exception:
     _lead["seen"] = False
 

@@ -61,6 +61,11 @@ from openpilot.selfdrive.controls.lib.lead_approach import (
 )
 from openpilot.selfdrive.controls.lib.follow_distance import FollowDistanceBlend, NAP_FOLLOW_DISTANCE_RANGE
 from openpilot.selfdrive.controls.lib.stop_gap import stop_gap_param_enabled
+from openpilot.selfdrive.controls.lib.radar_launch_filter import (
+  UnconfirmedRadarLaunchFilter,
+  camera_visibility_from_sm,
+  vision_lead_near_radar,
+)
 from openpilot.selfdrive.nap.curve_speed.scale import refresh as refresh_curve_speed_scale
 from openpilot.selfdrive.nap.turn_model.early_slow import (
   TurnEarlySlow, TurnInputs, turn_param_enabled, format_log_line as turn_slow_log_line,
@@ -255,6 +260,7 @@ class LongitudinalPlanner:
     # Continuous lead follow: the one longitudinal controller for a lead on Pre-AP.
     self.unified_a_target = 0.0
     self._unified = UnifiedLeadController()
+    self._radar_launch_filter = UnconfirmedRadarLaunchFilter()
     self._approach_trim = ApproachAccelTrim(dt)
     self.approach_trim_a = 0.0
     self._gap_lock = GapLockLatch()
@@ -1171,6 +1177,30 @@ class LongitudinalPlanner:
       lead.dRel, lead.modelProb, lead.radar, active=False,
     )
     held = self._lead_close_hold_d is not None and self._lead_close_hold_v is not None
+    # After brake release from a stop in clear camera visibility, ignore an
+    # unconfirmed radar-only stationary return so the car launches cleanly
+    # instead of creeping at 1-2 mph. In poor visibility or behind a vision-
+    # confirmed stopped vehicle, keep trusting radar and hold.
+    try:
+      _brk = bool(sm["carState"].brakePressed)
+    except Exception:
+      _brk = False
+    _vis_clear = camera_visibility_from_sm(sm)
+    _vis_match = live and vision_lead_near_radar(sm, float(lead.dRel))
+    if self._radar_launch_filter.should_ignore(
+      dt=self.dt,
+      brake_pressed=_brk,
+      v_ego=v_ego,
+      lead_present=live,
+      radar=bool(getattr(lead, "radar", False)) if live else False,
+      v_lead=float(lead.vLead) if live else 0.0,
+      d_rel=float(lead.dRel) if live else 0.0,
+      model_prob=float(getattr(lead, "modelProb", 0.0)) if live else 0.0,
+      visibility_clear=_vis_clear,
+      vision_matches_dist=_vis_match,
+    ):
+      live = False
+      held = False
     if live:
       gap = float(lead.dRel)
       v_lead = float(lead.vLead)
