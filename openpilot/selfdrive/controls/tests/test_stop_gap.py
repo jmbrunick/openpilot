@@ -29,7 +29,7 @@ def _law(g: float, vl: float, al: float) -> float:
 
 def test_constants_unchanged():
   assert sg.STOP_GAP_SETTLE_M == 3.0
-  assert STOP_DISTANCE_M == 6.0  # the global standstill distance is not touched
+  assert STOP_DISTANCE_M == 3.0  # unified 3.0 m standstill buffer matches STOP_GAP_SETTLE_M
   assert sg.STOP_GAP_FLOOR_M < sg.STOP_GAP_SETTLE_M
 
 

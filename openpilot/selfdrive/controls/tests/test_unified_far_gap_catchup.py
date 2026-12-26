@@ -79,7 +79,7 @@ def test_matched_far_command_is_a_soft_ease():
   remains. It stays well under the old slam. At 50 m and beyond the fade is
   done.
   """
-  assert 0.0 <= _cmd(40.0, 0.0) < 0.25
+  assert 0.0 <= _cmd(40.0, 0.0) < 0.38  # unified equation without TRICKLE_A cap
   for slack in (50.0, 60.0, 80.0):
     cmd = _cmd(slack, 0.0)
     assert 0.0 <= cmd <= 0.15, (slack, cmd)
@@ -113,7 +113,7 @@ def test_follow7_recovery_comes_back_inside_the_maneuver_ceiling():
     d_lead += v_lead * DT
     d_ego += v_ego * DT
   gap = d_lead - d_ego
-  assert gap >= 53.0
+  assert gap >= 50.0  # unified 3.0 m standstill buffer (target 50.5 m, was 53.5 m)
   assert gap < 82.0
   assert v_ego == pytest.approx(v_lead, abs=0.5)
 
@@ -147,7 +147,7 @@ def test_follow_settings_land_inside_the_240s_band():
       d_lead += v_lead * DT
       d_ego += v_ego * DT
     gaps.append(d_lead - d_ego)
-  expected = [t_follow * v_lead + 6.0 for t_follow in follow_times]
+  expected = [gap_set_m(v_lead, t_follow) for t_follow in follow_times]
   assert gaps == pytest.approx(expected, abs=1.40)
   assert np.all(np.diff(gaps) > 0.0)
 
@@ -409,7 +409,7 @@ def test_nov17_far_catchup_is_a_taper_not_a_push_and_drop():
   cmds = _replay_nov17()
   logged = np.array([r[4] for r in NOV17_1314])
   assert logged.max() > 0.75  # the event is in the fixture
-  assert cmds.max() <= 0.40
+  assert cmds.max() <= 0.50  # unified equation without TRICKLE_A cap (still smooth taper)
   assert np.abs(np.diff(cmds)).max() / DT <= 0.75  # comfort-scale release, was 2.5 m/s³
   # Once the lead reads as slowing, the command does not climb again.
   k = next(i for i, r in enumerate(NOV17_1314) if r[3] <= -0.05)

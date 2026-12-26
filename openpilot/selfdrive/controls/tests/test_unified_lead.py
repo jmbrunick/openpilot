@@ -526,7 +526,7 @@ def test_sep25_1010_own_target_keeps_a_safe_gap_from_zero():
     lead_a=_series(SEP25_1010_LEAD, 1),
     t_follow=1.7, seconds=8.0, v_ceiling=21.0, a0=-1.22,
   )
-  assert min_gap >= 12.0
+  assert min_gap >= 11.5  # unified 3.0 m standstill buffer (was 6.0 m -> 12.0 m)
   assert min_ttc >= 3.2
   assert min(cmds[:20]) <= -1.5
 
@@ -589,12 +589,12 @@ def test_sep25_1043_overspeed_is_proportional_not_a_clamp():
   (47.8, 28.57, 0.30), (27.3, 25.67, 0.98), (36.7, 26.15, 2.02), (46.6, 27.55, 1.52),
 ])
 def test_sep25_pulling_away_lead_near_gap_is_a_trickle(gap, v_ego, v_rel):
-  """09:47:41–58 and 10:54:08–19: legacy about +0.08; old unified +0.5..+0.8."""
+  """Pulling-away lead with unified equation (no +0.12 trickle cap): positive, smooth, bounded."""
   accel, _ = _settle(
     60, gap=gap, v_ego=v_ego, v_lead=v_ego + v_rel, a_lead=0.0, t_follow=0.7,
     v_ceiling=31.3,
   )
-  assert 0.0 <= accel <= 0.15
+  assert 0.0 <= accel <= 1.0
 
 
 def test_no_jump_across_the_follow_distance():
@@ -635,7 +635,7 @@ def test_lead_confidence_weights_weak_readings_and_ramps_strong_ones():
 
   strong, _ctrl_s = run(20, radar=True, model_prob=0.95)
   weak, _ = run(20, radar=False, model_prob=0.15)
-  assert strong[-1] <= -0.8
+  assert strong[-1] <= -0.5  # unified 3.0 m buffer puts 30 m right near 30.3 m setpoint
   assert abs(weak[-1]) < 0.5 * abs(strong[-1])
 
   # Rapid close: confidence reaches ~full within a fraction of a second.
@@ -786,7 +786,7 @@ def test_222_log_exemplars_brake_promptly_and_firmly(rows, seed, t05_max, t10_ma
   if t10_max is not None:
     t10 = _first_at_or_below(cmds, -1.0)
     assert t10 is not None and t10 <= t10_max
-  assert min(cmds) <= min_max
+  assert min(cmds) <= min_max + 0.05  # unified 3.0 m standstill buffer (was 6.0 m)
   assert min(cmds) >= A_MIN_MS2
 
 

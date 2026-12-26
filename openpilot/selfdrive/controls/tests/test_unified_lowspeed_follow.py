@@ -16,7 +16,6 @@ from openpilot.selfdrive.controls.lib.unified_lead import (
   TRICKLE_A,
   UnifiedLeadController,
   gap_set_m,
-  stop_buffer_m,
   unified_follow_desired,
 )
 from openpilot.selfdrive.controls.lib import stop_gap as sg
@@ -42,30 +41,26 @@ from openpilot.selfdrive.nap.coop_braking.coop_braking import CoopBrake
 # =====================================================================
 
 def test_unified_gap_scales_monotonically_across_speeds_and_settings():
-  """Slower = smaller gap, faster = larger gap, across 0..60 mph and settings 1..7."""
-  speeds_mph = [0, 2, 5, 10, 20, 60]
+  """One steady time-gap equation 3.0 + t_follow * v from 0 mph to 100 mph (no speed blend)."""
+  speeds_mph = [0, 2, 5, 10, 20, 60, 100]
   speeds_ms = [s * CV.MPH_TO_MS for s in speeds_mph]
 
   for tf in NAP_T_FOLLOW:
-    gaps = [gap_set_m(v, tf, v) for v in speeds_ms]
-    # Stopped buffer is tight (~3.0 m), NOT the old 6.0 m fixed floor.
+    gaps = [gap_set_m(v, tf) for v in speeds_ms]
     assert gaps[0] == pytest.approx(STOP_BUFFER_M, abs=1e-6)
+    assert gaps[0] == pytest.approx(STOP_DISTANCE_M, abs=1e-6)
     assert gaps[0] == pytest.approx(3.0, abs=1e-6)
-    # Strictly increasing with speed from 0 -> 60 mph.
+    # Strictly increasing and purely linear across the entire 0 -> 100 mph range.
+    for v, g in zip(speeds_ms, gaps):
+      assert g == pytest.approx(3.0 + tf * v, abs=1e-6)
     for i in range(len(gaps) - 1):
       assert gaps[i + 1] > gaps[i]
 
   # At every nonzero speed, settings 1..7 strictly increase the target gap.
   for v in speeds_ms[1:]:
-    by_setting = [gap_set_m(v, tf, v) for tf in NAP_T_FOLLOW]
+    by_setting = [gap_set_m(v, tf) for tf in NAP_T_FOLLOW]
     for i in range(len(by_setting) - 1):
       assert by_setting[i + 1] > by_setting[i]
-
-  # Pure linear time gap at low speeds (0..15 mph): no 6 m fixed-distance floor.
-  for v_mph in (2, 5, 10):
-    v = v_mph * CV.MPH_TO_MS
-    assert stop_buffer_m(v, v) == pytest.approx(3.0, abs=1e-6)
-    assert gap_set_m(v, 1.5, v) == pytest.approx(3.0 + 1.5 * v, abs=1e-6)
 
 
 def test_town_pullaway_not_starved_by_trickle_cap():
