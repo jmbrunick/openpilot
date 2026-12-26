@@ -89,6 +89,14 @@ FOLLOW_DISTANCE_HWY_DESCRIPTION = speed_units.units_text(FOLLOW_DISTANCE_HWY_DES
 NAP_ONE_PEDAL_LONG = "EVOnePedalLong"
 NAP_GAP_LOCK = "EVGapLock"
 EV_COOP_BRAKING = "EVCoopBraking"
+EV_UPHILL_ROLLBACK_HOLD = "EVUphillRollbackHold"
+UPHILL_ROLLBACK_HOLD_DESCRIPTION = (
+  "Alpha experiment, default Off. Pedal mode only. When stopped behind a "
+  + "stationary car on an uphill slope and you lift off the brake, gently "
+  + "applies a small, tightly capped forward pedal hold if the gap starts "
+  + "growing from rollback. Never pulls forward past your stop gap, cuts "
+  + "instantly on brake/gas/motion/lead pull-away, and fades out after 60 s."
+)
 COOP_BRAKING_DESCRIPTION = (
   "Default On. Pedal mode only. If openpilot is already slowing the car "
   + "(for traffic, a stop or a curve) and you press the brake, speed control "
@@ -887,6 +895,7 @@ def apply_nap_factory_defaults(params) -> None:
   params.put_bool(NAP_ONE_PEDAL_LONG, True)
   params.put_bool(NAP_GAP_LOCK, True)
   params.put_bool(EV_COOP_BRAKING, True)
+  params.put_bool(EV_UPHILL_ROLLBACK_HOLD, False)
   params.remove("EVHypermileSaved")
   params.put_bool(NAP_FORCE_OFFROAD, False)
   params.put_bool("NAPForceOffroadConfirmed", False)

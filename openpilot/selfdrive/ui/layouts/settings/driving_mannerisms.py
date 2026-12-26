@@ -47,9 +47,11 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   NAP_HYPERMILE_STEP_DOWN,
   NAP_GAP_LOCK,
   EV_COOP_BRAKING,
+  EV_UPHILL_ROLLBACK_HOLD,
   NAP_ONE_PEDAL_LONG,
   GAP_LOCK_DESCRIPTION,
   COOP_BRAKING_DESCRIPTION,
+  UPHILL_ROLLBACK_HOLD_DESCRIPTION,
   ONE_PEDAL_LONG_DESCRIPTION,
 )
 from openpilot.selfdrive.ui.layouts.settings.nap_lateral import (
@@ -136,6 +138,14 @@ class SpeedFollowingLayout(Widget):
       callback=self._on_coop_braking,
     )
     self._all_items.append(self._coop_braking)
+
+    self._uphill_rollback_hold = toggle_item(
+      "Uphill Rollback Hold (Alpha)",
+      description=UPHILL_ROLLBACK_HOLD_DESCRIPTION,
+      initial_state=self._params.get_bool(EV_UPHILL_ROLLBACK_HOLD),
+      callback=self._on_uphill_rollback_hold,
+    )
+    self._all_items.append(self._uphill_rollback_hold)
 
     self._gap_lock = toggle_item(
       "Gap lock",
@@ -232,6 +242,10 @@ class SpeedFollowingLayout(Widget):
     self._params.put_bool(EV_COOP_BRAKING, state)
     save_ev_settings_backup(self._params)
 
+  def _on_uphill_rollback_hold(self, state):
+    self._params.put_bool(EV_UPHILL_ROLLBACK_HOLD, state)
+    save_ev_settings_backup(self._params)
+
   def _on_one_pedal(self, state):
     self._params.put_bool(NAP_ONE_PEDAL_LONG, state)
     sync_ev_one_pedal_mirror(self._params)
@@ -244,6 +258,7 @@ class SpeedFollowingLayout(Widget):
     self._step_down.set_visible(hypermile_on)
     self._hill_climb.action_item.set_state(self._params.get_bool(NAP_HYPERMILE_HILL_CLIMB))
     self._hill_climb.set_visible(hypermile_on)
+    self._uphill_rollback_hold.action_item.set_state(self._params.get_bool(EV_UPHILL_ROLLBACK_HOLD))
     self._adaptive_accel.action_item.set_state(self._params.get_bool("EVAdaptiveAccel"))
     accel = int(self._params.get("EVMapSpeedAccel", return_default=True) or MAP_SPEED_ACCEL_DEFAULT)
     self._accel_buttons.action_item.set_selected_button(self._accel_index(accel))

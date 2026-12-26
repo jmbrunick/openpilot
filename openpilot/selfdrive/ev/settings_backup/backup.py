@@ -141,6 +141,7 @@ BACKED_UP_OPENPILOT_KEYS: tuple[str, ...] = (
 # Settings introduced on EV* keys directly (no NAP* predecessor).
 EV_ONLY_KEYS: tuple[str, ...] = (
   "EVCoopBraking",
+  "EVUphillRollbackHold",
   "EVLatHandoffMode",
   "EVMaxSpeedUpdatesMap",
   # Tesla MCU2 Nav Sync toggles + one-time setup prompt flag. Credentials/tokens

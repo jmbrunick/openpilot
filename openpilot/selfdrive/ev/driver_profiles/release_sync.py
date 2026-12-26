@@ -86,7 +86,7 @@ FALLBACK_MANIFEST: dict[str, Any] = {
     "EVWiperSpeed", "IsMetric", "LongitudinalPersonality",
   ],
   "alpha_only_keys": [
-    "EVCoopBraking", "EVLatHandoffMode", "EVNavTurnSlowEnabled",
+    "EVCoopBraking", "EVLatHandoffMode", "EVNavTurnSlowEnabled", "EVUphillRollbackHold",
   ],
   "release_defaults": {
     "DisengageOnAccelerator": False, "EVAdaptiveAccel": True, "EVCurveFollow": 2,

@@ -79,6 +79,8 @@
     // pauses longitudinal and keeps the set speed; lifting off resumes it.
     // Off = brake drops longitudinal until a stalk SET, as before.
     {"EVCoopBraking", {PERSISTENT, BOOL, "1"}},
+    // Alpha experiment (default Off): gentle Creep-level uphill anti-rollback hold during co-op lead_hold.
+    {"EVUphillRollbackHold", {PERSISTENT, BOOL, "0"}},
     // Gap lock stalk bump (gap_lock_bump.py). Not preferences.
     // Active: planner writes on lock on/off; card reads once per stalk gesture.
     // Bump: card writes seq*10+code per tip (1 closer, 2 farther, 3 full press).
