@@ -1,28 +1,34 @@
-"""Latched-blinker turn desire: tips stay lane changes, latched turns pulse turnLeft/turnRight."""
+"""Latched-blinker turn desire: tips stay lane changes, latched turns gate on turn entry."""
 from types import SimpleNamespace
 
 from openpilot.cereal import log
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, DT_MDL
 from openpilot.selfdrive.controls.lib.stalk_tip_turn import STALK_TIP_HOLD_S
 from openpilot.selfdrive.nap.blinker_turn_desire.blinker_turn_desire import (
-  BlinkerTurnDesire, TURN_REPULSE_S,
+  BlinkerTurnDesire,
+  TURN_REPULSE_S,
+  stop_map_dist_m,
+  turn_entry_blocked,
+  turn_entry_ready,
 )
 
 D = log.Desire
 LCS = log.LaneChangeState
+MPH = 0.44704
 
 
-def cs(lever=0, left=False, right=False, v=10.0):
+def cs(lever=0, left=False, right=False, v=0.5, steer=0.0, pressed=False, torque=0.0, standstill=False):
   return SimpleNamespace(vEgo=v, leftBlinker=left, rightBlinker=right,
-                         steeringPressed=False, steeringTorque=0.0,
+                         steeringPressed=pressed, steeringTorque=torque,
                          leftBlindspot=False, rightBlindspot=False,
-                         turnSignalStalkState=lever, steeringAngleDeg=0.0)
+                         turnSignalStalkState=lever, steeringAngleDeg=steer,
+                         standstill=standstill)
 
 
-def run(dh, c, n, lat=True, engaged=True):
+def run(dh, c, n, lat=True, engaged=True, model=None, stop_dist_m=None):
   out = []
   for _ in range(n):
-    dh.update(c, lat, 0.0, engaged=engaged)
+    dh.update(c, lat, 0.0, model=model, engaged=engaged, stop_dist_m=stop_dist_m)
     out.append(dh.desire)
   return out
 
@@ -37,37 +43,41 @@ def rising_edges(seq, value):
   return n
 
 
-def latch(dh, lever, hold_s=0.8):
+def latch(dh, lever, hold_s=0.8, v=0.5):
   """Hold the stalk past the tip window, then let it spring back with the lamp on."""
   left, right = lever == 1, lever == 2
-  seq = run(dh, cs(lever=lever, left=left, right=right), int(round(hold_s / DT_MDL)))
+  seq = run(dh, cs(lever=lever, left=left, right=right, v=v), int(round(hold_s / DT_MDL)))
   return seq
+
+
+def _model_ll(left_p: float, right_p: float):
+  return SimpleNamespace(laneLineProbs=[0.0, left_p, right_p, 0.0], meta=SimpleNamespace(desirePrediction=[0.0] * 32))
 
 
 # ---------------- tips: no regression ----------------
 
 def test_left_tip_still_arms_lane_change_and_never_turns():
   dh = DesireHelper()
-  run(dh, cs(), 2)
-  seq = run(dh, cs(lever=1, left=True), 3)           # 0.15 s tap
-  seq += run(dh, cs(left=True), 2)                   # released -> tip
+  run(dh, cs(v=10.0), 2)
+  seq = run(dh, cs(lever=1, left=True, v=10.0), 3)   # 0.15 s tap
+  seq += run(dh, cs(left=True, v=10.0), 2)           # released -> tip
   assert dh.lane_change_state == LCS.preLaneChange
   # lamps keep flashing (with dark gaps) while armed
   for k in range(120):
     on = (k % 10) < 6
-    seq += run(dh, cs(left=on), 1)
+    seq += run(dh, cs(left=on, v=10.0), 1)
   assert dh.lane_change_state == LCS.preLaneChange
   assert D.turnLeft not in seq and D.turnRight not in seq
 
 
 def test_right_tip_still_arms_lane_change_and_never_turns():
   dh = DesireHelper()
-  run(dh, cs(), 2)
-  seq = run(dh, cs(lever=2, right=True), 3)
-  seq += run(dh, cs(right=True), 2)
+  run(dh, cs(v=10.0), 2)
+  seq = run(dh, cs(lever=2, right=True, v=10.0), 3)
+  seq += run(dh, cs(right=True, v=10.0), 2)
   assert dh.lane_change_state == LCS.preLaneChange
   for k in range(120):
-    seq += run(dh, cs(right=(k % 10) < 6), 1)
+    seq += run(dh, cs(right=(k % 10) < 6, v=10.0), 1)
   assert D.turnLeft not in seq and D.turnRight not in seq
 
 
@@ -77,9 +87,7 @@ def test_tip_then_nudge_emits_lane_change_desire():
   run(dh, cs(lever=1, left=True, v=30), 3)
   run(dh, cs(left=True, v=30), 2)
   assert dh.lane_change_state == LCS.preLaneChange
-  nudge = cs(left=True, v=30)
-  nudge.steeringPressed = True
-  nudge.steeringTorque = 1.0
+  nudge = cs(left=True, v=30, pressed=True, torque=1.0)
   seq = run(dh, nudge, 10)
   assert D.laneChangeLeft in seq
   assert D.turnLeft not in seq
@@ -178,46 +186,139 @@ def test_repulse_constant():
   assert TURN_REPULSE_S == 1.0
 
 
-def _model_ll(left_p: float, right_p: float):
-  return SimpleNamespace(laneLineProbs=[0.0, left_p, right_p, 0.0], meta=SimpleNamespace(desirePrediction=[0.0] * 32))
+# ---------------- turn-entry readiness gate ----------------
+
+def test_approach_with_faint_lane_line_at_28mph_and_17mph_stays_blocked():
+  # Dec 26 11:08 AM (28 mph, sideLL=0.17) and 11:11 AM (17 mph, sideLL=0.01):
+  # faint/missing lane lines must NOT unlock turn desire during approach.
+  for speed_mph, ll_l, ll_r in ((28.0, 0.17, 0.10), (17.0, 0.01, 0.01)):
+    b = BlinkerTurnDesire()
+    c = cs(lever=1, left=True, v=speed_mph * MPH, steer=1.5)
+    m = _model_ll(ll_l, ll_r)
+    desires = [b.update(c, engaged=True, lane_change_state=LCS.off, dt=DT_MDL, model=m) for _ in range(40)]
+    assert b.active
+    assert all(d == D.none for d in desires)
 
 
-def test_solid_side_lane_line_blocks_early_turn_desire_then_fires_cleanly():
+def test_slowing_below_12mph_during_approach_stays_blocked():
+  # Slowing from 18 mph through 12 mph down to 4 mph must NOT unlock turn early,
+  # and countersteering away from the turn must NOT unlock it either.
   b = BlinkerTurnDesire()
-  # Latch left blinker while approaching at 24 mph with strong left lane line (0.90)
-  cs_approach = SimpleNamespace(leftBlinker=True, rightBlinker=False, turnSignalStalkState=1, vEgo=24.0 * 0.44704, steeringAngleDeg=0.5)
-  m_solid = _model_ll(0.90, 0.90)
-  desires = [b.update(cs_approach, engaged=True, lane_change_state=log.LaneChangeState.off, dt=0.05, model=m_solid) for _ in range(40)]
+  m_faint = _model_ll(0.05, 0.05)
+  for speed_mph in (18.0, 14.0, 12.0, 10.0, 8.0, 6.0, 4.0):
+    c = cs(lever=1, left=True, v=speed_mph * MPH, steer=0.5)
+    for _ in range(10):
+      assert b.update(c, engaged=True, lane_change_state=LCS.off, dt=DT_MDL, model=m_faint) == D.none
   assert b.active
-  assert all(d == log.Desire.none for d in desires)
-  # Intersection mouth opens: left lane line drops to 0.20 -> immediate rising edge on very next frame
-  m_open = _model_ll(0.20, 0.20)
-  d_open = b.update(cs_approach, engaged=True, lane_change_state=log.LaneChangeState.off, dt=0.05, model=m_open)
-  assert d_open == log.Desire.turnLeft
+
+  # Driver countersteering right (-2.5 Nm) while left blinker is latched stays blocked.
+  c_counter = cs(lever=1, left=True, v=9.0 * MPH, steer=-15.0, pressed=True, torque=-2.5)
+  for _ in range(10):
+    assert b.update(c_counter, engaged=True, lane_change_state=LCS.off, dt=DT_MDL, model=m_faint) == D.none
 
 
-def test_highway_speed_left_turn_bay_entry_stays_blocked_while_right_offramp_fires():
-  # Left blinker at 52 mph crossing dashed line into a left-turn bay (sideLL=0.10): must stay blocked
+def test_left_turn_across_solid_line_opens_when_stopped_and_latches_through_launch():
+  # Solid center line (0.90) at a driveway / T-intersection / stop bar:
+  # stays blocked during approach, opens once stopped / nearly stopped, and stays
+  # latched as the car accelerates across the line.
+  b = BlinkerTurnDesire()
+  m_solid = _model_ll(0.90, 0.90)
+  for _ in range(20):
+    assert b.update(cs(lever=1, left=True, v=15.0 * MPH), engaged=True,
+                    lane_change_state=LCS.off, dt=DT_MDL, model=m_solid) == D.none
+  assert b.active
+
+  # Car slows to near-stop (2.0 mph) at the turn point -> immediate rising edge
+  d_stop = b.update(cs(lever=1, left=True, v=2.0 * MPH), engaged=True,
+                    lane_change_state=LCS.off, dt=DT_MDL, model=m_solid)
+  assert d_stop == D.turnLeft
+
+  # Launching across the solid line (v rises to 10 mph while steer is still 10 deg) stays ready
+  d_launch = b.update(cs(left=True, v=10.0 * MPH, steer=10.0), engaged=True,
+                      lane_change_state=LCS.off, dt=DT_MDL, model=m_solid)
+  assert d_launch == D.turnLeft
+
+
+def test_left_turn_across_solid_line_opens_on_driver_nudge_and_latches():
+  # Turning left across a solid center line into a driveway at 8 mph when the
+  # driver nudges the wheel left: opens immediately and stays latched.
+  b = BlinkerTurnDesire()
+  m_solid = _model_ll(0.90, 0.90)
+  for _ in range(20):
+    assert b.update(cs(lever=1, left=True, v=12.0 * MPH), engaged=True,
+                    lane_change_state=LCS.off, dt=DT_MDL, model=m_solid) == D.none
+
+  d_nudge = b.update(cs(left=True, v=8.0 * MPH, steer=3.0, pressed=True, torque=1.2),
+                     engaged=True, lane_change_state=LCS.off, dt=DT_MDL, model=m_solid)
+  assert d_nudge == D.turnLeft
+
+  # Stays ready after the driver relaxes the nudge
+  d_after = b.update(cs(left=True, v=9.0 * MPH, steer=12.0, pressed=False, torque=0.0),
+                     engaged=True, lane_change_state=LCS.off, dt=DT_MDL, model=m_solid)
+  assert d_after == D.turnLeft
+
+
+def test_left_turn_across_solid_line_opens_at_confirmed_close_stop_line():
+  b = BlinkerTurnDesire()
+  m_solid = _model_ll(0.90, 0.90)
+  # Latch and stay blocked while 25 m away or while still fast (18 mph) at 8 m
+  for _ in range(20):
+    assert b.update(cs(lever=1, left=True, v=18.0 * MPH), engaged=True,
+                    lane_change_state=LCS.off, dt=DT_MDL, model=m_solid, stop_dist_m=25.0) == D.none
+  assert b.update(cs(left=True, v=18.0 * MPH), engaged=True,
+                  lane_change_state=LCS.off, dt=DT_MDL, model=m_solid, stop_dist_m=8.0) == D.none
+
+  # Within 10 m of confirmed stop line at turn-entry speed (8 mph) -> opens cleanly
+  assert b.update(cs(left=True, v=8.0 * MPH), engaged=True,
+                  lane_change_state=LCS.off, dt=DT_MDL, model=m_solid, stop_dist_m=8.0) == D.turnLeft
+
+
+def test_highway_speed_left_turn_stays_blocked_while_right_offramp_gore_fires():
+  # Left blinker at 52 mph stays blocked even with faint line or wheel nudge
   b_left = BlinkerTurnDesire()
-  cs_left = SimpleNamespace(leftBlinker=True, rightBlinker=False, turnSignalStalkState=1, vEgo=52.0 * 0.44704, steeringAngleDeg=0.0)
   m_open = _model_ll(0.10, 0.10)
   for _ in range(20):
-    assert b_left.update(cs_left, engaged=True, lane_change_state=log.LaneChangeState.off, dt=0.05, model=m_open) == log.Desire.none
+    assert b_left.update(cs(lever=1, left=True, v=52.0 * MPH, pressed=True, torque=1.0),
+                         engaged=True, lane_change_state=LCS.off, dt=DT_MDL, model=m_open) == D.none
 
-  # Right blinker at 55 mph at an off-ramp gore (sideLL=0.25): allowed to fire
+  # Right blinker at 55 mph: blocked while both lines strong, fires when right gore opens
   b_right = BlinkerTurnDesire()
-  cs_right = SimpleNamespace(leftBlinker=False, rightBlinker=True, turnSignalStalkState=2, vEgo=55.0 * 0.44704, steeringAngleDeg=0.0)
-  out = [b_right.update(cs_right, engaged=True, lane_change_state=log.LaneChangeState.off, dt=0.05, model=_model_ll(0.80, 0.25)) for _ in range(15)]
-  assert log.Desire.turnRight in out
+  for _ in range(15):
+    assert b_right.update(cs(lever=2, right=True, v=55.0 * MPH), engaged=True,
+                          lane_change_state=LCS.off, dt=DT_MDL, model=_model_ll(0.85, 0.85)) == D.none
+  assert b_right.update(cs(right=True, v=55.0 * MPH), engaged=True,
+                        lane_change_state=LCS.off, dt=DT_MDL, model=_model_ll(0.80, 0.25)) == D.turnRight
+
+  # Right blinker at 55 mph with both lines faint stays blocked (not an open gore)
+  b_right_faint = BlinkerTurnDesire()
+  for _ in range(15):
+    assert b_right_faint.update(cs(lever=2, right=True, v=55.0 * MPH), engaged=True,
+                                lane_change_state=LCS.off, dt=DT_MDL, model=m_open) == D.none
 
 
-def test_low_speed_crawl_and_mid_turn_not_blocked_by_lane_line():
-  # Crawling <= 12 mph at stop bar: allowed even if laneLineProbs is still high
-  b = BlinkerTurnDesire()
-  cs_slow = SimpleNamespace(leftBlinker=True, rightBlinker=False, turnSignalStalkState=1, vEgo=8.0 * 0.44704, steeringAngleDeg=0.0)
-  out = [b.update(cs_slow, engaged=True, lane_change_state=log.LaneChangeState.off, dt=0.05, model=_model_ll(0.85, 0.85)) for _ in range(15)]
-  assert log.Desire.turnLeft in out
+def test_mid_turn_steer_angle_is_always_ready():
+  assert turn_entry_ready(1, v_ego=18.0 * MPH, steering_angle_deg=35.0, model=_model_ll(0.90, 0.90))
+  assert not turn_entry_blocked(1, v_ego=18.0 * MPH, steering_angle_deg=35.0, model=_model_ll(0.90, 0.90))
+  assert turn_entry_ready(2, v_ego=18.0 * MPH, steering_angle_deg=-35.0, model=_model_ll(0.90, 0.90))
 
-  # Already mid-turn (>= 25 deg into turn): lane-line flicker never re-blocks
-  cs_mid = SimpleNamespace(leftBlinker=True, rightBlinker=False, turnSignalStalkState=1, vEgo=18.0 * 0.44704, steeringAngleDeg=35.0)
-  assert b.update(cs_mid, engaged=True, lane_change_state=log.LaneChangeState.off, dt=0.05, model=_model_ll(0.90, 0.90)) == log.Desire.turnLeft
+
+def test_stop_map_dist_m_helper():
+  sm_ok = SimpleNamespace(
+    seen={"stopMapNAP": True},
+    logMonoTime={"stopMapNAP": int(10.0e9), "carState": int(10.2e9)},
+  )
+  # SubMaster supports subscript access
+  class FakeSM:
+    def __init__(self, active, dist, age_s=0.1, seen=True):
+      self.seen = {"stopMapNAP": seen}
+      self.logMonoTime = {"stopMapNAP": int(10.0e9), "carState": int((10.0 + age_s) * 1e9)}
+      self._m = SimpleNamespace(active=active, distM=dist)
+    def __getitem__(self, k):
+      return self._m
+
+  assert stop_map_dist_m(FakeSM(True, 7.5, age_s=0.2)) == 7.5
+  assert stop_map_dist_m(FakeSM(False, 7.5)) is None
+  assert stop_map_dist_m(FakeSM(True, -1.0)) is None
+  assert stop_map_dist_m(FakeSM(True, 7.5, age_s=3.0)) is None
+  assert stop_map_dist_m(FakeSM(True, 7.5, seen=False)) is None
+  assert stop_map_dist_m(sm_ok) is None

@@ -39,6 +39,7 @@ from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_drivi
 from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
 from openpilot.selfdrive.modeld.helpers import MODELS_DIR, modeld_pkl_path, load_oob
 from openpilot.common.nap_preap import is_preap_car
+from openpilot.selfdrive.nap.blinker_turn_desire.blinker_turn_desire import stop_map_dist_m
 from openpilot.selfdrive.nap.blinker_turn_desire.desire_state_clear import TurnDesireClear, wipe_state_desire_q
 
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
@@ -236,7 +237,7 @@ def main(demo=False):
   # messaging
   pm = PubMaster(["modelV2", "drivingModelData", "cameraOdometry"])
   sm = SubMaster(["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
-                  "carControl", "controlsState", "lateralDelay", "carOutput"])
+                  "carControl", "controlsState", "lateralDelay", "carOutput", "stopMapNAP"])
 
   publish_state = PublishState()
 
@@ -371,7 +372,8 @@ def main(demo=False):
       if is_preap and run_count % ModelConstants.MODEL_RUN_FREQ == 0:
         DH.suppress_tips = params.get_bool(PARAM_RING_LATCHED)   # roundabout ring latched (controlsd): no ALC from a tip
       DH.update(sm['carState'], sm['carControl'].latActive, lane_change_prob,
-                model=modelv2_send.modelV2, engaged=sm['carControl'].enabled)
+                model=modelv2_send.modelV2, engaged=sm['carControl'].enabled,
+                stop_dist_m=stop_map_dist_m(sm))
       # EV: wipe state_desire_q before the next run when a latched turn ends / finishes, or the
       # blinker is off while the model still reports a turn. Applied at the top of the next run.
       clear_turn_desire = turn_desire_clear.update(

@@ -123,7 +123,7 @@ def test_early_latch_on_straight_never_completes():
   s.latch(1)
   s.step(30.0, lamp=1)                       # long straight cruise, blinker latched early
   assert s.turn.active and not s.turn.completed
-  assert D.turnLeft in s.desires
+  assert all(d == D.none for d in s.desires)
   assert not any(s.alerts)
 
 
@@ -176,7 +176,7 @@ def test_new_latch_after_blinker_off_turns_again():
   assert not s.turn.active
   n = len(s.desires)
   s.latch(1)
-  s.step(1.0, lamp=1)
+  s.step(1.0, lamp=1, v=0.5)
   assert D.turnLeft in s.desires[n:]
   assert not s.turn.completed
 
@@ -189,7 +189,7 @@ def test_hazards_reset_completion():
   assert not s.turn.completed
   n = len(s.desires)
   s.latch(2)
-  s.step(1.0, lamp=2)
+  s.step(1.0, lamp=2, v=0.5)
   assert D.turnRight in s.desires[n:]
 
 

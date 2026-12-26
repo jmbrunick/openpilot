@@ -269,7 +269,7 @@ class DesireHelper:
       self._best_progress = self.target.progress
       self._stall_s = 0.0
 
-  def update(self, carstate, lateral_active, lane_change_prob, model=None, engaged=None):
+  def update(self, carstate, lateral_active, lane_change_prob, model=None, engaged=None, stop_dist_m=None):
     """``model`` is this frame's modelV2 (laneLines / laneLineProbs).
 
     With a model, a tipped lane change locks a target on start and runs
@@ -562,6 +562,7 @@ class DesireHelper:
     # Latched blinker turn: ask the model for a turn in the blinker direction.
     # Never overrides a lane-change desire.
     turn_desire = self._blinker_turn.update(
-      carstate, engaged=engaged, lane_change_state=self.lane_change_state, dt=DT_MDL, model=model)
+      carstate, engaged=engaged, lane_change_state=self.lane_change_state, dt=DT_MDL, model=model,
+      stop_dist_m=stop_dist_m)
     if turn_desire != log.Desire.none and self.desire == log.Desire.none:
       self.desire = turn_desire
