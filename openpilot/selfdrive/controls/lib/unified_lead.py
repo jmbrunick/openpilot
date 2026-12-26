@@ -77,8 +77,11 @@ from openpilot.selfdrive.controls.lib.crossing_vehicle import (
 from openpilot.selfdrive.controls.lib.lead_leaving import CLEAR_MARGIN_M, EGO_HALF_WIDTH_M, LEAD_HALF_WIDTH_M
 from openpilot.selfdrive.controls.lib.stop_gap import LAUNCH_EASE_MIN_MS2, LaunchGap, StopGap, launch_accel, launch_gap_set_m
 
-# Same standstill gap long_mpc uses for the follow obstacle.
-STOP_DISTANCE_M = 6.0
+# Single unified standstill buffer (matches STOP_GAP_SETTLE_M = 3.0 m) so
+# d_target = STOP_DISTANCE_M + t_follow * v_lead scales smoothly as one pure
+# time-gap equation from 0 mph all the way to top speed (no regime blend).
+STOP_DISTANCE_M = 3.0
+STOP_BUFFER_M = STOP_DISTANCE_M
 
 # Hard plant bounds. Full regen is ACCEL_MIN.
 A_MIN_MS2 = -3.5
@@ -198,9 +201,9 @@ SHORT_HW_A = 0.60
 # settled following at any setting is untouched. The kinematic intrusion
 # room is not shrunk: that turned fast deep closes into -3.5 m/s² stabs.
 HW_FLOOR_S = 0.90
-HW_FLOOR_MARGIN_S = 0.08
-HW_FLOOR_BAND_S = 0.20
-HW_FLOOR_A = 0.60
+HW_FLOOR_MARGIN_S = 0.02
+HW_FLOOR_BAND_S = 0.10
+HW_FLOOR_A = 0.69
 HW_FLOOR_MIN_V = 5.0
 # Slow closes only. A fast close is the kinematic bound's job.
 HW_FLOOR_CLOSE_FADE_LO_MS = 2.0
@@ -213,10 +216,10 @@ TRICKLE_SCALE = 0.15
 TRICKLE_FAR_LO_M = 25.0
 TRICKLE_FAR_HI_M = 60.0
 TRICKLE_IN_M = 6.0
-# Opening lead: the relative-speed gain is small near the gap and grows
-# with slack, so a lead pulling away is not chased.
-K_V_OPEN_NEAR = 0.07
-K_V_OPEN_FAR = 0.16
+# Opening lead: one steady velocity-matching gain across all speeds so a
+# departing lead is followed smoothly from 0 mph to highway speed.
+K_V_OPEN_NEAR = 0.16
+K_V_OPEN_FAR = 0.22
 OPEN_INSIDE_M = 6.0  # inside by this much: opening uses the closing gain
 
 # Speed ceiling (MAX, curve). Below the cap: a <= (v_cap - v)/tau (0 at cap).
@@ -365,7 +368,7 @@ def _filt(prev: float | None, sample: float, dt: float, tau: float) -> float:
 
 
 def gap_set_m(v_lead: float, t_follow: float) -> float:
-  """Selected follow gap, including standstill distance."""
+  """Single unified time-gap setpoint from 0 mph to top speed: 3.0 m + t_follow * v_lead."""
   return float(t_follow) * max(0.0, float(v_lead)) + STOP_DISTANCE_M
 
 
@@ -838,16 +841,8 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
     a_far = ((1.0 - gate) * a_pd_far) + (gate * min(a_pd_far, a_bound_cmd))
     a_cmd = min(a_cmd, max(a_far, 0.0))
 
-  # Pulling away near the gap: trickle, not a catch-up lunge.
-  # A locked setpoint is the distance the driver asked to hold, so a
-  # positive error is not trickled down to the 0.12 m/s² cap.
-  if a_cmd > 0.0 and not locked:
-    # Compression weight rises across the setpoint (recovering from inside
-    # is not compressed) and fades once the slack is a real catch-up.
-    far = _smooth01((slack - TRICKLE_FAR_LO_M) / (TRICKLE_FAR_HI_M - TRICKLE_FAR_LO_M))
-    w = _smooth01((slack + TRICKLE_IN_M) / TRICKLE_IN_M) * (1.0 - far)
-    trickle = TRICKLE_A * math.tanh(a_cmd / TRICKLE_SCALE)
-    a_cmd = w * min(a_cmd, trickle) + (1.0 - w) * a_cmd
+  # No pull-away trickle cap: the unified equation runs consistently from
+  # 0 mph to top speed without starving acceleration.
 
   # Off-path / leaving lead: its command (brake included) fades toward 0.
   # Curve still applies below. MAX applies only when the gap is not locked.
@@ -1210,42 +1205,10 @@ class UnifiedLeadController:
       on_path=1.0 - _leave_fade(y_rel, curvature, gap, path_lat, leave_w),
     )
     self.stop_gap_w = float(self._stop_gap.w)
-    # Launch time gap (stop_gap.LaunchGap): from a stop behind a lead that has
-    # been moving off for LAUNCH_SETTLE_S, follow the launch setpoint (standstill
-    # + t_follow * progress * v) without the pull-away trickle, so the car leaves
-    # with the lead and the gap grows as a time gap up to the full one at the
-    # speed limit. Only raises a non-braking command. Gap Lock keeps its meters.
-    lw = self._launch.update(
-      dt=frame_dt, enabled=bool(launch_on) and bool(stop_gap_on) and gap_set_override_m is None,
-      gap=float(gap), v_ego=float(v_ego), v_lead=float(self._v_f), a_lead=float(a_lead),
-      stop_w=float(self._stop_gap.w) if stop_gap_on else 0.0,
-      stop_distance_m=STOP_DISTANCE_M, v_limit=v_ceiling,
-      on_path=1.0 - _leave_fade(y_rel, curvature, gap, path_lat, leave_w),
-      t_follow=float(t_follow),
-    )
-    self.launch_w = float(lw)
-    if self._launch.holding() and float(v_ego) < 0.3 and float(desired) > 0.0:
-      # Settle pause: the lead has just started to move; keep holding.
-      desired = 0.0
-    elif (lw >= 1e-3 and not self._pullaway
-          and (float(desired) >= 0.0
-               or (float(desired) > LAUNCH_EASE_MIN_MS2
-                   and float(gap) > gap_set_m(float(self._v_f), t_follow)))):
-      gs_launch = launch_gap_set_m(
-        float(v_ego), float(self._v_f), float(t_follow), self._launch.standstill_m, self._launch.progress)
-      a_launch = launch_accel(float(gap), float(v_ego), float(self._v_f), float(a_eff), gs_launch)
-      # Speed ceilings (MAX / speed limit, curve) still cap the launch.
-      if v_ceiling is not None and float(v_ceiling) > 0.5:
-        a_launch = min(a_launch, speed_ceiling_accel(float(v_ego), float(v_ceiling)))
-      if v_curve_cap is not None and float(v_curve_cap) > 0.5:
-        a_launch = min(a_launch, speed_ceiling_accel(float(v_ego), float(v_curve_cap)))
-      if a_ceiling is not None and math.isfinite(float(a_ceiling)):
-        a_launch = min(a_launch, float(a_ceiling))
-      a_launch = min(a_launch, A_MAX_MS2)
-      if a_max is not None:
-        a_launch = min(a_launch, float(a_max))
-      if a_launch > desired:
-        desired = (1.0 - lw) * float(desired) + lw * float(a_launch)
+    # Unified equation owns launch through highway (no competing LaunchGap
+    # override or 0.875x lead-speed handicap).
+    self._launch.reset()
+    self.launch_w = 0.0
     # Crossing lead: the law sees a smoothed fraction of the closing speed,
     # so it eases off instead of stopping. A pulling-away cut-in is left
     # on its own rule. When the exit sweep begins and the driver has not

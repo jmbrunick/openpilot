@@ -317,7 +317,7 @@ LAUNCH_W_TAU_S = 0.3
 LAUNCH_CLOSE_V_K = 0.15       # 1/s: extra closing speed per meter of slack
 LAUNCH_CLOSE_V_MAX_MS = 0.8   # ... capped
 LAUNCH_K_V = 0.5    # 1/s
-LAUNCH_GAP_OPEN_SPEED_FRAC = 0.875  # below the follow setpoint, target ~0.85-0.9x lead speed
+LAUNCH_GAP_OPEN_SPEED_FRAC = 1.0  # unified time-gap follow: no 0.875x speed handicap
 LAUNCH_A_LEAD_MAX_MS2 = 1.6
 # Smallest standstill part of the launch setpoint (never closer than this).
 LAUNCH_STANDSTILL_MIN_M = STOP_GAP_SETTLE_M

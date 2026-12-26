@@ -282,7 +282,7 @@ def test_red_hold_stays_green_gated():
 # --- 5. fast lead pull-away ---------------------------------------------------
 def test_launch_settle_short_and_speed_target():
   assert 0.15 <= sg.LAUNCH_SETTLE_S <= 0.2
-  assert 0.85 <= sg.LAUNCH_GAP_OPEN_SPEED_FRAC <= 0.9
+  assert sg.LAUNCH_GAP_OPEN_SPEED_FRAC == 1.0  # unified time-gap follow: no 0.875x launch handicap
   lg = sg.LaunchGap()
   started = None
   for k in range(40):

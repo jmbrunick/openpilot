@@ -336,6 +336,7 @@ class Car:
       from opendbc.car.tesla.preap.radar_donor_vin import RadarDonorVinCommissioner
 
       from openpilot.selfdrive.controls.lib.lead_approach import install_preap_plant_regen_guard
+      from openpilot.selfdrive.controls.lib.preap_lowspeed_pedal import install_preap_lowspeed_pedal_fix
 
       install_blinker_lat_pause()
       from openpilot.selfdrive.nap.coop_braking.coop_braking import install_coop_braking
@@ -343,6 +344,7 @@ class Car:
       install_body_controls_test()
       install_force_offroad_handoff()
       install_preap_plant_regen_guard()
+      install_preap_lowspeed_pedal_fix()
 
       def store_donor_vin(vin: str) -> None:
         nap_conf.radar_donor_vin = vin
