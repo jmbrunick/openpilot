@@ -121,9 +121,9 @@ def test_offramp_completion_wipes():
 def test_repulse_unchanged_while_searching_for_turn():
   s = Sim()
   s.latch(1)
-  s.step(6.0, lamp=1)
+  s.step(6.0, lamp=1, v=0.5)
   pulses = sum(1 for a, b in zip(s.desires, s.desires[1:], strict=False) if a == D.none and b == D.turnLeft)
-  assert pulses >= 3          # held + re-pulsed about once a second while approaching
+  assert pulses >= 3          # held + re-pulsed about once a second while waiting at the turn
   assert not s.turn.completed
 
 
