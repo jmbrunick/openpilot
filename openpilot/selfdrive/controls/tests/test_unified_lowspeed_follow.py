@@ -247,3 +247,39 @@ def test_coop_brake_visibility_gated_unconfirmed_radar():
     "vLead": 0.0, "vRel": 0.0, "dRel": 3.3, "visibility_clear": True,
   })
   assert cb_real.lead_blocks(1000.0)
+
+
+def test_preap_driver_brake_applied_arms_radar_launch_filter():
+  """Dec 26 1:38 PM bug: Pre-AP leaves brakePressed=False; driver_braking() must read driverBrakeApplied."""
+  from types import SimpleNamespace
+  from openpilot.selfdrive.controls.lib.preap_driver_brake import driver_braking
+  from openpilot.selfdrive.controls.lib.radar_launch_filter import UnconfirmedRadarLaunchFilter
+
+  cs_braking = SimpleNamespace(brakePressed=False, driverBrakeApplied=True, brake=1.0)
+  cs_released = SimpleNamespace(brakePressed=False, driverBrakeApplied=False, brake=0.0)
+  cs_stock_brake = SimpleNamespace(brakePressed=True, driverBrakeApplied=False, brake=0.0)
+
+  assert driver_braking(cs_braking) is True
+  assert driver_braking(cs_released) is False
+  assert driver_braking(cs_stock_brake) is True
+
+  f = UnconfirmedRadarLaunchFilter()
+  # Braking at stop on Pre-AP (brakePressed=False, driverBrakeApplied=True)
+  assert not f.should_ignore(
+    dt=0.05, brake_pressed=driver_braking(cs_braking), v_ego=0.2,
+    lead_present=True, radar=True, v_lead=0.0, d_rel=10.0, model_prob=0.0,
+    visibility_clear=True, vision_matches_dist=False,
+  )
+  # Release brake -> filter arms and ignores unconfirmed radar-only stationary hit in clear visibility
+  assert f.should_ignore(
+    dt=0.05, brake_pressed=driver_braking(cs_released), v_ego=0.2,
+    lead_present=True, radar=True, v_lead=0.0, d_rel=9.2, model_prob=0.0,
+    visibility_clear=True, vision_matches_dist=False,
+  )
+  assert f.active
+  # Poor visibility -> still refuses to ignore (safety guardrail intact)
+  assert not f.should_ignore(
+    dt=0.05, brake_pressed=driver_braking(cs_released), v_ego=0.5,
+    lead_present=True, radar=True, v_lead=0.0, d_rel=8.5, model_prob=0.0,
+    visibility_clear=False, vision_matches_dist=False,
+  )

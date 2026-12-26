@@ -1,37 +1,28 @@
 """Visibility-gated filter for unconfirmed radar-only stationary returns after brake release.
 
-Prevents awkward 1-2 mph creep when launching from a stop after brake release if
-radar flickers an unconfirmed stationary ground/sign/curb return while vision
-sees an open lane (e.g., Dec 26, 2026 11:11:55-11:12:14 AM).
+Prevents 1-2 mph creep when launching from a stop after brake release if radar
+reports an unconfirmed stationary ground/sign/roadside return while vision sees
+an open lane (e.g., Dec 26, 2026 11:11:55 AM and 1:38:05 PM).
 
 Safety guardrail:
 - ONLY ignores an unconfirmed radar-only stationary return when camera
-  visibility is reasonably clear (daylight exposure, non-saturated grey
-  fraction, valid road model).
-- In poor or unknown visibility (night, dark, fog, glare, obscured camera, or
-  missing camera state), ALWAYS keeps trusting radar so the car never
-  accelerates into something the camera could not see.
-- If vision confirms a stopped vehicle near the radar return, ALWAYS keeps
-  holding.
+  visibility is clear (daylight exposure, non-saturated grey, valid model).
+- In poor or unknown visibility, or when vision confirms a vehicle near the
+  radar return, ALWAYS keeps trusting radar and holds.
 """
 from __future__ import annotations
 
 import math
 
-# Camera visibility thresholds (ox03c10 road cameras on comma 3X).
-# Daylight: exposureValPercent ~0.01-0.30, integLines ~5-300, grey ~0.2-0.7.
-# Dusk/night/dark: exposureValPercent >= 0.65, integLines >= 800.
 MAX_CLEAR_EXPOSURE_PCT = 0.55
 MAX_CLEAR_INTEG_LINES = 600
 MIN_CLEAR_GREY_FRAC = 0.08
 MAX_CLEAR_GREY_FRAC = 0.90
 
-# Post-brake-release launch window.
 LAUNCH_ARM_V_EGO_MPS = 1.0      # brake released at or below ~2.2 mph
 LAUNCH_CLEAR_V_EGO_MPS = 3.5    # once rolling past ~7.8 mph, launch filter disarms
 LAUNCH_WINDOW_MAX_S = 20.0      # safety timeout
 
-# Unconfirmed radar-only stationary criteria.
 STATIONARY_V_LEAD_MPS = 0.6     # |vLead| < 0.6 m/s (~1.3 mph)
 STATIONARY_MAX_D_REL_M = 16.0   # close clutter range
 VISION_CONFIRM_PROB = 0.25      # modelProb threshold for vision confirmation
@@ -39,66 +30,48 @@ VISION_MATCH_DIST_M = 4.0       # vision lead within 4 m of radar dRel confirms 
 VISION_SUSTAIN_S = 0.60         # otherwise require sustained modelProb >= 0.25
 
 
+def _f(val, default: float = float("nan")) -> float:
+  try:
+    return float(val)
+  except Exception:
+    return default
+
+
 def _single_cam_clear(cam) -> bool | None:
   """Evaluate one roadCameraState message. Returns None if unavailable."""
   if cam is None:
     return None
-  try:
-    exp = float(getattr(cam, "exposureValPercent", float("nan")))
-  except Exception:
-    exp = float("nan")
+  exp = _f(getattr(cam, "exposureValPercent", float("nan")))
   if not math.isfinite(exp) or exp < 0.0:
     return None
   if exp > MAX_CLEAR_EXPOSURE_PCT:
     return False
   try:
-    integ = int(getattr(cam, "integLines", 0) or 0)
-  except Exception:
-    integ = 0
-  if integ > MAX_CLEAR_INTEG_LINES:
-    return False
-  try:
-    grey = float(getattr(cam, "measuredGreyFraction", -1.0))
-  except Exception:
-    grey = -1.0
-  if math.isfinite(grey) and grey > 0.0:
-    if grey < MIN_CLEAR_GREY_FRAC or grey > MAX_CLEAR_GREY_FRAC:
+    if int(getattr(cam, "integLines", 0) or 0) > MAX_CLEAR_INTEG_LINES:
       return False
+  except Exception:
+    pass
+  grey = _f(getattr(cam, "measuredGreyFraction", -1.0), -1.0)
+  if math.isfinite(grey) and grey > 0.0 and not (MIN_CLEAR_GREY_FRAC <= grey <= MAX_CLEAR_GREY_FRAC):
+    return False
   return True
 
 
 def camera_visibility_clear(wide_cam=None, narrow_cam=None, *, model_valid: bool = True) -> bool:
-  """True only when at least one live road camera proves clear visibility.
-
-  Fail-safe: returns False when camera state is missing, dark, glare-saturated,
-  or road model is invalid.
-  """
+  """True only when at least one live road camera proves clear visibility (fail-safe False)."""
   if not model_valid:
     return False
-  results = []
-  for cam in (wide_cam, narrow_cam):
-    r = _single_cam_clear(cam)
-    if r is not None:
-      results.append(r)
-  if not results:
-    return False
-  # Require all available road cameras to agree visibility is clear.
-  return all(results)
+  results = [r for cam in (wide_cam, narrow_cam) if (r := _single_cam_clear(cam)) is not None]
+  return bool(results) and all(results)
 
 
 def camera_visibility_from_sm(sm) -> bool:
   """Read road camera visibility from a SubMaster (fail-safe False if missing)."""
   try:
-    model_valid = True
-    if "modelV2" in sm.valid:
-      model_valid = bool(sm.valid["modelV2"]) and bool(sm.seen.get("modelV2", True))
-    wide_cam = None
-    if sm.seen.get("wideRoadCameraState", False):
-      wide_cam = sm["wideRoadCameraState"]
-    narrow_cam = None
-    if sm.seen.get("narrowRoadCameraState", False):
-      narrow_cam = sm["narrowRoadCameraState"]
-    return camera_visibility_clear(wide_cam, narrow_cam, model_valid=model_valid)
+    model_valid = ("modelV2" not in sm.valid) or (bool(sm.valid["modelV2"]) and bool(sm.seen.get("modelV2", True)))
+    wide = sm["wideRoadCameraState"] if sm.seen.get("wideRoadCameraState", False) else None
+    narrow = sm["narrowRoadCameraState"] if sm.seen.get("narrowRoadCameraState", False) else None
+    return camera_visibility_clear(wide, narrow, model_valid=model_valid)
   except Exception:
     return False
 
@@ -107,14 +80,8 @@ def vision_lead_near_radar(sm_or_model, d_rel: float) -> bool:
   """True if modelV2.leadsV3[0] confirms a vehicle within VISION_MATCH_DIST_M of d_rel."""
   try:
     model = sm_or_model["modelV2"] if hasattr(sm_or_model, "__getitem__") else sm_or_model
-    if model is None or not hasattr(model, "leadsV3") or len(model.leadsV3) == 0:
-      return False
     lead0 = model.leadsV3[0]
-    if float(lead0.prob) < VISION_CONFIRM_PROB:
-      return False
-    if len(lead0.x) == 0:
-      return False
-    return abs(float(lead0.x[0]) - float(d_rel)) <= VISION_MATCH_DIST_M
+    return float(lead0.prob) >= VISION_CONFIRM_PROB and abs(float(lead0.x[0]) - float(d_rel)) <= VISION_MATCH_DIST_M
   except Exception:
     return False
 
@@ -145,14 +112,11 @@ class UnconfirmedRadarLaunchFilter:
     v_e = max(0.0, float(v_ego))
 
     if brake:
-      self._active = False
-      self._elapsed_s = 0.0
-      self._vision_confirm_s = 0.0
+      self.reset()
       self._prev_brake = True
       return False
 
-    # Arm on brake release from a stop.
-    if self._prev_brake and not brake and v_e <= LAUNCH_ARM_V_EGO_MPS:
+    if self._prev_brake and v_e <= LAUNCH_ARM_V_EGO_MPS:
       self._active = True
       self._elapsed_s = 0.0
       self._vision_confirm_s = 0.0
@@ -163,16 +127,13 @@ class UnconfirmedRadarLaunchFilter:
 
     self._elapsed_s += step_dt
     if v_e >= LAUNCH_CLEAR_V_EGO_MPS or self._elapsed_s > LAUNCH_WINDOW_MAX_S:
-      self._active = False
-      self._vision_confirm_s = 0.0
+      self.reset()
       return False
 
     if not lead_present:
       self._vision_confirm_s = max(0.0, self._vision_confirm_s - step_dt)
       return False
 
-    # Track vision confirmation. A vision lead at the matching distance confirms immediately;
-    # otherwise require sustained modelProb >= VISION_CONFIRM_PROB to reject 1-frame flickers.
     if vision_matches_dist and float(model_prob) >= VISION_CONFIRM_PROB:
       self._vision_confirm_s = VISION_SUSTAIN_S
     elif float(model_prob) >= VISION_CONFIRM_PROB:
@@ -187,8 +148,4 @@ class UnconfirmedRadarLaunchFilter:
       and abs(float(v_lead)) < STATIONARY_V_LEAD_MPS
       and 0.0 < float(d_rel) < STATIONARY_MAX_D_REL_M
     )
-    if not is_radar_only_stationary:
-      return False
-
-    # Safety guardrail: only ignore when camera visibility is reasonably clear.
-    return bool(visibility_clear)
+    return is_radar_only_stationary and bool(visibility_clear)
