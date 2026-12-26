@@ -61,6 +61,7 @@ from openpilot.selfdrive.controls.lib.lead_approach import (
 )
 from openpilot.selfdrive.controls.lib.follow_distance import FollowDistanceBlend, NAP_FOLLOW_DISTANCE_RANGE
 from openpilot.selfdrive.controls.lib.stop_gap import stop_gap_param_enabled
+from openpilot.selfdrive.controls.lib.preap_driver_brake import driver_braking
 from openpilot.selfdrive.controls.lib.radar_launch_filter import (
   UnconfirmedRadarLaunchFilter,
   camera_visibility_from_sm,
@@ -1182,7 +1183,7 @@ class LongitudinalPlanner:
     # instead of creeping at 1-2 mph. In poor visibility or behind a vision-
     # confirmed stopped vehicle, keep trusting radar and hold.
     try:
-      _brk = bool(sm["carState"].brakePressed)
+      _brk = driver_braking(sm["carState"])
     except Exception:
       _brk = False
     _vis_clear = camera_visibility_from_sm(sm)
@@ -1370,7 +1371,7 @@ class LongitudinalPlanner:
     # (grade, pedal map) while approaching a lead. Bounded, slewed, <= 0.
     try:
       cs = sm["carState"]
-      trim_on = long_on and not bool(cs.gasPressed) and not bool(cs.brakePressed) and not auth.holding
+      trim_on = long_on and not bool(cs.gasPressed) and not driver_braking(cs) and not auth.holding
       self.approach_trim_a = float(self._approach_trim.update(
         a_ego=float(cs.aEgo), a_cmd=command, v_ego=v_ego, v_lead=v_lead,
         gap=gap, long_on=trim_on, a_floor=float(self.prev_accel_clip[0]),
