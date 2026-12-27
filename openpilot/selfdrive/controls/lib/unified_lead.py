@@ -1103,8 +1103,10 @@ class UnifiedLeadController:
         self._lead_id = lead_id
       else:
         # New lead or cut-in: blend in from the command already in force.
+        # If this is the first active frame after a stopped co-op lead_hold on a lead
+        # already confirmed departing, start at full confidence (not a 0-conf cut-in).
         self._cutin_from = float(seed_a if self._prev is None else self._prev)
-        self._conf = 0.0
+        self._conf = 1.0 if (fresh and self._depart.departing and float(v_lead) > float(v_ego)) else 0.0
         self._lead_id = lead_id
         self._stop_gap.reset()
         self._launch.reset()
@@ -1211,7 +1213,7 @@ class UnifiedLeadController:
       d_rel=float(gap),
       model_prob=1.0 if model_prob is None else float(model_prob),
       v_ego=float(v_ego),
-    )
+    ) and float(v_lead) > float(v_ego)
     desired = self._stop_gap.apply(
       desired, dt=frame_dt, enabled=bool(stop_gap_on) and gap_set_override_m is None,
       gap=float(gap), v_ego=float(v_ego), v_lead=float(self._v_f),
@@ -1225,6 +1227,14 @@ class UnifiedLeadController:
       on_path=1.0 - _leave_fade(y_rel, curvature, gap, path_lat, leave_w),
       departing=departing,
     )
+    # Gentle takeoff ease-in while a confirmed lead is actively pulling away from a close stop:
+    # avoids sitting at ~0 m/s^2 while gap is still inside the 3 m settle buffer; strictly gated
+    # to pulling-away (v_lead > v_ego, a_lead >= -0.05) so closing/approaching is never affected.
+    if (departing and bool(stop_gap_on) and gap_set_override_m is None
+        and float(v_ego) < 1.0 and float(v_lead) > float(v_ego)
+        and float(a_lead) >= -0.05 and float(gap) >= STOP_GAP_SETTLE_M - 0.5):
+      a_ease = min(0.65, max(0.50, 0.7 * (float(v_lead) - float(v_ego)) + max(0.0, float(a_lead))))
+      desired = max(float(desired), a_ease)
     self.stop_gap_w = float(self._stop_gap.w)
     # Unified equation owns launch through highway (no competing LaunchGap
     # override or 0.875x lead-speed handicap).
@@ -1339,6 +1349,10 @@ class UnifiedLeadController:
       # The held command is the blend. Confidence must not fade a lead
       # brake back in, and the handover later slews from this command.
       target = float(desired)
+    if departing and float(v_ego) < 1.5 and target_conf >= 0.7 and float(desired) > 0.0:
+      # Already-confirmed departing lead right after co-op release: do not attenuate
+      # takeoff behind a freshly reset 0-confidence cut-in ramp.
+      target = float(desired)
     if a_ceiling is not None and math.isfinite(float(a_ceiling)):
       target = min(float(target), float(a_ceiling))
     prev = float(self._prev if self._prev is not None else seed_a)
@@ -1346,7 +1360,8 @@ class UnifiedLeadController:
       prev = trust_bound(prev, carry, carry_trust)
 
     opening = v_err > 0.25 and slack > 1.0
-    release_base = JERK_RELEASE_OPEN_MS3 if (opening or fade > 0.35) else JERK_RELEASE_MS3
+    depart_takeoff = departing and float(v_ego) < 1.5 and float(target) > prev and prev >= -0.05
+    release_base = JERK_PHYS_MS3 if depart_takeoff else (JERK_RELEASE_OPEN_MS3 if (opening or fade > 0.35) else JERK_RELEASE_MS3)
     # The frame a lock replaces a time-gap ease, the command in force is
     # still that brake. Release it at the physical jerk so the gap does
     # not keep opening while the slew catches up. Braking (target below
@@ -1373,16 +1388,18 @@ class UnifiedLeadController:
 
   def _same_physical_lead(self, gap: float, v_lead: float, y_rel: float,
                           v_ego: float, dt: float) -> bool:
-    """True when a low-speed / standstill radar track-ID flip is the same vehicle."""
+    """True when a low-speed / launch radar track-ID flip is the same pulling-away vehicle."""
     if self._lead_id is None or self._last_gap is None:
       return False
-    low_or_stop = (
+    # Strictly active only when the lead is actively pulling away (never while closing/approaching).
+    if not (float(v_lead) > float(v_ego) and float(v_lead) > 0.10 and float(gap) >= self._last_gap - 0.1):
+      return False
+    low_or_launch = (
       float(v_ego) < 3.5
-      or self._stop_gap.w >= 0.2
       or self._stop_gap.launch_armed
       or self._depart.departing
     )
-    if not low_or_stop:
+    if not low_or_launch:
       return False
     expected_gap = self._last_gap + (self._last_v_lead_raw - float(v_ego)) * float(dt)
     return (
@@ -1396,6 +1413,7 @@ class UnifiedLeadController:
     if self._pullaway or self._prev is None:
       return None
     if (self._depart.departing
+        and self._last_v_lead_raw > 0.10
         and self._last_gap is not None
         and self._last_gap >= STOP_GAP_SETTLE_M - 0.5
         and self.last_desired >= -0.05):

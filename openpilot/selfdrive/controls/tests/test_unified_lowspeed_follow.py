@@ -287,32 +287,33 @@ def test_preap_driver_brake_applied_arms_radar_launch_filter():
 
 # ---------------------------------------------------------------------------
 # Dec 27 launch-follow fix tests:
-# 1. Shared LeadDepartureTracker (timing + jitter / unconfirmed rejection)
+# 1. Shared LeadDepartureTracker (sub-1s creep timing + jitter / unconfirmed rejection)
 # 2. Track-ID continuity across radar flips + 3 m stop_gap_should_stop handoff
-# 3. PreAPLaunchCapBoost (boost, hysteresis taper, strict gating, planner cap)
+# 3. PreAPLaunchCapBoost (immediate engage, hysteresis taper, strict gating, planner cap)
+# 4. Closing / approaching zero-effect guarantee (Justin's pulling-away-only invariant)
 # ---------------------------------------------------------------------------
 def test_lead_departure_confirmed_smooth_release_and_jitter_rejection():
   from openpilot.selfdrive.controls.lib.stop_gap import LeadDepartureTracker
 
   tr = LeadDepartureTracker()
-  # Stationary lead at 2.56 m with realistic radar velocity / range jitter: never releases.
-  for i in range(60):
-    v_jit = 0.08 if i % 2 == 0 else -0.05
-    d_jit = 2.56 + (0.06 if i % 3 == 0 else -0.02)
+  # Stationary lead at 2.56 m with realistic Dec 24/27 radar jitter (vL <= 0.084 m/s, span <= 0.125 m): never releases.
+  for i in range(80):
+    v_jit = 0.084 if i % 2 == 0 else -0.08
+    d_jit = 2.562 + (0.125 if i % 3 == 0 else 0.0)
     assert not tr.update(dt=0.05, present=True, v_lead=v_jit, d_rel=d_jit, model_prob=1.0, v_ego=0.0)
 
   # Unconfirmed radar-only return creeping slowly (< 0.5 m/s) with < 0.5 m growth: stays held.
   for _ in range(15):
-    assert not tr.update(dt=0.05, present=True, v_lead=0.30, d_rel=2.80, model_prob=0.1, v_ego=0.0)
+    assert not tr.update(dt=0.05, present=True, v_lead=0.30, d_rel=2.80, model_prob=0.5, v_ego=0.0)
 
-  # Camera-confirmed lead moving > 0.20 m/s with >= 0.15 m gap growth for ~0.25 s: releases.
+  # Camera-confirmed lead (modelProb >= 0.70) creeping >= 0.10 m/s with >= 0.15 m growth: releases in ~0.15-0.25 s.
   released_at = None
   for step in range(1, 15):
-    if tr.update(dt=0.05, present=True, v_lead=0.30, d_rel=2.80, model_prob=1.0, v_ego=0.0):
+    if tr.update(dt=0.05, present=True, v_lead=0.125, d_rel=2.75, model_prob=1.0, v_ego=0.0):
       released_at = step * 0.05
       break
   assert released_at is not None
-  assert 0.20 <= released_at <= 0.45
+  assert 0.15 <= released_at <= 0.30
 
 
 def test_unified_lead_track_id_flip_preserves_state_and_no_mpc_rehold():
@@ -325,14 +326,14 @@ def test_unified_lead_track_id_flip_preserves_state_and_no_mpc_rehold():
             t_follow=1.9, lead_id=("radar", 1731), model_prob=1.0, radar=True)
   assert ul.stop_gap_should_stop() is True
 
-  # Lead creeps off (confirmed) for 0.35 s -> departing releases stop immediately.
-  for _ in range(8):
+  # Lead creeps off (confirmed) for 0.30 s -> departing releases stop immediately.
+  for _ in range(6):
     ul.step(dt=0.05, present=True, gap=3.31, v_ego=0.0, v_lead=0.62, a_lead=0.35,
             t_follow=1.9, lead_id=("radar", 1731), model_prob=1.0, radar=True)
   assert ul.stop_gap_should_stop() is False
   conf_before = ul.last_confidence
 
-  # Radar track ID flips 1731 -> 1482 on the same vehicle (d: 3.31 -> 4.12 m, v: 0.62 -> 0.81 m/s).
+  # Radar track ID flips 1731 -> 1482 on the same pulling-away vehicle (d: 3.31 -> 4.12 m, v: 0.62 -> 0.81 m/s).
   ul.step(dt=0.05, present=True, gap=4.12, v_ego=0.0, v_lead=0.81, a_lead=0.56,
           t_follow=1.9, lead_id=("radar", 1482), model_prob=1.0, radar=True)
   assert ul.stop_gap_should_stop() is False
@@ -348,23 +349,21 @@ def test_unified_lead_reset_keep_departure_prevents_coop_handoff_rehold():
   from openpilot.selfdrive.controls.lib.unified_lead import UnifiedLeadController
 
   ul = UnifiedLeadController()
-  # Simulate planner running with reset_state=True during coop lead_hold.
   for _ in range(10):
     ul.reset(keep_departure=True)
     ul.step(dt=0.05, present=True, gap=2.56, v_ego=0.0, v_lead=0.0, a_lead=0.0,
             t_follow=1.9, lead_id=("radar", 1731), model_prob=1.0, radar=True, long_on=False)
-  # Lead begins departing while still in lead_hold.
-  for _ in range(8):
+  for _ in range(6):
     ul.reset(keep_departure=True)
-    ul.step(dt=0.05, present=True, gap=2.94, v_ego=0.0, v_lead=0.44, a_lead=0.25,
+    ul.step(dt=0.05, present=True, gap=2.81, v_ego=0.0, v_lead=0.18, a_lead=0.12,
             t_follow=1.9, lead_id=("radar", 1731), model_prob=1.0, radar=True, long_on=False)
-  # Frame 1 after coop releases lead_hold (no reset_state): stop_gap_should_stop is immediately False.
-  ul.step(dt=0.05, present=True, gap=3.31, v_ego=0.0, v_lead=0.62, a_lead=0.35,
-          t_follow=1.9, lead_id=("radar", 1731), model_prob=1.0, radar=True, long_on=True)
+  cmd = ul.step(dt=0.05, present=True, gap=2.85, v_ego=0.0, v_lead=0.25, a_lead=0.15,
+                t_follow=1.9, lead_id=("radar", 1731), model_prob=1.0, radar=True, long_on=True)
   assert ul.stop_gap_should_stop() is False
+  assert cmd >= 0.20  # eases forward promptly without 0-conf attenuation
 
 
-def test_preap_launch_cap_boost_taper_and_gating():
+def test_preap_launch_cap_boost_immediate_engage_taper_and_gating():
   from openpilot.selfdrive.controls.lib.preap_lowspeed_pedal import PreAPLaunchCapBoost
 
   b = PreAPLaunchCapBoost()
@@ -378,29 +377,58 @@ def test_preap_launch_cap_boost_taper_and_gating():
   assert b.apply((-1.5, 0.30), dt=0.01, long_active=True, should_stop=True, fcw=False,
                  v_ego=0.0, a_target=1.5, t_follow=1.9, lead_present=True, lead_v=3.0, lead_d=6.0, lead_model_prob=1.0) == (-1.5, 0.30)
 
-  # Confirmed departing lead at low speed: cap rises smoothly toward ~0.70 at 0 m/s and ~1.15 at 4 m/s.
-  a_max_0 = 0.30
-  for _ in range(100):
-    _, a_max_0 = b.apply((-1.5, 0.30), dt=0.01, long_active=True, should_stop=False, fcw=False,
-                         v_ego=0.0, a_target=1.5, t_follow=1.9, lead_present=True, lead_v=2.5, lead_d=6.0, lead_model_prob=1.0)
-  assert 0.65 <= a_max_0 <= 0.71
+  # Immediate engagement on confirmed pulling-away lead (zero 0.5 s 0.30 m/s^2 flat spot).
+  _, a_max_first = b.apply((-1.5, 0.30), dt=0.01, long_active=True, should_stop=False, fcw=False,
+                           v_ego=0.0, a_target=0.25, t_follow=1.9, lead_present=True, lead_v=0.20, lead_d=2.8, lead_model_prob=1.0)
+  assert 0.69 <= a_max_first <= 0.71
 
-  a_max_4 = 0.72
-  for _ in range(100):
-    _, a_max_4 = b.apply((-1.5, 0.72), dt=0.01, long_active=True, should_stop=False, fcw=False,
-                         v_ego=4.0, a_target=1.5, t_follow=1.9, lead_present=True, lead_v=7.0, lead_d=14.0, lead_model_prob=1.0)
+  _, a_max_4 = b.apply((-1.5, 0.72), dt=0.01, long_active=True, should_stop=False, fcw=False,
+                       v_ego=4.0, a_target=1.5, t_follow=1.9, lead_present=True, lead_v=7.0, lead_d=14.0, lead_model_prob=1.0)
   assert 1.10 <= a_max_4 <= 1.16
 
-  # Once ego catches up to lead speed inside gap_set and approaches cruising speed, tapers back to base cap.
+  # Once ego reaches cruising speed, tapers back to base cap.
   a_max_end = a_max_4
   for _ in range(250):
     _, a_max_end = b.apply((-1.5, 0.90), dt=0.01, long_active=True, should_stop=False, fcw=False,
-                           v_ego=12.6, a_target=0.95, t_follow=1.9, lead_present=True, lead_v=12.5, lead_d=20.0, lead_model_prob=1.0)
+                           v_ego=12.6, a_target=0.95, t_follow=1.9, lead_present=True, lead_v=13.0, lead_d=25.0, lead_model_prob=1.0)
   assert abs(a_max_end - 0.90) < 0.01
 
-  # Planner ceiling respected: if planner requests 0.55 m/s^2, clipping to boosted cap keeps 0.55.
-  b.reset()
-  for _ in range(100):
-    _, cap = b.apply((-1.5, 0.30), dt=0.01, long_active=True, should_stop=False, fcw=False,
-                     v_ego=2.0, a_target=0.55, t_follow=1.9, lead_present=True, lead_v=4.0, lead_d=8.0, lead_model_prob=1.0)
-  assert min(0.55, cap) == 0.55
+  # Planner ceiling respected: if planner requests 0.45 m/s^2, clipping to boosted cap keeps 0.45.
+  assert min(0.45, a_max_first) == 0.45
+
+
+def test_closing_or_approaching_lead_never_gets_boost_or_relaxed_gap():
+  from openpilot.selfdrive.controls.lib.preap_lowspeed_pedal import PreAPLaunchCapBoost
+  from openpilot.selfdrive.controls.lib.stop_gap import LeadDepartureTracker
+  from openpilot.selfdrive.controls.lib.unified_lead import UnifiedLeadController
+
+  # 1. PreAPLaunchCapBoost: strictly off whenever closing (v_lead <= v_ego), even right after an active boost.
+  b = PreAPLaunchCapBoost()
+  _, boosted = b.apply((-1.5, 0.60), dt=0.01, long_active=True, should_stop=False, fcw=False,
+                       v_ego=2.0, a_target=1.2, t_follow=1.9, lead_present=True, lead_v=4.0, lead_d=8.0, lead_model_prob=1.0)
+  assert boosted > 0.90
+  # Lead slows to ego speed or slower (closing): boost drops to base_a_max immediately.
+  assert b.apply((-1.5, 0.60), dt=0.01, long_active=True, should_stop=False, fcw=False,
+                 v_ego=4.0, a_target=0.8, t_follow=1.9, lead_present=True, lead_v=4.0, lead_d=8.0, lead_model_prob=1.0) == (-1.5, 0.60)
+  assert b.apply((-1.5, 0.60), dt=0.01, long_active=True, should_stop=False, fcw=False,
+                 v_ego=6.0, a_target=0.8, t_follow=1.9, lead_present=True, lead_v=3.0, lead_d=12.0, lead_model_prob=1.0) == (-1.5, 0.60)
+  assert b.apply((-1.5, 0.60), dt=0.01, long_active=True, should_stop=False, fcw=False,
+                 v_ego=5.0, a_target=0.8, t_follow=1.9, lead_present=True, lead_v=0.0, lead_d=15.0, lead_model_prob=1.0) == (-1.5, 0.60)
+
+  # 2. LeadDepartureTracker Path 1: never triggers when closing on a slower lead (v_lead <= v_ego).
+  tr = LeadDepartureTracker()
+  tr.anchor(10.0)
+  for _ in range(20):
+    assert not tr.update(dt=0.05, present=True, v_lead=0.30, d_rel=10.2, model_prob=1.0, v_ego=2.0)
+
+  # 3. UnifiedLeadController: approaching a slower/stopped lead never triggers takeoff ease or track-ID handoff.
+  ul = UnifiedLeadController()
+  for _ in range(20):
+    cmd = ul.step(dt=0.05, present=True, gap=12.0, v_ego=3.0, v_lead=0.0, a_lead=0.0,
+                  t_follow=1.9, lead_id=("radar", 500), model_prob=1.0, radar=True)
+  assert cmd < 0.0  # normal approach braking, never positive ease-in
+  conf_before = ul.last_confidence
+  # Track ID flip while closing (v_lead < v_ego) must NOT be treated as a pulling-away handoff.
+  ul.step(dt=0.05, present=True, gap=11.8, v_ego=3.0, v_lead=0.0, a_lead=0.0,
+          t_follow=1.9, lead_id=("radar", 501), model_prob=1.0, radar=True)
+  assert ul.last_confidence < conf_before

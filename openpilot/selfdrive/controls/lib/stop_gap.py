@@ -435,14 +435,14 @@ def launch_accel(gap: float, v_ego: float, v_lead: float, a_lead: float, gap_set
 # Releases smoothly once a confirmed lead is moving off and the gap is growing,
 # avoiding stacked stop holds while rejecting stationary radar jitter.
 # ---------------------------------------------------------------------------
-DEPART_V_MIN_MS = 0.20        # filtered lead speed for confirmed-lead departure
-DEPART_GAP_GROW_M = 0.15      # gap growth since standstill anchor required at low speed
-DEPART_CONFIRM_S = 0.25       # sustain dwell for confirmed low-speed departure
+DEPART_V_MIN_MS = 0.10        # filtered lead speed for confirmed-lead creep (> 0.084 m/s stationary jitter)
+DEPART_GAP_GROW_M = 0.15      # gap growth since standstill anchor (> 0.125 m stationary span)
+DEPART_CONFIRM_S = 0.15       # sustain dwell for confirmed low-speed departure (3x 20Hz / 15x 100Hz frames)
 DEPART_FAST_V_MS = 0.50       # fast lead moving-off threshold
 DEPART_FAST_S = 0.20          # sustain dwell for fast moving-off lead
 DEPART_GAP_OPEN_M = 0.50      # unconditional gap-opening release threshold
-DEPART_MODEL_PROB_MIN = 0.50  # camera confirmation floor for low-speed departure
-DEPART_V_TAU_S = 0.15         # low-pass filter on v_lead to reject radar velocity jitter
+DEPART_MODEL_PROB_MIN = 0.70  # strong camera confirmation floor for low-speed creep release
+DEPART_V_TAU_S = 0.10         # low-pass filter on v_lead to reject radar velocity jitter
 
 
 class LeadDepartureTracker:
@@ -486,9 +486,10 @@ class LeadDepartureTracker:
 
     gap_growth = (d - self.d_anchor) if (d is not None and self.d_anchor is not None) else 0.0
 
-    # Path 1: camera-confirmed lead smoothly moving off with measurable gap growth.
+    # Path 1: camera-confirmed lead actively pulling away (v_lead > v_ego) with measurable gap growth.
     if (float(model_prob) >= DEPART_MODEL_PROB_MIN
-        and self.v_f > DEPART_V_MIN_MS
+        and v_l > float(v_ego)
+        and self.v_f >= DEPART_V_MIN_MS
         and gap_growth >= DEPART_GAP_GROW_M):
       self.confirm_s += frame
     else:
