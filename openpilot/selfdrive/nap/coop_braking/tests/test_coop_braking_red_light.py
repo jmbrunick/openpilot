@@ -5,7 +5,7 @@ import pytest
 
 from opendbc.car.tesla.values import CruiseButtons
 from openpilot.selfdrive.nap.coop_braking import coop_braking as cb
-from openpilot.selfdrive.nap.coop_braking.tests.test_coop_braking import Sim
+from openpilot.selfdrive.nap.coop_braking.tests.test_coop_braking import Sim, _install, set_lead  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -20,16 +20,17 @@ def light(*, red=False, green=False, enabled=True, gated=True, age=0.0, seen=Tru
                        t=time.monotonic() - age)
 
 
-def stopped_coop_pause():
+def stopped_coop_pause(*, with_lead=True):
   s = Sim(set_mph=35.0, v_mph=15.0)
-  s.step(20, slowing=True)
+  if with_lead:
+    set_lead(v_lead=0.0, v_rel=0.0, d_rel=3.5, model_prob=0.98)
   s.step(200, brake=True, v_mph=0.0)
   assert s.coop.paused
   return s
 
 
-def test_stopped_red_release_does_not_pull_away():
-  s = stopped_coop_pause()
+def test_stopped_red_behind_confirmed_lead_enters_red_hold():
+  s = stopped_coop_pause(with_lead=True)
   light(red=True)
   s.step(1, brake=False)
   assert not s.eng.enableLongControl and s.eng.cruiseEnabled
@@ -40,95 +41,82 @@ def test_stopped_red_release_does_not_pull_away():
   assert not s.eng.enableLongControl
 
 
-def test_red_hold_goes_when_light_turns_green():
-  s = stopped_coop_pause()
+def test_red_hold_releases_when_confirmed_lead_pulls_away():
+  # Fixes Dec 27 3:36 PM stop: confirmed car ahead pulling away releases red_hold.
+  s = stopped_coop_pause(with_lead=True)
   light(red=True)
   s.step(1, brake=False)
-  assert not s.eng.enableLongControl
-  light(red=False, green=True)
-  s.step(1, brake=False)
+  assert s.coop.red_hold and not s.eng.enableLongControl
+  set_lead(v_lead=1.2, v_rel=1.2, d_rel=4.2, model_prob=0.98)
+  s.step(25, brake=False)
   assert s.eng.enableLongControl
   assert not s.coop.red_hold
   assert s.set_mph() == pytest.approx(35.0)
 
 
+def test_red_hold_green_transitions_to_lead_hold_until_lead_moves():
+  s = stopped_coop_pause(with_lead=True)
+  light(red=True)
+  s.step(1, brake=False)
+  assert s.coop.red_hold
+  light(red=False, green=True)
+  s.step(1, brake=False)
+  assert not s.eng.enableLongControl
+  assert not s.coop.red_hold and s.coop.lead_hold
+  set_lead(v_lead=1.0, v_rel=1.0, d_rel=4.2, model_prob=0.98)
+  s.step(25, brake=False)
+  assert s.eng.enableLongControl
+
+
+def test_stopped_red_without_confirmed_lead_stays_paused_until_stalk():
+  s = stopped_coop_pause(with_lead=False)
+  light(red=True)
+  s.step(1, brake=False)
+  assert not s.coop.red_hold and not s.eng.enableLongControl
+  light(red=False, green=True)
+  s.step(20, brake=False)
+  assert not s.eng.enableLongControl
+
+
 def test_red_hold_set_pull_lets_driver_go():
-  s = stopped_coop_pause()
+  s = stopped_coop_pause(with_lead=True)
   light(red=True)
   s.step(1, brake=False)
   s.step(1, brake=False, button=CruiseButtons.MAIN)
   s.step(3, brake=False)
-  # At a stop one SET arms the usual wait-for-gas resume; it ends the red hold.
   assert not s.coop.red_hold
-  light(green=True)
-  s.step(3, brake=False)
-  assert not s.eng.enableLongControl  # green no longer auto-goes after the SET
 
 
-def test_red_hold_brake_again_cancels_auto_green_go():
-  s = stopped_coop_pause()
+def test_red_hold_gas_press_cancels_auto_resume():
+  s = stopped_coop_pause(with_lead=True)
   light(red=True)
   s.step(1, brake=False)
-  s.step(5, brake=True)
+  assert s.coop.red_hold
+  s.step(2, brake=False, gas=True)
   assert not s.coop.red_hold
-  light(green=True)
-  s.step(5, brake=True)
-  s.step(5, brake=False)
+  set_lead(v_lead=2.0, v_rel=2.0, d_rel=6.0, model_prob=0.98)
+  s.step(30, brake=False, gas=False)
   assert not s.eng.enableLongControl
 
 
-@pytest.mark.parametrize("state", [
-  {"red": False, "green": True},   # green
-  {"red": False, "green": False},  # no red detected
-])
-def test_stopped_green_or_no_red_resumes(state):
-  s = stopped_coop_pause()
-  light(**state)
-  s.step(1, brake=False)
-  assert s.eng.enableLongControl
-  assert not s.coop.red_hold
-
-
-@pytest.mark.parametrize("state", [
-  {"seen": False},                               # never received
-  {"red": True, "age": 5.0},                        # stale
-  {"red": True, "enabled": False},                  # detector toggle off
-  {"red": True, "gated": False},                    # not stopped-in-Drive gated
-])
-def test_unavailable_or_stale_detector_falls_back_to_resume(state):
-  s = stopped_coop_pause()
-  light(**state)
-  s.step(1, brake=False)
-  assert s.eng.enableLongControl
-  assert not s.coop.red_hold
-
-
-def test_moving_pause_unaffected_by_red():
-  s = Sim(set_mph=60.0, v_mph=55.0)
-  s.step(20, slowing=True)
-  s.step(50, brake=True, v_mph=50.0)
-  assert s.coop.paused
+def test_red_hold_lead_disappears_cancels_auto_resume():
+  s = stopped_coop_pause(with_lead=True)
   light(red=True)
   s.step(1, brake=False)
-  assert s.eng.enableLongControl
+  assert s.coop.red_hold
+  set_lead(present=False)
+  s.step(120, brake=False)
   assert not s.coop.red_hold
-
-
-def test_red_hold_does_not_go_on_green_while_brake_held_or_moving():
-  s = stopped_coop_pause()
-  light(red=True)
-  s.step(1, brake=False)
-  light(green=True)
-  s.step(5, brake=False, v_mph=6.0)  # rolling (driver crept) -> no auto go
   assert not s.eng.enableLongControl
 
 
-def test_launch_arm_release_at_red_does_not_pull_away():
+def test_launch_arm_release_at_red_behind_lead_enters_red_hold():
   s = Sim(v_mph=0.0)
   e = s.eng
   e.cruiseEnabled = False
   e.enableLongControl = False
   s.coop.last_set_kph = 40.0 * 1.609344
+  set_lead(v_lead=0.0, v_rel=0.0, d_rel=4.0, model_prob=0.95)
   s.step(1, brake=True, button=CruiseButtons.MAIN)
   s.step(5, brake=True)
   s.step(1, brake=True, button=CruiseButtons.MAIN)

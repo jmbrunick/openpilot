@@ -5,7 +5,7 @@ import pytest
 
 from opendbc.car.tesla.values import CruiseButtons
 from openpilot.selfdrive.nap.coop_braking import coop_braking as cb
-from openpilot.selfdrive.nap.coop_braking.tests.test_coop_braking import Sim
+from openpilot.selfdrive.nap.coop_braking.tests.test_coop_braking import _install, set_lead  # noqa: F401
 from openpilot.selfdrive.nap.coop_braking.tests.test_coop_braking_red_light import stopped_coop_pause
 
 
@@ -25,58 +25,49 @@ def camera_sign(*, sign=True, active=True, age=0.0):
   cb._stopverify.update(seen=True, active=active, sign=sign, t=time.monotonic() - age)
 
 
-def test_stopped_at_mapped_stop_sign_pulls_away_on_brake_release_when_clear():
-  # Stop sign now uses the brake-release rule: clear ahead -> go when the brake is lifted.
-  s = stopped_coop_pause()
+def test_stopped_at_mapped_stop_sign_without_lead_stays_paused():
+  s = stopped_coop_pause(with_lead=False)
   mapped(8.0)
-  s.step(1, brake=False)
-  assert s.eng.enableLongControl and s.eng.cruiseEnabled
+  s.step(40, brake=False)
+  assert not s.eng.enableLongControl and s.eng.cruiseEnabled
   assert not s.coop.sign_hold
 
 
-def test_stopped_with_camera_stop_sign_pulls_away_on_brake_release_when_clear():
-  s = stopped_coop_pause()
-  camera_sign()
+def test_stopped_at_stop_sign_behind_confirmed_lead_holds_until_pullaway():
+  s = stopped_coop_pause(with_lead=True)
+  mapped(8.0)
   s.step(1, brake=False)
+  assert s.coop.sign_hold and not s.eng.enableLongControl
+  set_lead(v_lead=1.2, v_rel=1.2, d_rel=4.2, model_prob=0.98)
+  s.step(25, brake=False)
   assert s.eng.enableLongControl and not s.coop.sign_hold
 
 
-def test_stop_sign_hold_ends_on_set():
-  s = stopped_coop_pause()
+def test_camera_stop_sign_behind_confirmed_lead_holds_until_pullaway():
+  s = stopped_coop_pause(with_lead=True)
+  camera_sign()
+  s.step(1, brake=False)
+  assert s.coop.sign_hold and not s.eng.enableLongControl
+  set_lead(v_lead=1.2, v_rel=1.2, d_rel=4.2, model_prob=0.98)
+  s.step(25, brake=False)
+  assert s.eng.enableLongControl and not s.coop.sign_hold
+
+
+def test_stop_sign_hold_cancels_if_lead_disappears():
+  s = stopped_coop_pause(with_lead=True)
   mapped(5.0)
   s.step(1, brake=False)
+  assert s.coop.sign_hold
+  set_lead(present=False)
+  s.step(120, brake=False)
+  assert not s.coop.sign_hold and not s.eng.enableLongControl
+
+
+def test_stop_sign_hold_ends_on_set():
+  s = stopped_coop_pause(with_lead=True)
+  mapped(5.0)
+  s.step(1, brake=False)
+  assert s.coop.sign_hold
   s.step(1, brake=False, button=CruiseButtons.MAIN)
   s.step(3, brake=False)
   assert not s.coop.sign_hold
-
-
-def test_far_mapped_stop_does_not_block():
-  s = stopped_coop_pause()
-  mapped(80.0)
-  s.step(1, brake=False)
-  assert s.eng.enableLongControl
-
-
-@pytest.mark.parametrize("setup", ["stale_map", "inactive_map", "stale_camera", "inactive_verify", "none"])
-def test_stale_or_absent_stop_sign_data_falls_back_to_resume(setup):
-  s = stopped_coop_pause()
-  if setup == "stale_map":
-    mapped(5.0, age=5.0)
-  elif setup == "inactive_map":
-    mapped(-1.0, active=False)
-  elif setup == "stale_camera":
-    camera_sign(age=5.0)
-  elif setup == "inactive_verify":
-    camera_sign(active=False)
-  s.step(1, brake=False)
-  assert s.eng.enableLongControl
-  assert not s.coop.sign_hold
-
-
-def test_moving_pause_unaffected_by_stop_sign():
-  s = Sim(set_mph=60.0, v_mph=55.0)
-  s.step(20, slowing=True)
-  s.step(50, brake=True, v_mph=50.0)
-  mapped(5.0)
-  s.step(1, brake=False)
-  assert s.eng.enableLongControl

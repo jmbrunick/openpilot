@@ -1,39 +1,34 @@
 """Pre-AP co-op braking (Endless Voyage NAP module).
 
-Ported from debyltech/opendbc (preap/engagement.py, carstate.py, carcontroller.py).
+Pedal mode only. Accelerator (gas) pedal always pauses longitudinal control
+(handled natively by Pre-AP One-Pedal Long; steering stays on, set speed is
+remembered, pedal is released for natural Tesla regen, and one stalk pull
+resumes; pulling the stalk while already holding gas still arms and engages on
+lift). Pressing gas while in any brake pause or lead-wait state cancels
+auto-resume and stays paused until a stalk pull.
 
-Pedal mode only. When openpilot is already slowing the car (commanded accel
-<= -0.4 m/s^2, or regen near its limit, within the last 1.5 s), a brake press
-*pauses* longitudinal instead of dropping it: steering stays on and the set
-speed (MAX) is remembered. Lifting off the brake resumes longitudinal at that
-set speed, from a stop as well. Safety exits, as in the source:
-
-- braking harder than 4.5 m/s^2 ends the pause (normal brake pause, one SET resumes)
-- holding the brake more than 20 s while moving ends the pause
-- lifting off while still moving after a likely turn or exit (a blinker in the
-  last 10 s, the wheel past 45 deg during the pause, or the set speed more than
-  20 mph above the current speed) drops to steering-only with the disengage chime
-- stopped with a blinker on: the set speed drops to 5 mph before resuming
-- a stalk pull while paused ends the pause; lifting off then does not resume
-- a stalk engage while holding the brake at a stop arms the same pause at the
-  last set speed this drive (or 25 mph)
+Brake pedal pauses longitudinal control and releases openpilot's pedal:
+- Auto-resume applies ONLY when the brake is released at <= 20 mph (8.94 m/s)
+  behind a camera-confirmed lead vehicle (modelProb >= 0.70), with gas off,
+  not after a sharp turn (> 45 deg), hard brake (< -4.5 m/s^2), long moving
+  hold (> 20 s), or parking-lot / stall pull-in stop.
+- Consistent entry: applies even if the brake press started above 25-30+ mph
+  (helping regen slow down to <= 20 mph) or after easing down on the gas pedal.
+- If stopped / closing behind that confirmed lead (including at a red light or
+  stop sign): stays paused until both driver pedals are off and that same
+  camera-confirmed lead actively pulls away.
+- If rolling behind a moving confirmed lead (<= 20 mph): resumes after a short
+  anti-feathering settle (0.35 s off-brake); re-pressing brake cancels it.
+- If no camera-confirmed lead is ahead (open road, turns, driveways, radar-only
+  clutter), or released > 20 mph, or the lead disappears / target jumps: stays
+  paused until a stalk pull (never auto-resumes).
+- Brake/lead resume skips the 0.5 s engage coast ramp and, when the planner
+  requests deceleration (accel < 0), seeds VirtualDAS from decel instead of
+  jumping up to coasting.
 
 Toggle: EVCoopBraking (default On). Off = brake drops longitudinal as before.
-
-Low-speed co-op and stopped / closing lead hold:
-- at or below 30 mph a gentle brake (not harder than 4.5 m/s^2) is a co-op pause
-  even outside the 1.5 s slowing window, and lifting off at or below 30 mph
-  never takes the turn/exit drop
-- lifting off while a lead ahead is stopped or we are closing on it keeps the
-  pause (long stays off, set speed kept): openpilot never accelerates into a
-  stopped or closing lead; the driver's own throttle still works
-- once the lead moves off and we are no longer closing (hysteresis), or the
-  lead is gone, the pause resumes longitudinal at the held set speed
-
-Self-contained: this module wraps the Pre-AP engagement methods that card
-already patched (install_blinker_lat_pause). opendbc is not modified. card
-feeds the commanded accel once per step through note_command(); selfdrived
-tells selfdrived about the turn/exit chime with a short carState.genericToggle pulse.
+Self-contained: wraps Pre-AP engagement / PreAPLongController without modifying
+opendbc.
 """
 from __future__ import annotations
 
@@ -41,36 +36,32 @@ import math
 import time
 
 from opendbc.car.common.conversions import Conversions as CV
-from openpilot.selfdrive.controls.lib.stop_gap import LeadDepartureTracker
 from opendbc.car.tesla.values import CruiseButtons
+from openpilot.selfdrive.controls.lib.stop_gap import LeadDepartureTracker
 
 PARAM_ENABLED = "EVCoopBraking"  # BOOL, default On
 PARAM_PERIOD_S = 1.0
 
-WINDOW_ACCEL = -0.4  # m/s^2; openpilot slowing for something, not settling to the set speed
-WINDOW_S = 1.5
 PANIC_ACCEL = -4.5  # m/s^2; harder than this is a real override
 MOVING_TIMEOUT_MS = 20000  # brake held this long while moving: a real override
 MOVING_SPEED = 2.0  # m/s
 LAUNCH_MAX_SPEED = 0.3  # m/s
 LAUNCH_DEFAULT_MPH = 25
 TURN_LAUNCH_MPH = 5
-EXIT_BLINKER_MS = 10000
 EXIT_WHEEL_DEG = 45.0
-EXIT_SPEED_DROP_MPH = 20
 DT_CTRL_S = 0.01
 
-# Low-speed co-op + stopped / closing lead hold.
-LOW_SPEED = 30.0 * CV.MPH_TO_MS  # m/s; at or below this a gentle brake is co-op even outside the slowing window
+# Consistent lead-only brake auto-resume gates.
+RESUME_MAX_SPEED = 20.0 * CV.MPH_TO_MS  # m/s (8.9408 m/s); brake release <= 20 mph only
+RESUME_SETTLE_S = 0.35  # anti-feathering settle when rolling behind a moving confirmed lead
+LEAD_CONFIRM_PROB = 0.70  # camera-confirmed vehicle threshold (filters radar-only clutter)
 LEAD_STALE_S = 1.0  # radarState older than this = no lead info
 LEAD_STOPPED_MPS = 0.5  # lead slower than this = stopped (enter the hold)
-LEAD_MOVING_MPS = 1.5  # (legacy hysteresis, kept for reference)
-LEAD_RELEASE_MPS = 0.5  # lead faster than this (0.5 m/s = 1.1 mph) counts as moving off
-LEAD_RELEASE_S = 0.2  # ... for this long
-LEAD_GAP_OPEN_M = 0.5  # ... or the gap opened by this much since the hold started
+LEAD_MOVING_MPS = 1.5  # hysteresis to clear lead_stopped
+LEAD_JUMP_M = 6.0  # single-step dRel jump larger than this = different target -> cancel hold
 CLOSING_MPS = -0.5  # vRel below this = closing on the lead (enter the hold)
 NOT_CLOSING_MPS = 0.3  # vRel above this = no longer closing (leave the hold)
-LEAD_GONE_S = 1.0  # lead lost this long while held (not stopped behind it) = hold ends
+LEAD_GONE_S = 1.0  # confirmed lead lost this long while held -> cancel auto-resume
 
 
 class CoopBrake:
@@ -81,40 +72,32 @@ class CoopBrake:
     self.moving_ms = 0.0
     self.pause_wheel_deg = 0.0
     self.turn_capped = False
-    self.last_turn_signal_ms = -EXIT_BLINKER_MS - 1
     self.prev_time_ms = 0.0
+    self.prev_brake = False
     self.last_set_kph = 0.0
-    self.decel_time_ms = None
-    self.exit_chime = False
     self.launch = False  # this pause was armed by a stalk engage at a stop
-    self.red_hold = False  # from-stop release held back because a red light is ahead
-    self.sign_hold = False  # from-stop release held back because a stop sign is ahead (SET only)
+    self.red_hold = False  # from-stop release behind confirmed lead at a red light
+    self.sign_hold = False  # from-stop release behind confirmed lead at a stop sign
     self.park_hold = False  # from-stop release held back: parking lot / off road / stall pull-in (SET only)
     self.slow_peak_deg = 0.0  # peak |steering wheel| while slow on the approach
     self.slow_peak_ms = None
     self.stop_peak_deg = 0.0  # approach peak frozen when the car came to a stop
     self.stopped_since_ms = None
-    self.lead_hold = False  # brake released, staying paused: lead stopped or closing (long stays off)
+    self.lead_hold = False  # brake released behind stopped/closing confirmed lead
     self.lead_hold_set_kph = 0.0
-    self.lead_stopped = False  # latched: lead is stopped (hysteresis)
-    self.lead_closing = False  # latched: closing on the lead (hysteresis)
+    self.resume_settle_ms = None  # timestamp when anti-feathering settle started
+    self.resume_settle_set_kph = 0.0
+    self.lead_confirmed = False  # camera-confirmed lead currently present (modelProb >= 0.70)
+    self.lead_stopped = False  # latched: confirmed lead is stopped (hysteresis)
+    self.lead_closing = False  # latched: closing on confirmed lead (hysteresis)
+    self.lead_jumped = False  # target jumped to a different distance while holding
     self.lead_lost_ms = None
     self.v_ego = 0.0
     self.lead_v = 0.0
+    self.lead_v_rel = 0.0
     self.lead_d = None
     self.lead_depart = LeadDepartureTracker()
     self._track_prev_ms = None
-
-  # --- slowing window -------------------------------------------------
-  def note_slowing(self, now_ms: float, *, long_on: bool, brake: bool, gas: bool,
-                   accel_cmd: float | None, regen_active: bool) -> None:
-    if long_on and not brake and not gas:
-      slowing = (accel_cmd is not None and math.isfinite(accel_cmd) and accel_cmd <= WINDOW_ACCEL) or regen_active
-      if slowing:
-        self.decel_time_ms = now_ms
-
-  def window_open(self, now_ms: float) -> bool:
-    return self.decel_time_ms is not None and 0 <= now_ms - self.decel_time_ms <= WINDOW_S * 1000.0
 
   # --- pause lifecycle --------------------------------------------------
   def start_pause(self, steering_angle: float, *, launch: bool = False) -> None:
@@ -123,103 +106,164 @@ class CoopBrake:
     self.moving_ms = 0.0
     self.pause_wheel_deg = abs(float(steering_angle or 0.0))
     self.turn_capped = False
+    self.lead_hold = False
+    self.red_hold = False
+    self.sign_hold = False
+    self.clear_resume_settle()
 
   def end_pause(self) -> None:
     self.paused = False
     self.launch = False
 
-  # --- stopped / closing lead hold ---------------------------------------
+  def clear_resume_settle(self) -> None:
+    self.resume_settle_ms = None
+    self.resume_settle_set_kph = 0.0
+
+  def cancel_auto_resume(self) -> None:
+    """Cancel every pending brake/lead auto-resume state (paused until stalk)."""
+    self.end_pause()
+    self.lead_hold = False
+    self.red_hold = False
+    self.sign_hold = False
+    self.park_hold = False
+    self.lead_jumped = False
+    self.clear_resume_settle()
+
+  def _in_lead_wait(self) -> bool:
+    return bool(self.lead_hold or self.red_hold or self.sign_hold or self.resume_settle_ms is not None)
+
+  # --- camera-confirmed lead tracking -----------------------------------
   def track_lead(self, now_ms: float, v_ego: float, lead: dict | None) -> None:
-    """Latch 'lead stopped' / 'closing on lead' with hysteresis so radar noise does not chatter."""
+    """Track lead blocking and camera-confirmed lead (modelProb >= 0.70)."""
     self.v_ego = float(v_ego or 0.0)
     dt_ms = 0.0 if self._track_prev_ms is None else max(0.0, min(100.0, now_ms - self._track_prev_ms))
     self._track_prev_ms = now_ms
+
     present = bool(lead) and bool(lead.get("present"))
-    # Clear-visibility guardrail: an unconfirmed radar-only stationary return
-    # does not block brake-release launch when camera visibility is clear.
-    # In poor or unknown visibility (default False), keep trusting radar.
-    if (present
+    model_prob = float(lead.get("modelProb", 0.0) or 0.0) if present else 0.0
+    confirmed = present and model_prob >= LEAD_CONFIRM_PROB
+
+    # Clear-visibility guardrail for radar-only stationary blocking.
+    blocking_present = present
+    if (blocking_present
         and bool(lead.get("visibility_clear", False))
         and bool(lead.get("radar", False))
-        and float(lead.get("modelProb", 1.0) or 0.0) < 0.25
+        and model_prob < 0.25
         and abs(float(lead.get("vLead", 0.0) or 0.0)) < 0.6
         and 0.0 < float(lead.get("dRel", 0.0) or 0.0) < 16.0):
-      present = False
-    if present:
-      self.lead_v = float(lead.get("vLead", 0.0) or 0.0)
-      self.lead_d = float(lead.get("dRel", 0.0) or 0.0)
+      blocking_present = False
+
+    if blocking_present:
+      new_v = float(lead.get("vLead", 0.0) or 0.0)
+      new_v_rel = float(lead.get("vRel", 0.0) or 0.0)
+      new_d = float(lead.get("dRel", 0.0) or 0.0)
+      if self.lead_stopped:
+        if new_v > LEAD_MOVING_MPS:
+          self.lead_stopped = False
+      elif new_v < LEAD_STOPPED_MPS:
+        self.lead_stopped = True
+      if self.lead_closing:
+        if new_v_rel > NOT_CLOSING_MPS:
+          self.lead_closing = False
+      elif new_v_rel < CLOSING_MPS:
+        self.lead_closing = True
+      self.lead_block_lost_ms = None
+    else:
+      if getattr(self, "lead_block_lost_ms", None) is None:
+        self.lead_block_lost_ms = now_ms
+      if now_ms - self.lead_block_lost_ms > LEAD_GONE_S * 1000.0 or not self._in_lead_wait():
+        self.lead_stopped = False
+        self.lead_closing = False
+
+    if confirmed:
+      new_v = float(lead.get("vLead", 0.0) or 0.0)
+      new_v_rel = float(lead.get("vRel", 0.0) or 0.0)
+      new_d = float(lead.get("dRel", 0.0) or 0.0)
+      if self._in_lead_wait() and self.lead_d is not None and abs(new_d - self.lead_d) > LEAD_JUMP_M:
+        self.lead_jumped = True
+      self.lead_confirmed = True
+      self.lead_lost_ms = None
+      self.lead_v = new_v
+      self.lead_v_rel = new_v_rel
+      self.lead_d = new_d
       self.lead_depart.update(
         dt=dt_ms / 1000.0,
         present=True,
-        v_lead=self.lead_v,
-        d_rel=self.lead_d,
-        model_prob=float(lead.get("modelProb", 1.0) or 0.0),
+        v_lead=new_v,
+        d_rel=new_d,
+        model_prob=model_prob,
         v_ego=self.v_ego,
       )
-    else:
-      self.lead_depart.reset()
-    if not present:
-      if self.lead_lost_ms is None:
-        self.lead_lost_ms = now_ms
-      if now_ms - self.lead_lost_ms > LEAD_GONE_S * 1000.0 or not self.lead_hold:
-        self.lead_stopped = False
-        self.lead_closing = False
       return
-    self.lead_lost_ms = None
-    v_lead = float(lead.get("vLead", 0.0) or 0.0)
-    v_rel = float(lead.get("vRel", 0.0) or 0.0)
-    if self.lead_stopped:
-      if v_lead > LEAD_MOVING_MPS:
-        self.lead_stopped = False
-    elif v_lead < LEAD_STOPPED_MPS:
-      self.lead_stopped = True
-    if self.lead_closing:
-      if v_rel > NOT_CLOSING_MPS:
-        self.lead_closing = False
-    elif v_rel < CLOSING_MPS:
-      self.lead_closing = True
+
+    self.lead_confirmed = False
+    self.lead_depart.reset()
+    if self.lead_lost_ms is None:
+      self.lead_lost_ms = now_ms
+    if now_ms - self.lead_lost_ms > LEAD_GONE_S * 1000.0 or not self._in_lead_wait():
+      self.lead_d = None
 
   def lead_present_recently(self, now_ms: float) -> bool:
     return self.lead_lost_ms is None or now_ms - self.lead_lost_ms <= LEAD_GONE_S * 1000.0
 
   def lead_blocks(self, now_ms: float) -> bool:
-    """A lead ahead is stopped or we are closing on it: openpilot must not accelerate."""
-    if not self.lead_present_recently(now_ms):
+    """A lead ahead is stopped or we are closing on it."""
+    lost_ms = getattr(self, "lead_block_lost_ms", self.lead_lost_ms)
+    if lost_ms is not None and now_ms - lost_ms > LEAD_GONE_S * 1000.0:
       return False
-    if self.lead_lost_ms is not None:
-      # Lead dropped out for a moment: keep holding only while we sit stopped behind it.
+    if lost_ms is not None:
       return self.v_ego < MOVING_SPEED and (self.lead_stopped or self.lead_closing)
     return self.lead_stopped or self.lead_closing
 
   def lead_gone(self, now_ms: float) -> bool:
     return self.lead_lost_ms is not None and now_ms - self.lead_lost_ms > LEAD_GONE_S * 1000.0
 
+  def _anchor_lead_hold(self, set_kph: float) -> None:
+    self.lead_hold_set_kph = float(set_kph or 0.0)
+    self.lead_depart.anchor(self.lead_d if (self.lead_confirmed and self.lead_d is not None) else None)
+    self.lead_jumped = False
+
   def start_lead_hold(self, set_kph: float) -> None:
     self.lead_hold = True
-    self.lead_hold_set_kph = float(set_kph or 0.0)
-    self.lead_depart.anchor(self.lead_d if self.lead_present_recently_safe() else None)
+    self.red_hold = False
+    self.sign_hold = False
+    self.clear_resume_settle()
+    self._anchor_lead_hold(set_kph)
 
-  def lead_present_recently_safe(self) -> bool:
-    return self.lead_lost_ms is None and self.lead_d is not None
+  def start_red_hold(self, set_kph: float) -> None:
+    self.red_hold = True
+    self.lead_hold = False
+    self.sign_hold = False
+    self.clear_resume_settle()
+    self._anchor_lead_hold(set_kph)
 
-  def lead_moved_off(self) -> bool:
+  def start_sign_hold(self, set_kph: float) -> None:
+    self.sign_hold = True
+    self.lead_hold = False
+    self.red_hold = False
+    self.clear_resume_settle()
+    self._anchor_lead_hold(set_kph)
+
+  def start_resume_settle(self, now_ms: float, set_kph: float) -> None:
+    self.resume_settle_ms = now_ms
+    self.resume_settle_set_kph = float(set_kph or 0.0)
+    self.lead_jumped = False
+
+  def lead_pulling_away(self) -> bool:
+    """Same camera-confirmed lead is actively moving forward and not closing."""
+    if not self.lead_confirmed or self.lead_jumped:
+      return False
+    if self.lead_v <= self.v_ego or self.lead_v_rel < -0.1:
+      return False
     # Shared lead-departure state (stop_gap.LeadDepartureTracker).
     return self.lead_lost_ms is None and self.lead_depart.departing
 
-  def track(self, now_ms: float, turn_signal: bool, steering_angle: float) -> None:
-    if turn_signal:
-      self.last_turn_signal_ms = now_ms
+  def track(self, now_ms: float, steering_angle: float) -> None:
     if self.paused:
       self.pause_wheel_deg = max(self.pause_wheel_deg, abs(float(steering_angle or 0.0)))
 
   def track_approach(self, now_ms: float, v_ego: float, steering_angle: float) -> None:
-    """Peak |steering wheel angle| on the slow approach into a stop (stall pull-in check).
-
-    While slow (below PARK_APPROACH_SPEED) but still rolling, keep the peak angle;
-    a peak older than PARK_APPROACH_WINDOW_S is forgotten. Coming to a stop freezes
-    that peak (kept until the car moves again, however long it sits). At or above
-    PARK_APPROACH_SPEED the approach starts over.
-    """
+    """Peak |steering wheel angle| on the slow approach into a stop (stall pull-in check)."""
     a = abs(float(steering_angle or 0.0))
     if v_ego >= PARK_APPROACH_SPEED:
       self.slow_peak_deg = 0.0
@@ -229,7 +273,6 @@ class CoopBrake:
       return
     if v_ego >= MOVING_SPEED:
       if self.stopped_since_ms is not None:
-        # Rolled off again: the frozen stop peak is history now.
         self.stop_peak_deg = 0.0
         self.stopped_since_ms = None
       if self.slow_peak_ms is not None and now_ms - self.slow_peak_ms > PARK_APPROACH_WINDOW_S * 1000.0:
@@ -247,8 +290,7 @@ class CoopBrake:
   def stall_pull_in(self) -> bool:
     return self.stop_peak_deg >= PARK_STEER_DEG
 
-  def held(self, now_ms: float, v_ego: float, a_ego: float, turn_signal: bool,
-           speed_units: str) -> str | None:
+  def held(self, now_ms: float, v_ego: float, a_ego: float, turn_signal: bool) -> str | None:
     """Brake still held during a pause. Returns 'turn_cap', 'cancel' or None."""
     result = None
     if turn_signal and v_ego < MOVING_SPEED and not self.turn_capped:
@@ -260,26 +302,6 @@ class CoopBrake:
       self.end_pause()
       return "cancel"
     return result
-
-  def released(self, now_ms: float, v_ego: float, set_kph: float, turn_signal: bool,
-               low_speed: bool = False) -> str:
-    """Brake lifted during a pause. Returns 'exit', 'turn_cap_resume' or 'resume'.
-
-    low_speed: released at or below LOW_SPEED. Never a turn/exit drop there: the
-    driver braked to slow down or stop, not to leave pedal cruise.
-    """
-    self.end_pause()
-    exit_like = not low_speed and v_ego >= MOVING_SPEED and (
-      now_ms - self.last_turn_signal_ms <= EXIT_BLINKER_MS
-      or self.pause_wheel_deg > EXIT_WHEEL_DEG
-      or set_kph - v_ego * CV.MS_TO_KPH > EXIT_SPEED_DROP_MPH * CV.MPH_TO_KPH)
-    if exit_like:
-      self.exit_chime = True
-      return "exit"
-    if turn_signal and v_ego < MOVING_SPEED and not self.turn_capped:
-      self.turn_capped = True
-      return "turn_cap_resume"
-    return "resume"
 
 
 def turn_launch_kph(speed_units: str) -> float:
@@ -302,7 +324,7 @@ _ORIG_PROCESS = None
 _ORIG_UPDATE = None
 _enabled_cache = (0.0, True)
 _cmd = {"accel": None, "long_active": False, "t": 0.0}
-EXIT_CHIME_HOLD_S = 0.3  # genericToggle pulse length so 100 Hz selfdrived sees it
+EXIT_CHIME_HOLD_S = 0.3
 
 
 def coop_braking_enabled() -> bool:
@@ -316,7 +338,7 @@ def coop_braking_enabled() -> bool:
     raw = Params().get(PARAM_ENABLED, return_default=True)
     val = True if raw is None else bool(raw)
   except Exception:
-    val = True  # unreadable / unregistered: keep the default (On)
+    val = True
   _enabled_cache = (now, val)
   return val
 
@@ -366,6 +388,11 @@ def red_light_ahead() -> bool:
   return _stoplight_live() and bool(_stoplight["red"]) and not bool(_stoplight["green"])
 
 
+def green_after_red() -> bool:
+  """stoplightd saw the red turn green at this stop."""
+  return _stoplight_live() and bool(_stoplight["green"])
+
+
 STOP_MAP_STALE_S = 1.5  # stopmapd publishes at ~5 Hz
 STOP_SIGN_NEAR_M = 25.0  # a mapped stop line this close while stopped = stopped at that stop sign
 STOP_VERIFY_STALE_S = 1.5
@@ -406,11 +433,10 @@ def stop_sign_ahead() -> bool:
   return mapped or camera
 
 
-# Parking-lot / off-road / stall pull-in guard (from-stop co-op release only).
-PARK_APPROACH_SPEED = 7.0  # m/s; the approach window is below this speed
-PARK_APPROACH_WINDOW_S = 10.0  # a slow-approach steering peak older than this is forgotten
-PARK_STEER_DEG = 100.0  # steering wheel angle: a stall pull-in; road stops / gentle curves stay well under
-PARK_MATCH_DIST_M = 15.0  # farther than this from the matched road centerline = not on that road
+PARK_APPROACH_SPEED = 7.0
+PARK_APPROACH_WINDOW_S = 10.0
+PARK_STEER_DEG = 100.0
+PARK_MATCH_DIST_M = 15.0
 PARK_HIGHWAYS = frozenset({
   "service", "track", "living_street", "footway", "path", "pedestrian", "cycleway", "steps", "bridleway",
 })
@@ -419,7 +445,7 @@ _map = {"seen": False, "alive": False, "valid": False, "db": False, "lat": 0.0, 
 
 
 def note_map(sm) -> None:
-  """card, once per step: snapshot liveMapDataNAP from card's existing SubMaster (no new socket)."""
+  """card, once per step: snapshot liveMapDataNAP from card's existing SubMaster."""
   try:
     seen = bool(sm.seen.get("liveMapDataNAP", False))
     if not seen:
@@ -436,7 +462,6 @@ def note_map(sm) -> None:
 
 
 def map_live() -> bool:
-  """mapd publishing, map DB loaded, and a GPS fix. mapd zeroes lat/lon when it has no fix."""
   if not (_map["seen"] and _map["alive"] and _map["db"]):
     return False
   lat, lon = float(_map["lat"]), float(_map["lon"])
@@ -444,71 +469,38 @@ def map_live() -> bool:
 
 
 def map_parking_or_offroad() -> bool:
-  """Live map says this stop is in a parking lot / service road or off any mapped road.
-
-  mapd sets liveMapDataNAP.valid only with a road match (or a roundabout hint), so
-  "GPS + DB live but no match" shows up as valid False with a real position.
-  """
   if not map_live():
     return False
   matched = bool(_map["valid"]) and int(_map["way"]) != 0
   if not matched:
-    return not bool(_map["ring"])  # unmatched with live GPS + DB = off any mapped road
+    return not bool(_map["ring"])
   if str(_map["highway"]) in PARK_HIGHWAYS:
     return True
   return float(_map["dist"]) > PARK_MATCH_DIST_M
 
 
-def green_after_red() -> bool:
-  """stoplightd saw the red turn green at this stop."""
-  return _stoplight_live() and bool(_stoplight["green"])
-
-
 _lead = {"seen": False, "valid": False, "present": False, "vLead": 0.0, "vRel": 0.0, "dRel": 0.0,
-         "radar": False, "modelProb": 1.0, "visibility_clear": False, "t": 0.0}
-_cam_vis_sock = None
-_cam_vis_clear = False
-_cam_vis_t = 0.0
-CAM_VIS_STALE_S = 2.0
-
-
-def _poll_cam_visibility() -> bool:
-  """Read wideRoadCameraState via a conflated socket (keeps card's SubMaster unchanged)."""
-  global _cam_vis_sock, _cam_vis_clear, _cam_vis_t
-  try:
-    import openpilot.cereal.messaging as messaging
-    from openpilot.selfdrive.controls.lib.radar_launch_filter import camera_visibility_clear
-    if _cam_vis_sock is None:
-      _cam_vis_sock = messaging.sub_sock("wideRoadCameraState", conflate=True)
-    msg = messaging.recv_one_or_none(_cam_vis_sock)
-    if msg is not None:
-      _cam_vis_clear = camera_visibility_clear(wide_cam=msg.wideRoadCameraState, model_valid=True)
-      _cam_vis_t = time.monotonic()
-  except Exception:
-    return False
-  return _cam_vis_clear and (time.monotonic() - _cam_vis_t <= CAM_VIS_STALE_S)
+         "radar": False, "modelProb": 0.0, "t": 0.0}
 
 
 def note_lead(sm) -> None:
-  """card, once per step: snapshot radarState.leadOne from card's existing SubMaster (no new socket)."""
+  """card, once per step: snapshot radarState.leadOne from card's existing SubMaster."""
   try:
     if not bool(sm.seen.get("radarState", False)):
       _lead["seen"] = False
       return
     lead = sm["radarState"].leadOne
-    vis_clear = _poll_cam_visibility()
     _lead.update(seen=True, valid=bool(sm.valid.get("radarState", False)), present=bool(lead.present),
                  vLead=float(lead.vLead), vRel=float(lead.vRel), dRel=float(lead.dRel),
                  radar=bool(getattr(lead, "radar", False)),
-                 modelProb=float(getattr(lead, "modelProb", 1.0) or 0.0),
-                 visibility_clear=vis_clear,
+                 modelProb=float(getattr(lead, "modelProb", 0.0) or 0.0),
                  t=time.monotonic())
   except Exception:
     _lead["seen"] = False
 
 
 def lead_snapshot() -> dict | None:
-  """Current lead, or None when radar is missing / stale (then no lead hold)."""
+  """Current lead, or None when radar is missing / stale."""
   if not (_lead["seen"] and _lead["valid"]):
     return None
   if time.monotonic() - float(_lead["t"]) > LEAD_STALE_S:
@@ -548,8 +540,19 @@ def _set_speed(engagement, kph: float) -> None:
   engagement._nap_held_max_kph = float(kph)
 
 
+def _held_set_kph(engagement, coop: CoopBrake) -> float:
+  kph = float(getattr(engagement, "pedal_speed_kph", 0.0) or 0.0)
+  if kph <= 0.0:
+    held = getattr(engagement, "_nap_held_max_kph", None)
+    if held:
+      kph = float(held)
+  if kph <= 0.0 and coop.last_set_kph > 0.0:
+    kph = float(coop.last_set_kph)
+  return kph
+
+
 def _pause_long(engagement) -> None:
-  """Long off, steering stays on, set speed kept (same shape as the brake pause)."""
+  """Long off, steering stays on, set speed kept."""
   engagement.enableLongControl = False
   engagement.enableJustCC = True
   engagement.pending_enable = False
@@ -563,11 +566,16 @@ def _resume_long(engagement) -> None:
   engagement._nap_long_resume_pending = False
   engagement._nap_resume_wait_gas = False
   engagement._nap_set_resume_long = True  # quiet resume at the held MAX (card overlay)
-  engagement._nap_brake_resume = True  # brake / lead resume: no 0.5 s engage pedal ramp
+  engagement._nap_brake_resume = True  # skip 0.5 s engage coast ramp; preserve planner decel
   if hasattr(engagement, "_clear_one_pedal_pause_latch"):
     engagement._clear_one_pedal_pause_latch()
   if hasattr(engagement, "longCtrlEvent"):
     engagement.longCtrlEvent = "pccEnabled"
+
+
+def _can_resume_long(engagement, pedal_long_allowed: bool, set_kph: float) -> bool:
+  return (set_kph > 0.0 and pedal_long_allowed
+          and not bool(getattr(engagement, "pedal_unavailable", False)))
 
 
 def _adjust_set_speed(engagement, cruise_buttons, prev_buttons, v_ego, speed_units) -> None:
@@ -597,179 +605,192 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
 
   turn_signal = bool(getattr(self, "_nap_left_blinker", False)) != bool(getattr(self, "_nap_right_blinker", False))
   angle = float(getattr(self, "_nap_meas_angle_deg", 0.0) or 0.0)
+  gas = bool(getattr(self, "_nap_gas_pressed", False))
   was_long = bool(self.enableLongControl)
   was_paused = coop.paused
+  brake_rising = brake and not coop.prev_brake
   set_edge = cruise_buttons == CruiseButtons.MAIN and prev_cruise_buttons != CruiseButtons.MAIN
 
   result = _ORIG_PROCESS(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
 
   if not enabled:
-    if coop.paused:
-      coop.end_pause()
-    coop.lead_hold = False
+    coop.cancel_auto_resume()
     coop.prev_time_ms = now_ms
+    coop.prev_brake = brake
     return result
 
-  coop.track(now_ms, turn_signal, angle)
+  coop.track(now_ms, angle)
   coop.track_approach(now_ms, v_ego, angle)
   coop.track_lead(now_ms, v_ego, lead_snapshot())
   if self.enableLongControl and float(self.pedal_speed_kph or 0.0) > 0:
     coop.last_set_kph = float(self.pedal_speed_kph)
 
   if not self.cruiseEnabled:
-    coop.end_pause()
-    coop.red_hold = False
-    coop.sign_hold = False
-    coop.park_hold = False
-    coop.lead_hold = False
+    coop.cancel_auto_resume()
     coop.prev_time_ms = now_ms
+    coop.prev_brake = brake
+    return result
+
+  # Gas always wins during any pause or lead-wait state: cancel auto-resume
+  # and stay paused until stalk pull (stalk pull while holding gas is handled
+  # natively by PreAPEngagement via set_edge).
+  if gas and not set_edge:
+    if coop.paused or coop.park_hold or coop._in_lead_wait():
+      set_kph = _held_set_kph(self, coop)
+      coop.cancel_auto_resume()
+      if set_kph > 0.0:
+        _set_speed(self, set_kph)
+      if not self.enableLongControl and self.enableJustCC:
+        self._nap_long_resume_pending = True
+    coop.prev_time_ms = now_ms
+    coop.prev_brake = brake
     return result
 
   if was_paused:
     if set_edge or self.enableLongControl or not self.enableJustCC:
-      # A pull ends the pause and then does what it always does; so does
-      # anything else that restored long or left the lat-only state.
       coop.end_pause()
     elif brake:
       _adjust_set_speed(self, cruise_buttons, prev_cruise_buttons, v_ego, speed_units)
       a_ego = float(getattr(self, "_nap_coop_a_ego", 0.0) or 0.0)
-      outcome = coop.held(now_ms, v_ego, a_ego, turn_signal, speed_units)
+      outcome = coop.held(now_ms, v_ego, a_ego, turn_signal)
       if outcome == "turn_cap":
         _set_speed(self, turn_launch_kph(speed_units))
-      elif outcome == "cancel":
-        # Hard or long press: a normal brake pause from here (one SET resumes).
-        pass
       if not self.enableJustCC or not self.cruiseEnabled:
         coop.end_pause()
     else:
-      set_kph = float(getattr(self, "pedal_speed_kph", 0.0) or 0.0)
-      if set_kph <= 0.0:
-        held = getattr(self, "_nap_held_max_kph", None)
-        set_kph = float(held) if held else 0.0
-      low_speed = v_ego <= LOW_SPEED
-      outcome = coop.released(now_ms, v_ego, set_kph, turn_signal, low_speed=low_speed)
-      from_stop = outcome != "exit" and v_ego < MOVING_SPEED
-      park_hold = from_stop and (map_parking_or_offroad() or coop.stall_pull_in())
-      sign_hold = from_stop and not park_hold and stop_sign_ahead()
-      red_hold = from_stop and not park_hold and not sign_hold and red_light_ahead()
-      lead_hold = (outcome != "exit" and not park_hold and not red_hold
-                   and coop.lead_blocks(now_ms) and not coop.lead_moved_off())
-      if park_hold:
-        # Stopped in a parking lot / off road / pulled into a stall: stay
-        # steering-only with the set speed kept, like a stop sign. Never pulls
-        # away by itself (not on a green either); only the driver goes (stalk SET).
-        coop.park_hold = True
-        if outcome == "turn_cap_resume":
-          _set_speed(self, turn_launch_kph(speed_units))
-        elif set_kph > 0.0:
-          _set_speed(self, set_kph)
-        self._nap_long_resume_pending = True
-      elif sign_hold and coop.lead_blocks(now_ms) and not coop.lead_moved_off():
-        # Stopped at a stop sign behind a stopped / closing lead: stay paused
-        # (long off, set speed kept) until the lead moves off, then go.
-        coop.sign_hold = True
-        coop.lead_depart.anchor(coop.lead_d if coop.lead_lost_ms is None else None)
-        if outcome == "turn_cap_resume":
-          _set_speed(self, turn_launch_kph(speed_units))
-        elif set_kph > 0.0:
-          _set_speed(self, set_kph)
-        self._nap_long_resume_pending = True
-      elif red_hold:
-        # Stopped at a red light: stay steering-only, keep the set speed so one
-        # stalk SET goes. Pulls away by itself only once the detector sees the
-        # red turn green at this stop.
-        coop.red_hold = True
-        if outcome == "turn_cap_resume":
-          _set_speed(self, turn_launch_kph(speed_units))
-        elif set_kph > 0.0:
-          _set_speed(self, set_kph)
-        self._nap_long_resume_pending = True
-      elif lead_hold:
-        # Lead ahead stopped, or closing on it: stay paused (long off, steering on,
-        # set speed kept). openpilot does not accelerate into it; the driver's own
-        # throttle still moves the car. Resumes once the lead moves off.
-        coop.start_lead_hold(turn_launch_kph(speed_units) if outcome == "turn_cap_resume" else set_kph)
-        if coop.lead_hold_set_kph > 0.0:
-          _set_speed(self, coop.lead_hold_set_kph)
-        self._nap_long_resume_pending = True
-      elif outcome == "exit":
-        self._nap_held_max_kph = None
-        self._nap_long_resume_pending = False
-        self.pedal_speed_kph = 0.0
-        coop.exit_chime_until_mono = time.monotonic() + EXIT_CHIME_HOLD_S
-      elif pedal_long_allowed and not bool(getattr(self, "pedal_unavailable", False)) and set_kph > 0.0 \
-          and not bool(getattr(self, "_one_pedal_pause_latched", False)):
-        if outcome == "turn_cap_resume":
-          set_kph = turn_launch_kph(speed_units)
-        _set_speed(self, set_kph)
-        _resume_long(self)
-  elif coop.park_hold:
-    if (set_edge or self.enableLongControl or not self.enableJustCC or brake
-        or not enabled or v_ego >= MOVING_SPEED):
-      coop.park_hold = False  # SET (driver decides), brake again, rolled, or session changed
-  elif coop.sign_hold:
-    if (set_edge or self.enableLongControl or not self.enableJustCC or brake
-        or not enabled or v_ego >= MOVING_SPEED):
-      coop.sign_hold = False  # SET (driver decides), brake again, rolled, or session changed
-    elif coop.lead_gone(now_ms) or coop.lead_moved_off():
-      # Lead moved off (> 0.5 m/s for 0.2 s, or gap +0.5 m): go at the held set speed.
-      set_kph = float(getattr(self, "pedal_speed_kph", 0.0) or 0.0)
-      held = getattr(self, "_nap_held_max_kph", None)
-      if set_kph <= 0.0 and held:
-        set_kph = float(held)
-      coop.sign_hold = False
-      if (set_kph > 0.0 and pedal_long_allowed and not bool(getattr(self, "pedal_unavailable", False))):
-        _set_speed(self, set_kph)
-        _resume_long(self)
-  elif coop.red_hold:
-    if (set_edge or self.enableLongControl or not self.enableJustCC or brake
-        or not enabled):
-      coop.red_hold = False  # SET (driver decides), brake again, or session changed
-    elif (v_ego < MOVING_SPEED and green_after_red() and pedal_long_allowed
-          and not bool(getattr(self, "pedal_unavailable", False))
-          and not bool(getattr(self, "_one_pedal_pause_latched", False))):
-      set_kph = float(getattr(self, "pedal_speed_kph", 0.0) or 0.0)
-      held = getattr(self, "_nap_held_max_kph", None)
-      if set_kph <= 0.0 and held:
-        set_kph = float(held)
+      # Brake released: evaluate consistent lead-only auto-resume gates.
+      coop.end_pause()
+      set_kph = _held_set_kph(self, coop)
       if set_kph > 0.0:
-        coop.red_hold = False
-        if coop.lead_blocks(now_ms):
-          # Green, but the lead ahead is still stopped: stay paused until it moves.
+        _set_speed(self, set_kph)
+        self._nap_long_resume_pending = True
+
+      from_stop = v_ego < MOVING_SPEED
+      sharp_turn = coop.pause_wheel_deg > EXIT_WHEEL_DEG
+      park_hold = from_stop and (map_parking_or_offroad() or coop.stall_pull_in())
+
+      if park_hold:
+        coop.park_hold = True
+      elif (v_ego <= RESUME_MAX_SPEED and not sharp_turn and coop.lead_confirmed
+            and _can_resume_long(self, pedal_long_allowed, set_kph)):
+        if turn_signal and from_stop and not coop.turn_capped:
+          coop.turn_capped = True
+          set_kph = turn_launch_kph(speed_units)
+          _set_speed(self, set_kph)
+
+        sign_hold = from_stop and stop_sign_ahead()
+        red_hold = from_stop and not sign_hold and red_light_ahead()
+        stopped_or_closing = from_stop or coop.lead_blocks(now_ms)
+
+        if sign_hold and not coop.lead_pulling_away():
+          coop.start_sign_hold(set_kph)
+        elif red_hold and not coop.lead_pulling_away():
+          coop.start_red_hold(set_kph)
+        elif stopped_or_closing and not coop.lead_pulling_away():
           coop.start_lead_hold(set_kph)
-          _set_speed(self, set_kph)
         else:
-          _set_speed(self, set_kph)
-          _resume_long(self)
-  elif coop.lead_hold:
-    if set_edge or self.enableLongControl or not self.enableJustCC or not self.cruiseEnabled:
-      coop.lead_hold = False  # SET (driver decides) or session changed
+          # Rolling behind a moving confirmed lead (or confirmed lead already
+          # moving off): wait anti-feathering settle before resuming.
+          coop.start_resume_settle(now_ms, set_kph)
+      # Otherwise (> 20 mph, sharp turn, or no camera-confirmed lead):
+      # stay paused until stalk pull.
+
+  elif coop.park_hold:
+    if set_edge or self.enableLongControl or not self.enableJustCC or brake or v_ego >= MOVING_SPEED:
+      coop.park_hold = False
+
+  elif coop.sign_hold:
+    if set_edge or self.enableLongControl or not self.enableJustCC:
+      coop.sign_hold = False
     elif brake:
-      # Brake again: back to the normal co-op pause; the release decides again.
+      coop.sign_hold = False
+      a_ego = float(getattr(self, "_nap_coop_a_ego", 0.0) or 0.0)
+      if a_ego > PANIC_ACCEL:
+        coop.start_pause(angle)
+    elif coop.lead_jumped or coop.lead_gone(now_ms) or v_ego > RESUME_MAX_SPEED:
+      # Lead disappeared / target jumped / speed exceeded: cancel -> stalk only.
+      coop.sign_hold = False
+    elif coop.lead_pulling_away():
+      set_kph = coop.lead_hold_set_kph or _held_set_kph(self, coop)
+      coop.sign_hold = False
+      if _can_resume_long(self, pedal_long_allowed, set_kph):
+        _set_speed(self, set_kph)
+        _resume_long(self)
+
+  elif coop.red_hold:
+    if set_edge or self.enableLongControl or not self.enableJustCC:
+      coop.red_hold = False
+    elif brake:
+      coop.red_hold = False
+      a_ego = float(getattr(self, "_nap_coop_a_ego", 0.0) or 0.0)
+      if a_ego > PANIC_ACCEL:
+        coop.start_pause(angle)
+    elif coop.lead_jumped or coop.lead_gone(now_ms) or v_ego > RESUME_MAX_SPEED:
+      coop.red_hold = False
+    elif coop.lead_pulling_away():
+      # Confirmed lead ahead actively pulling away releases red-light hold.
+      set_kph = coop.lead_hold_set_kph or _held_set_kph(self, coop)
+      coop.red_hold = False
+      if _can_resume_long(self, pedal_long_allowed, set_kph):
+        _set_speed(self, set_kph)
+        _resume_long(self)
+    elif v_ego < MOVING_SPEED and green_after_red():
+      set_kph = coop.lead_hold_set_kph or _held_set_kph(self, coop)
+      coop.red_hold = False
+      if coop.lead_confirmed and set_kph > 0.0:
+        coop.start_lead_hold(set_kph)
+        _set_speed(self, set_kph)
+
+  elif coop.lead_hold:
+    if set_edge or self.enableLongControl or not self.enableJustCC:
+      coop.lead_hold = False
+    elif brake:
       coop.lead_hold = False
       a_ego = float(getattr(self, "_nap_coop_a_ego", 0.0) or 0.0)
       if a_ego > PANIC_ACCEL:
         coop.start_pause(angle)
-    elif coop.lead_gone(now_ms) or coop.lead_moved_off() or not coop.lead_blocks(now_ms):
-      set_kph = coop.lead_hold_set_kph or float(getattr(self, "pedal_speed_kph", 0.0) or 0.0)
-      held = getattr(self, "_nap_held_max_kph", None)
-      if set_kph <= 0.0 and held:
-        set_kph = float(held)
+    elif coop.lead_jumped or coop.lead_gone(now_ms) or v_ego > RESUME_MAX_SPEED:
+      # Lead disappeared / target jumped: cancel -> stay paused until stalk.
       coop.lead_hold = False
-      if (set_kph > 0.0 and pedal_long_allowed and not bool(getattr(self, "pedal_unavailable", False))
-          and not bool(getattr(self, "_one_pedal_pause_latched", False))):
+    elif coop.lead_pulling_away():
+      set_kph = coop.lead_hold_set_kph or _held_set_kph(self, coop)
+      coop.lead_hold = False
+      if _can_resume_long(self, pedal_long_allowed, set_kph):
         _set_speed(self, set_kph)
         _resume_long(self)
-  elif was_long and not self.enableLongControl and brake and self.cruiseEnabled and self.enableJustCC:
-    # The brake just dropped long. Inside the slowing window it becomes a co-op pause;
-    # at or below 30 mph a gentle brake is co-op even outside that window.
+
+  elif coop.resume_settle_ms is not None:
+    if set_edge or self.enableLongControl or not self.enableJustCC:
+      coop.clear_resume_settle()
+    elif brake:
+      coop.clear_resume_settle()
+      a_ego = float(getattr(self, "_nap_coop_a_ego", 0.0) or 0.0)
+      if a_ego > PANIC_ACCEL:
+        coop.start_pause(angle)
+    elif coop.lead_jumped or coop.lead_gone(now_ms) or v_ego > RESUME_MAX_SPEED:
+      coop.clear_resume_settle()
+    elif coop.lead_confirmed and coop.lead_blocks(now_ms) and not coop.lead_pulling_away():
+      coop.start_lead_hold(coop.resume_settle_set_kph or _held_set_kph(self, coop))
+    elif coop.lead_confirmed and (now_ms - coop.resume_settle_ms + 1e-6 >= RESUME_SETTLE_S * 1000.0):
+      set_kph = coop.resume_settle_set_kph or _held_set_kph(self, coop)
+      coop.clear_resume_settle()
+      if _can_resume_long(self, pedal_long_allowed, set_kph):
+        _set_speed(self, set_kph)
+        _resume_long(self)
+
+  elif (brake and self.cruiseEnabled and self.enableJustCC and not self.enableLongControl
+        and (was_long
+             or (brake_rising and (bool(getattr(self, "_nap_long_resume_pending", False))
+                                   or bool(getattr(self, "_one_pedal_pause_latched", False)))))):
+    # Brake dropped long, or pressed after a prior gas/brake pause (consistent
+    # across any entry speed — release decides whether to auto-resume).
     a_ego = float(getattr(self, "_nap_coop_a_ego", 0.0) or 0.0)
-    low_speed_gentle = v_ego <= LOW_SPEED and a_ego > PANIC_ACCEL
-    if coop.window_open(now_ms) or low_speed_gentle:
+    set_kph = _held_set_kph(self, coop)
+    if a_ego > PANIC_ACCEL and set_kph > 0.0:
       coop.start_pause(angle)
-      held = getattr(self, "_nap_held_max_kph", None)
-      if (float(getattr(self, "pedal_speed_kph", 0.0) or 0.0) <= 0.0) and held:
-        self.pedal_speed_kph = float(held)
+      if float(getattr(self, "pedal_speed_kph", 0.0) or 0.0) <= 0.0:
+        self.pedal_speed_kph = set_kph
+
   elif (set_edge and brake and v_ego < LAUNCH_MAX_SPEED and pedal_long_allowed
         and self.cruiseEnabled and self.enableJustCC and not self.enableLongControl
         and not self.pending_enable and not bool(getattr(self, "pedal_unavailable", False))):
@@ -780,24 +801,11 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
     coop.start_pause(angle, launch=True)
 
   coop.prev_time_ms = now_ms
+  coop.prev_brake = brake
   return result
 
 
 def _update_preap(cs, can_parsers):
-  engagement = getattr(cs, "engagement", None)
-  if engagement is not None:
-    coop = _coop_for(engagement)
-    now_ms = time.time() * 1000.0  # same wall clock as carstate curr_time_ms  # noqa: TID251
-    fresh = time.monotonic() - float(_cmd["t"] or 0.0) < 0.5
-    accel = _cmd["accel"] if fresh else None
-    long_on = bool(getattr(engagement, "enableLongControl", False)) and bool(_cmd["long_active"] or not fresh)
-    coop.note_slowing(
-      now_ms, long_on=long_on,
-      brake=bool(getattr(cs, "real_brake_pressed", False)),
-      gas=bool(getattr(engagement, "_nap_gas_pressed", False)),
-      accel_cmd=accel,
-      regen_active=bool(getattr(cs, "pedal_brake_required", False)),
-    )
   ret = _ORIG_UPDATE(cs, can_parsers)
   engagement = getattr(cs, "engagement", None)
   if engagement is not None:
@@ -805,7 +813,6 @@ def _update_preap(cs, can_parsers):
       engagement._nap_coop_a_ego = float(getattr(ret, "aEgo", 0.0) or 0.0)
     except Exception:
       pass
-    # Publish what the co-op step decided (it runs after orig bridged state).
     cs.enableLongControl = engagement.enableLongControl
     cs.enableJustCC = engagement.enableJustCC
     cs.pedal_speed_kph = engagement.pedal_speed_kph
@@ -814,26 +821,17 @@ def _update_preap(cs, can_parsers):
     except Exception:
       pass
     coop = _coop_for(engagement)
-    # card and selfdrived are separate processes: carry the turn/exit chime on
-    # carState.genericToggle, which Pre-AP never sets otherwise.
-    if now_publish_ms(coop):
-      try:
-        ret.genericToggle = True
-      except Exception:
-        pass
-    if coop.paused and engagement.cruiseEnabled and not engagement.enableLongControl:
-      # Keep showing the set speed the pause resumes to.
+    if (bool(getattr(engagement, "_nap_gas_pressed", False))
+        and not engagement.enableLongControl
+        and (coop.paused or coop.park_hold or coop._in_lead_wait())):
+      coop.cancel_auto_resume()
+    if (coop.paused or coop._in_lead_wait()) and engagement.cruiseEnabled and not engagement.enableLongControl:
       try:
         if nap_use_pedal() and float(engagement.pedal_speed_kph or 0.0) > 0:
           ret.cruiseState.speed = float(engagement.pedal_speed_kph) * CV.KPH_TO_MS
       except Exception:
         pass
   return ret
-
-
-def now_publish_ms(coop) -> bool:
-  until = getattr(coop, "exit_chime_until_mono", None)
-  return until is not None and time.monotonic() <= until
 
 
 def nap_use_pedal() -> bool:
@@ -845,58 +843,14 @@ def nap_use_pedal() -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Gas is a live pedal override only (never a latched SET-only pause), plus a
-# short coast float after the driver lifts off the gas, and no 0.5 s engage
-# pedal ramp when longitudinal resumes after a brake / lead hold.
+# Brake/lead resume handoff: skip the 0.5 s engage coast ramp and, when the
+# planner requests deceleration (accel < 0), seed VirtualDAS from decel
+# instead of jumping up to coasting.
 # ---------------------------------------------------------------------------
-GAS_FLOAT_S = 0.5  # after gas lift, hold the pedal at coast (0 accel) this long
-GAS_FLOAT_FLAG_S = 1.0  # a brake/lead resume flag older than this is stale
+BRAKE_RESUME_FLAG_S = 1.0
 
-_gas_hooks_installed = False
-_ORIG_KICK = None
+_ctrl_hook_installed = False
 _ORIG_CTRL_UPDATE = None
-_ORIG_PAUSE = None
-
-
-def _gas_override_only_kick(self, gas_pressed, one_pedal_long, interceptor_di=None):
-  # Gas press / tap: live override only. Never drops long, never latches a pause.
-  if bool(getattr(self, "_one_pedal_pause_latched", False)) and hasattr(self, "_clear_one_pedal_pause_latch"):
-    self._clear_one_pedal_pause_latch()
-  return False
-
-
-def _gas_override_only_pause(self, CS, gas_pressed, requested_long):
-  engagement = getattr(CS, "engagement", None)
-  if engagement is not None and bool(getattr(engagement, "_one_pedal_pause_latched", False)):
-    if hasattr(engagement, "_clear_one_pedal_pause_latch"):
-      engagement._clear_one_pedal_pause_latch()
-  self._saw_long_without_gas = False
-  try:
-    CS.one_pedal_pause_latched = False
-  except Exception:
-    pass
-  return requested_long, False
-
-
-class _CoastCC:
-  # Proxy of carControl whose actuator accel reads 0 (coast) during the gas float.
-
-  def __init__(self, cc):
-    object.__setattr__(self, "_cc", cc)
-    object.__setattr__(self, "actuators", _CoastActuators(cc.actuators))
-
-  def __getattr__(self, name):
-    return getattr(object.__getattribute__(self, "_cc"), name)
-
-
-class _CoastActuators:
-  def __init__(self, act):
-    object.__setattr__(self, "_act", act)
-
-  def __getattr__(self, name):
-    if name == "accel":
-      return 0.0
-    return getattr(object.__getattribute__(self, "_act"), name)
 
 
 def _driver_brake(CS) -> bool:
@@ -904,15 +858,14 @@ def _driver_brake(CS) -> bool:
     getattr(getattr(CS, "out", None), "driverBrakeApplied", False))
 
 
-def _long_update_with_gas_float(self, CC, CS, frame, tesla_can, can_bus_party, now_nanos=0):
+def _long_update_brake_resume(self, CC, CS, frame, tesla_can, can_bus_party, now_nanos=0):
   now = (now_nanos / 1e9) if now_nanos else time.monotonic()
   engagement = getattr(CS, "engagement", None)
   gas = bool(getattr(CS.out, "gasPressed", False))
   brake = _driver_brake(CS)
-  # CC.longActive drops while the driver is on the gas (override), so use the engagement state.
   long_on = bool(getattr(CS, "cruiseEnabled", False)) and bool(getattr(CS, "enableLongControl", False))
 
-  # Brake / lead resume: skip the 0.5 s engage pedal ramp (same path as the gas-lift handoff).
+  seed_decel = None
   if engagement is not None and bool(getattr(engagement, "_nap_brake_resume", False)):
     t_flag = float(getattr(engagement, "_nap_brake_resume_t", 0.0) or 0.0)
     if t_flag == 0.0:
@@ -920,78 +873,80 @@ def _long_update_with_gas_float(self, CC, CS, frame, tesla_can, can_bus_party, n
       t_flag = now
     if long_on and not gas and not brake:
       self.gas_long_handoff_pending = True
+      # Keep _nap_brake_resume armed until the 50 Hz ACQUIRE frame (frame % 2 == 0)
+      # consumes it, so a 100 Hz odd frame does not drop the decel seed.
+      if frame % 2 == 0:
+        engagement._nap_brake_resume = False
+        engagement._nap_brake_resume_t = 0.0
+        a_req = float(getattr(getattr(CC, "actuators", None), "accel", 0.0) or 0.0)
+        if math.isfinite(a_req) and a_req < 0.0:
+          a_ego = float(getattr(CS.out, "aEgo", 0.0) or 0.0)
+          seed_decel = max(a_req, min(0.0, a_ego)) if math.isfinite(a_ego) else a_req
+    elif now - t_flag > BRAKE_RESUME_FLAG_S:
       engagement._nap_brake_resume = False
       engagement._nap_brake_resume_t = 0.0
-    elif now - t_flag > GAS_FLOAT_FLAG_S:
-      engagement._nap_brake_resume = False
-      engagement._nap_brake_resume_t = 0.0
 
-  prev_gas = bool(getattr(self, "_nap_prev_gas", False))
-  if gas and long_on:
-    self._nap_gas_seen = True
-  if prev_gas and not gas and bool(getattr(self, "_nap_gas_seen", False)):
-    self._nap_gas_seen = False
-    if not brake and long_on:
-      self._nap_float_until = now + GAS_FLOAT_S
-  if brake or not long_on or gas:
-    self._nap_float_until = None
-  self._nap_prev_gas = gas
+  if seed_decel is None or not hasattr(self, "vdas"):
+    return _ORIG_CTRL_UPDATE(self, CC, CS, frame, tesla_can, can_bus_party, now_nanos)
 
-  until = getattr(self, "_nap_float_until", None)
-  floating = until is not None and now < until
-  if until is not None and not floating:
-    self._nap_float_until = None
-  self._nap_floating = floating
-  if floating:
-    CC = _CoastCC(CC)
-  return _ORIG_CTRL_UPDATE(self, CC, CS, frame, tesla_can, can_bus_party, now_nanos)
+  # On brake-resume ACQUIRE while planner wants deceleration, prevent
+  # carcontroller.py's zero_torque_di / commanded_accel=0.0 seed from jumping
+  # the pedal up to coasting.
+  orig_reset = self.vdas.reset
+  raw_di = float(getattr(CS, "pedal_interceptor_value", 0.0) or 0.0)
+
+  def _decel_seeded_reset(measured_accel=0.0, commanded_accel=0.0, pedal_di_init=0.0, preserve_grade=False):
+    di_init = min(float(pedal_di_init), raw_di)
+    self.prev_pedal_di = di_init
+    return orig_reset(
+      measured_accel=measured_accel,
+      commanded_accel=seed_decel,
+      pedal_di_init=di_init,
+      preserve_grade=preserve_grade,
+    )
+
+  self.vdas.reset = _decel_seeded_reset
+  try:
+    return _ORIG_CTRL_UPDATE(self, CC, CS, frame, tesla_can, can_bus_party, now_nanos)
+  finally:
+    self.vdas.reset = orig_reset
 
 
-def install_gas_override_hooks() -> None:
-  global _gas_hooks_installed, _ORIG_KICK, _ORIG_CTRL_UPDATE, _ORIG_PAUSE
-  if _gas_hooks_installed:
+def install_brake_resume_hook() -> None:
+  global _ctrl_hook_installed, _ORIG_CTRL_UPDATE
+  if _ctrl_hook_installed:
     return
-  from opendbc.car.tesla.preap.engagement import PreAPEngagement
   from opendbc.car.tesla.preap.carcontroller import PreAPLongController
-  _ORIG_KICK = PreAPEngagement.maybe_one_pedal_gas_kick
-  _ORIG_PAUSE = PreAPLongController._apply_one_pedal_pause
   _ORIG_CTRL_UPDATE = PreAPLongController.update
-  PreAPEngagement.maybe_one_pedal_gas_kick = _gas_override_only_kick
-  PreAPLongController._apply_one_pedal_pause = _gas_override_only_pause
-  PreAPLongController.update = _long_update_with_gas_float
-  _gas_hooks_installed = True
+  PreAPLongController.update = _long_update_brake_resume
+  _ctrl_hook_installed = True
 
 
-def uninstall_gas_override_hooks() -> None:
-  """Test helper: put the original opendbc gas-pause methods back."""
-  global _gas_hooks_installed
-  if not _gas_hooks_installed:
+def uninstall_brake_resume_hook() -> None:
+  global _ctrl_hook_installed
+  if not _ctrl_hook_installed:
     return
-  from opendbc.car.tesla.preap.engagement import PreAPEngagement
   from opendbc.car.tesla.preap.carcontroller import PreAPLongController
-  PreAPEngagement.maybe_one_pedal_gas_kick = _ORIG_KICK
-  PreAPLongController._apply_one_pedal_pause = _ORIG_PAUSE
   PreAPLongController.update = _ORIG_CTRL_UPDATE
-  _gas_hooks_installed = False
+  _ctrl_hook_installed = False
 
 
 def install_coop_braking() -> None:
   """Wrap the patched Pre-AP engagement. Call after install_blinker_lat_pause()."""
-  global _installed, _ORIG_PROCESS, _ORIG_UPDATE
+  global _installed, _ORIG_PROCESS, _ORIG_UPDATE, _update_wrapper
   from opendbc.car.tesla.preap.engagement import PreAPEngagement
 
+  install_brake_resume_hook()
   if _installed:
     return
   _ORIG_PROCESS = PreAPEngagement.process_buttons
-  # The live path is tesla.carstate's imported name (card imports it before
-  # the blinker patch installs). Wrap whatever it points at now.
   from opendbc.car.tesla import carstate as tesla_carstate
   _ORIG_UPDATE = tesla_carstate.update_preap
   PreAPEngagement.process_buttons = _process_buttons
   tesla_carstate.update_preap = _update_preap
   _installed = True
   _update_wrapper = _update_preap
-  install_gas_override_hooks()
+  install_brake_resume_hook()
 
 
 def rewire_after_blinker_install() -> None:
