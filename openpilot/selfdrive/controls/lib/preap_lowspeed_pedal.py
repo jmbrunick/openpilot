@@ -122,3 +122,109 @@ def uninstall_preap_lowspeed_pedal_fix() -> None:
   _orig_zt_get = None
   _orig_ff_get = None
   _installed = False
+
+# ---------------------------------------------------------------------------
+# Pre-AP lead-departure launch accel cap boost (called from controlsd.py).
+# When a camera-confirmed lead pulls away from a stop / low speed, smoothly
+# lifts the Pre-AP low-speed accel ceiling (~0.70 m/s^2 off the line up to
+# ~1.15 m/s^2) while LongControl still caps output at long_plan.aTarget.
+# Tapers back to the normal Pre-AP cruising profile with hysteresis once ego
+# catches up in speed / time-gap or rises toward cruising speed.
+# ---------------------------------------------------------------------------
+LAUNCH_CAP_V_BP = (0.0, 1.5, 4.0, 8.0, 12.5)   # m/s (0, 3.4, 9, 18, 28 mph)
+LAUNCH_CAP_A_MAX = (0.70, 1.05, 1.15, 1.15, 0.90)  # m/s^2
+LAUNCH_CAP_MODEL_PROB_MIN = 0.50
+LAUNCH_CAP_ENTER_V_EGO_MAX = 10.0  # m/s (~22 mph)
+LAUNCH_CAP_EXIT_V_EGO_MAX = 12.5   # m/s (~28 mph)
+LAUNCH_CAP_ENTER_DV_MIN = 0.10     # m/s: lead actively pulling away faster than ego
+LAUNCH_CAP_EXIT_DV_MIN = 0.00      # m/s: strictly off whenever closing (v_lead <= v_ego)
+LAUNCH_CAP_LEAD_V_MIN = 0.12       # m/s: lead must actually be moving forward
+LAUNCH_CAP_GAP_MIN_M = 2.5
+LAUNCH_CAP_GAP_MAX_M = 45.0
+LAUNCH_CAP_RISE_TAU_S = 0.05
+LAUNCH_CAP_FALL_TAU_S = 0.35
+
+
+def _interp_launch_cap(v_ego: float) -> float:
+  v = float(v_ego)
+  if v <= LAUNCH_CAP_V_BP[0]:
+    return LAUNCH_CAP_A_MAX[0]
+  if v >= LAUNCH_CAP_V_BP[-1]:
+    return LAUNCH_CAP_A_MAX[-1]
+  for i in range(len(LAUNCH_CAP_V_BP) - 1):
+    x0, x1 = LAUNCH_CAP_V_BP[i], LAUNCH_CAP_V_BP[i + 1]
+    if v <= x1:
+      t = (v - x0) / (x1 - x0)
+      return LAUNCH_CAP_A_MAX[i] + t * (LAUNCH_CAP_A_MAX[i + 1] - LAUNCH_CAP_A_MAX[i])
+  return LAUNCH_CAP_A_MAX[-1]
+
+
+class PreAPLaunchCapBoost:
+  """Smooth hysteresis boost to pid_accel_limits[1] when a confirmed lead pulls away."""
+
+  def __init__(self) -> None:
+    self.active = False
+    self.w = 0.0
+
+  def reset(self) -> None:
+    self.active = False
+    self.w = 0.0
+
+  def apply(self, pid_accel_limits: tuple[float, float], *, dt: float,
+            long_active: bool, should_stop: bool, fcw: bool,
+            v_ego: float, a_target: float, t_follow: float,
+            lead_present: bool, lead_v: float, lead_d: float,
+            lead_model_prob: float) -> tuple[float, float]:
+    a_min, base_a_max = float(pid_accel_limits[0]), float(pid_accel_limits[1])
+    if not long_active or should_stop or fcw or not lead_present:
+      self.reset()
+      return a_min, base_a_max
+
+    v_e = max(0.0, float(v_ego))
+    v_l = float(lead_v)
+    d = float(lead_d)
+    dv = v_l - v_e
+    confirmed = float(lead_model_prob) >= LAUNCH_CAP_MODEL_PROB_MIN
+    in_range = LAUNCH_CAP_GAP_MIN_M < d < LAUNCH_CAP_GAP_MAX_M
+    gap_set = max(0.5, float(t_follow)) * max(v_e, v_l) + 3.0
+
+    # Strictly never boost when closing on a slower or stopped lead (dv <= 0).
+    if dv <= LAUNCH_CAP_EXIT_DV_MIN or v_l < LAUNCH_CAP_LEAD_V_MIN or float(a_target) <= 0.0:
+      self.reset()
+      return a_min, base_a_max
+
+    entered = False
+    if not self.active:
+      if (confirmed and in_range and v_e < LAUNCH_CAP_ENTER_V_EGO_MAX
+          and dv >= LAUNCH_CAP_ENTER_DV_MIN):
+        self.active = True
+        entered = True
+    else:
+      if not confirmed or not in_range or v_e >= LAUNCH_CAP_EXIT_V_EGO_MAX:
+        self.active = False
+
+    if self.active:
+      # Taper smoothly as speed approaches exit and as ego catches lead speed inside gap_set.
+      v_fade = 1.0 if v_e <= 9.0 else max(0.0, (LAUNCH_CAP_EXIT_V_EGO_MAX - v_e) / (LAUNCH_CAP_EXIT_V_EGO_MAX - 9.0))
+      if d > gap_set or dv >= LAUNCH_CAP_ENTER_DV_MIN:
+        catch_fade = 1.0
+      else:
+        catch_fade = max(0.0, min(1.0, dv / max(LAUNCH_CAP_ENTER_DV_MIN, 1e-3)))
+      target_w = v_fade * catch_fade
+    else:
+      target_w = 0.0
+
+    if entered:
+      # Engage immediately on confirmed lead departure (no 0.5 s 0.30 m/s^2 flat spot;
+      # LongControl still caps at a_target and VDAS/pedal smoothing shapes the ramp).
+      self.w = target_w
+    else:
+      frame = max(0.0, min(0.1, float(dt)))
+      tau = LAUNCH_CAP_RISE_TAU_S if target_w > self.w else LAUNCH_CAP_FALL_TAU_S
+      self.w += min(1.0, frame / (tau + frame)) * (target_w - self.w)
+      if target_w <= 0.0 and self.w < 1e-3:
+        self.w = 0.0
+
+    boost_cap = _interp_launch_cap(v_e)
+    boosted = base_a_max + self.w * max(0.0, boost_cap - base_a_max)
+    return a_min, max(base_a_max, boosted)

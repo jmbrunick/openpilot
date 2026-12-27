@@ -46,6 +46,7 @@ from openpilot.selfdrive.controls.lib.latcontrol_curvature import LatControlCurv
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.gap_lock import slack_for_guard
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
+from openpilot.selfdrive.controls.lib.preap_lowspeed_pedal import PreAPLaunchCapBoost
 from openpilot.selfdrive.controls.lib.preap_driver_brake import (
   driver_brake_applied,
   preap_longitudinal_active,
@@ -131,6 +132,7 @@ class Controls:
     self.calibrated_pose: Pose | None = None
 
     self.LoC = LongControl(self.CP)
+    self._preap_launch_cap = PreAPLaunchCapBoost()
     self.VM = VehicleModel(self.CP)
     self.LaC: LatControl
     if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
@@ -522,13 +524,25 @@ class Controls:
     # accel PID loop
     pid_accel_limits = self.CI.get_pid_accel_limits(self.CP, CS.vEgo, CS.vCruise * CV.KPH_TO_MS)
     lead_v_rel = lead_d_rel = lead_slack = lead_a_lead = None
+    lead_obj = None
     if self.sm.valid['radarState'] and self.sm['radarState'].leadOne.present:
       lead = self.sm['radarState'].leadOne
+      lead_obj = lead
       lead_d_rel = float(lead.dRel)
       lead_v_rel = float(CS.vEgo) - float(lead.vLead)
       gap_lock_m = getattr(long_plan, "gapLockM", 0.0)
       lead_slack = slack_for_guard(lead_d_rel, float(lead.vLead), float(long_plan.tFollow), gap_lock_m)
       lead_a_lead = float(lead.aLeadK)
+    if self._is_preap:
+      pid_accel_limits = self._preap_launch_cap.apply(
+        pid_accel_limits, dt=DT_CTRL, long_active=bool(CC.longActive),
+        should_stop=bool(long_plan.shouldStop), fcw=bool(long_plan.fcw),
+        v_ego=float(CS.vEgo), a_target=float(long_plan.aTarget), t_follow=float(long_plan.tFollow),
+        lead_present=lead_obj is not None,
+        lead_v=float(lead_obj.vLead) if lead_obj is not None else 0.0,
+        lead_d=float(lead_obj.dRel) if lead_obj is not None else 0.0,
+        lead_model_prob=float(getattr(lead_obj, "modelProb", 0.0)) if lead_obj is not None else 0.0,
+      )
     actuators.accel = published_long_accel(
       long_active=bool(CC.longActive),
       preap_pedal=preap_pedal,

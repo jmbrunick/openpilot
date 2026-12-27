@@ -41,6 +41,7 @@ import math
 import time
 
 from opendbc.car.common.conversions import Conversions as CV
+from openpilot.selfdrive.controls.lib.stop_gap import LeadDepartureTracker
 from opendbc.car.tesla.values import CruiseButtons
 
 PARAM_ENABLED = "EVCoopBraking"  # BOOL, default On
@@ -101,8 +102,7 @@ class CoopBrake:
     self.v_ego = 0.0
     self.lead_v = 0.0
     self.lead_d = None
-    self.lead_moving_ms = 0.0  # how long the lead has been above LEAD_RELEASE_MPS
-    self.lead_hold_d = None  # gap when the lead hold started
+    self.lead_depart = LeadDepartureTracker()
     self._track_prev_ms = None
 
   # --- slowing window -------------------------------------------------
@@ -148,12 +148,16 @@ class CoopBrake:
     if present:
       self.lead_v = float(lead.get("vLead", 0.0) or 0.0)
       self.lead_d = float(lead.get("dRel", 0.0) or 0.0)
-      if self.lead_v > LEAD_RELEASE_MPS:
-        self.lead_moving_ms += dt_ms
-      else:
-        self.lead_moving_ms = 0.0
+      self.lead_depart.update(
+        dt=dt_ms / 1000.0,
+        present=True,
+        v_lead=self.lead_v,
+        d_rel=self.lead_d,
+        model_prob=float(lead.get("modelProb", 1.0) or 0.0),
+        v_ego=self.v_ego,
+      )
     else:
-      self.lead_moving_ms = 0.0
+      self.lead_depart.reset()
     if not present:
       if self.lead_lost_ms is None:
         self.lead_lost_ms = now_ms
@@ -193,19 +197,14 @@ class CoopBrake:
   def start_lead_hold(self, set_kph: float) -> None:
     self.lead_hold = True
     self.lead_hold_set_kph = float(set_kph or 0.0)
-    self.lead_hold_d = self.lead_d if self.lead_present_recently_safe() else None
+    self.lead_depart.anchor(self.lead_d if self.lead_present_recently_safe() else None)
 
   def lead_present_recently_safe(self) -> bool:
     return self.lead_lost_ms is None and self.lead_d is not None
 
   def lead_moved_off(self) -> bool:
-    # Lead hold release: lead moving (> 0.5 m/s for 0.2 s) or gap opened by +0.5 m.
-    if self.lead_moving_ms + 1e-6 >= LEAD_RELEASE_S * 1000.0:
-      return True
-    if (self.lead_hold_d is not None and self.lead_d is not None and self.lead_lost_ms is None
-        and self.lead_d >= self.lead_hold_d + LEAD_GAP_OPEN_M):
-      return True
-    return False
+    # Shared lead-departure state (stop_gap.LeadDepartureTracker).
+    return self.lead_lost_ms is None and self.lead_depart.departing
 
   def track(self, now_ms: float, turn_signal: bool, steering_angle: float) -> None:
     if turn_signal:
@@ -669,7 +668,7 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
         # Stopped at a stop sign behind a stopped / closing lead: stay paused
         # (long off, set speed kept) until the lead moves off, then go.
         coop.sign_hold = True
-        coop.lead_hold_d = coop.lead_d if coop.lead_lost_ms is None else None
+        coop.lead_depart.anchor(coop.lead_d if coop.lead_lost_ms is None else None)
         if outcome == "turn_cap_resume":
           _set_speed(self, turn_launch_kph(speed_units))
         elif set_kph > 0.0:
