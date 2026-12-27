@@ -431,7 +431,7 @@ class LongitudinalPlanner:
       self._lead_close_hold_age = 0.0
       self._lead_y_rel = None
       self._corner_curvature = 0.0
-      self._unified.reset()
+      self._unified.reset(keep_departure=True)
       self._unified_lead_id = None
       self._unified_following = False
       self._curve_preview.reset()

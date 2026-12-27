@@ -75,7 +75,7 @@ from openpilot.selfdrive.controls.lib.crossing_vehicle import (
   crossing_stop_guard_active,
 )
 from openpilot.selfdrive.controls.lib.lead_leaving import CLEAR_MARGIN_M, EGO_HALF_WIDTH_M, LEAD_HALF_WIDTH_M
-from openpilot.selfdrive.controls.lib.stop_gap import LAUNCH_EASE_MIN_MS2, LaunchGap, StopGap, launch_accel, launch_gap_set_m
+from openpilot.selfdrive.controls.lib.stop_gap import LAUNCH_EASE_MIN_MS2, LaunchGap, LeadDepartureTracker, STOP_GAP_SETTLE_M, StopGap, launch_accel, launch_gap_set_m
 
 # Single unified standstill buffer (matches STOP_GAP_SETTLE_M = 3.0 m) so
 # d_target = STOP_DISTANCE_M + t_follow * v_lead scales smoothly as one pure
@@ -1022,7 +1022,7 @@ class UnifiedLeadController:
   def __init__(self) -> None:
     self.reset()
 
-  def reset(self) -> None:
+  def reset(self, *, keep_departure: bool = False) -> None:
     self._v_f: float | None = None
     self._a_f: float | None = None
     self._lead_jerk = 0.0
@@ -1047,6 +1047,11 @@ class UnifiedLeadController:
     self.stop_gap_w = 0.0
     self._launch = LaunchGap()
     self.launch_w = 0.0
+    if not keep_departure or getattr(self, "_depart", None) is None:
+      self._depart = LeadDepartureTracker()
+    self._last_gap: float | None = None
+    self._last_v_lead_raw = 0.0
+    self._last_y_rel = 0.0
     self.crossing_classified = False
     self.crossing_stop_guard = False
     self._track_age = 0.0
@@ -1092,39 +1097,46 @@ class UnifiedLeadController:
     # No command of our own yet: the first frame starts from seed_a.
     fresh = self._prev is None
     if lead_id != self._lead_id:
-      # New lead or cut-in: blend in from the command already in force.
-      self._cutin_from = float(seed_a if self._prev is None else self._prev)
-      self._conf = 0.0
-      self._lead_id = lead_id
-      self._stop_gap.reset()
-      self._launch.reset()
-      # Do not inherit the previous lead's accel. Speed starts at this sample.
-      # A pulling-away cut-in is seeded from the first radar accel so the
-      # 0 → aLeadK step is not read as brake onset. Every other new lead
-      # still ramps from 0: copying a closing lead's decel on the first
-      # frame is the Sep 28 far-lead flash, and a mild opening lead
-      # (about +0.5 m/s, aLeadK near −0.3) keeps the onset the plant
-      # already follows down to the −0.22 settle.
-      self._v_f = float(v_lead)
-      opening0 = float(v_lead) - float(v_ego)
-      if opening0 >= CUTIN_PULL_ENTER_MS:
-        self._a_f = float(a_lead)
+      if self._same_physical_lead(float(gap), float(v_lead), float(y_rel), float(v_ego), frame_dt):
+        # Radar track-ID flip on the same physical lead at low speed / standstill:
+        # preserve stop-gap, launch, departure, and filter state intact.
+        self._lead_id = lead_id
       else:
-        self._a_f = 0.0
-      self._lead_jerk = 0.0
-      self._rapid_y = None
-      self._approach.reset()
-      self._track_age = 0.0
-      opening = float(v_lead) - float(v_ego)
-      self._vrel_f = opening
-      # A new lead that is already pulling away does not get lead braking.
-      # An existing lead that later becomes faster does not enter here.
-      self._pullaway = opening >= CUTIN_PULL_ENTER_MS
-      self._close_s = 0.0
-      self._pred_s = 0.0
-      self._hard_n = 0
-      if self._prev is None:
-        self._prev = float(seed_a)
+        # New lead or cut-in: blend in from the command already in force.
+        self._cutin_from = float(seed_a if self._prev is None else self._prev)
+        self._conf = 0.0
+        self._lead_id = lead_id
+        self._stop_gap.reset()
+        self._launch.reset()
+        if not fresh:
+          self._depart.reset()
+        # Do not inherit the previous lead's accel. Speed starts at this sample.
+        # A pulling-away cut-in is seeded from the first radar accel so the
+        # 0 → aLeadK step is not read as brake onset. Every other new lead
+        # still ramps from 0: copying a closing lead's decel on the first
+        # frame is the Sep 28 far-lead flash, and a mild opening lead
+        # (about +0.5 m/s, aLeadK near −0.3) keeps the onset the plant
+        # already follows down to the −0.22 settle.
+        self._v_f = float(v_lead)
+        opening0 = float(v_lead) - float(v_ego)
+        if opening0 >= CUTIN_PULL_ENTER_MS:
+          self._a_f = float(a_lead)
+        else:
+          self._a_f = 0.0
+        self._lead_jerk = 0.0
+        self._rapid_y = None
+        self._approach.reset()
+        self._track_age = 0.0
+        opening = float(v_lead) - float(v_ego)
+        self._vrel_f = opening
+        # A new lead that is already pulling away does not get lead braking.
+        # An existing lead that later becomes faster does not enter here.
+        self._pullaway = opening >= CUTIN_PULL_ENTER_MS
+        self._close_s = 0.0
+        self._pred_s = 0.0
+        self._hard_n = 0
+        if self._prev is None:
+          self._prev = float(seed_a)
 
     # Path consistency for the far rapid-brake path. A one-frame yRel
     # spike moves this about a fifth of the way, so a ghost flicker does
@@ -1192,6 +1204,14 @@ class UnifiedLeadController:
     # as a stopped object at its projected stopping point, settling
     # STOP_GAP_SETTLE_M behind it instead of holding the moving time gap.
     # Gap Lock keeps its own meters.
+    departing = self._depart.update(
+      dt=frame_dt,
+      present=True,
+      v_lead=float(v_lead),
+      d_rel=float(gap),
+      model_prob=1.0 if model_prob is None else float(model_prob),
+      v_ego=float(v_ego),
+    )
     desired = self._stop_gap.apply(
       desired, dt=frame_dt, enabled=bool(stop_gap_on) and gap_set_override_m is None,
       gap=float(gap), v_ego=float(v_ego), v_lead=float(self._v_f),
@@ -1203,6 +1223,7 @@ class UnifiedLeadController:
       gap_set_m=gap_set_m(float(self._v_f), t_follow), stop_distance_m=STOP_DISTANCE_M,
       hint=bool(stop_hint),
       on_path=1.0 - _leave_fade(y_rel, curvature, gap, path_lat, leave_w),
+      departing=departing,
     )
     self.stop_gap_w = float(self._stop_gap.w)
     # Unified equation owns launch through highway (no competing LaunchGap
@@ -1345,12 +1366,42 @@ class UnifiedLeadController:
     if self._pullaway:
       # Pin to the published command so leaving the hold cannot step.
       self._cutin_from = float(nxt)
+    self._last_gap = float(gap)
+    self._last_v_lead_raw = float(v_lead)
+    self._last_y_rel = float(y_rel)
     return nxt
+
+  def _same_physical_lead(self, gap: float, v_lead: float, y_rel: float,
+                          v_ego: float, dt: float) -> bool:
+    """True when a low-speed / standstill radar track-ID flip is the same vehicle."""
+    if self._lead_id is None or self._last_gap is None:
+      return False
+    low_or_stop = (
+      float(v_ego) < 3.5
+      or self._stop_gap.w >= 0.2
+      or self._stop_gap.launch_armed
+      or self._depart.departing
+    )
+    if not low_or_stop:
+      return False
+    expected_gap = self._last_gap + (self._last_v_lead_raw - float(v_ego)) * float(dt)
+    return (
+      abs(float(gap) - expected_gap) <= 1.5
+      and abs(float(v_lead) - self._last_v_lead_raw) <= 1.5
+      and abs(float(y_rel) - self._last_y_rel) <= 1.0
+    )
 
   def stop_gap_should_stop(self) -> bool | None:
     """Stop gap's should-stop while it owns the stop (see stop_gap.py), else None."""
     if self._pullaway or self._prev is None:
       return None
+    if (self._depart.departing
+        and self._last_gap is not None
+        and self._last_gap >= STOP_GAP_SETTLE_M - 0.5
+        and self.last_desired >= -0.05):
+      # Confirmed lead departure past the 3 m settle floor: never hand back to
+      # MPC's 6 m stopping floor.
+      return False
     if self._launch.active and self._launch.w >= 0.5:
       # Launching with a lead that has moved off: do not stay in the stop state.
       return False
