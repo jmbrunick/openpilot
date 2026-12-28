@@ -341,6 +341,8 @@ class Car:
       install_blinker_lat_pause()
       from openpilot.selfdrive.nap.coop_braking.coop_braking import install_coop_braking
       install_coop_braking()  # NAP co-op braking (after the engagement patches it wraps)
+      from openpilot.selfdrive.nap.uphill_hold.uphill_hold import install_uphill_hold
+      install_uphill_hold()  # Alpha opt-in uphill anti-rollback hold during lead_hold
       install_body_controls_test()
       install_force_offroad_handoff()
       install_preap_plant_regen_guard()
@@ -1059,6 +1061,8 @@ class Car:
       note_map(self.sm)  # parking lot / off road holds a from-stop co-op release
       from openpilot.selfdrive.nap.coop_braking.coop_braking import note_lead
       note_lead(self.sm)  # stopped / closing lead keeps a co-op release paused
+      from openpilot.selfdrive.nap.uphill_hold.uphill_hold import note_pose
+      note_pose(self.sm)  # deviceMotion health for opt-in uphill anti-rollback hold
 
     self.initialized_prev = initialized
     self.CS_prev = CS

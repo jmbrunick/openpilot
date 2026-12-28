@@ -31,6 +31,7 @@ TRACKED_PROFILE_PARAMS: dict[str, str] = {
   "EVTurnModelEarlySlow": "bool",
   "EVSightCap": "int",
   "EVCoopBraking": "bool",
+  "EVUphillRollbackHold": "bool",
   "EVNavTurnSlowEnabled": "bool",
   # Speed limits & signs
   "EVMapSpeedMode": "int",

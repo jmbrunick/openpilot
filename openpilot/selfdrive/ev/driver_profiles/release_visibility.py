@@ -17,6 +17,7 @@ CONTROL_ATTRS: dict[str, str] = {
   "EVWiperSensitivity": "_wiper_sens_buttons",
   "EVHighLowBeam": "_beam_buttons",
   "EVCoopBraking": "_speed_following_page._coop_braking",
+  "EVUphillRollbackHold": "_speed_following_page._uphill_rollback_hold",
   "EVLatHandoffMode": "_steering_page._lat_handoff_mode",
 }
 
