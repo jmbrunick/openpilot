@@ -263,7 +263,7 @@ def main():
         params.remove(SIGN_CLEAR_PARAM)
         sign_hold.reset()
         fresh_yes.clear()
-        gone = (overrides.clear(int(match.way_id), bearing, lat, lon, match.coords or db.way_coords(int(match.way_id)))
+        gone = (overrides.clear(int(match.way_id), bearing, lat, lon, match.coords or db.way_coords(int(match.way_id)), db=db)
                 if match is not None else [])
         cloudlog.warning("mapd: sign override clear way=%s bearing=%s removed=%s",
                          int(match.way_id) if match is not None else 0, bearing, [g["mph"] for g in gone])
@@ -271,7 +271,8 @@ def main():
         cloudlog.exception("mapd: sign override clear failed")
     # Span rows need the way polyline; a match with a next limit can arrive
     # without coords, so fall back to the stored way.
-    sign_ms = (overrides.limit_ms(int(match.way_id), bearing, lat, lon, match.coords or db.way_coords(int(match.way_id)))
+    sign_ms = (overrides.limit_ms(int(match.way_id), bearing, lat, lon, match.coords or db.way_coords(int(match.way_id)),
+                                           db=db)
                if match is not None else None)
     legacy = overrides.find_legacy(int(match.way_id), bearing) if match is not None else None
     lkey = (int(match.way_id), int(legacy["mph"])) if legacy is not None else None
@@ -363,7 +364,7 @@ def main():
       learned_fn = learned.limit_ms if learned is not None and learned.has_active() else None
       prof, prof_walked = [], 0.0
       try:
-        prof, prof_walked = limit_profile(overrides.entries, db, int(match.way_id),
+        prof, prof_walked = limit_profile(overrides.applied_entries(db), db, int(match.way_id),
                                           match.coords or db.way_coords(int(match.way_id)), lat, lon, bearing,
                                           learned=learned_fn)
         raw_cur_ms = float(cur_ms)
@@ -397,7 +398,7 @@ def main():
                   if float(match.next_speed_limit_ms) > 0 else None)
       walk_ms = float(sign_ms if sign_ms is not None else lim_ms)
       try:
-        nxt = effective_next(overrides.entries, db, int(match.way_id),
+        nxt = effective_next(overrides.applied_entries(db), db, int(match.way_id),
                              match.coords or db.way_coords(int(match.way_id)), lat, lon, bearing,
                              walk_ms, sign_ms is not None, osm_next, osm_sign_lead_m(v_ego_ms),
                              learned=learned.limit_ms if learned is not None and learned.has_active() else None)

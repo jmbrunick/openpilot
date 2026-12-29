@@ -116,6 +116,11 @@ class TeslaLearned:
         out[(r[W], r[B])] = r
     self.rows = out
     self._recount()
+    try:
+      from openpilot.selfdrive.ev.map_personal.sync import mirror_learned
+      mirror_learned(self.path)
+    except Exception:
+      pass
 
   def save(self, mono: float, force: bool = False) -> bool:
     if not self.dirty:
@@ -129,6 +134,11 @@ class TeslaLearned:
     if durable_write_json(self.path, payload, compact=True):
       self._corrupt_unrecoverable = False
       self.dirty = False
+      try:
+        from openpilot.selfdrive.ev.map_personal.sync import mirror_learned
+        mirror_learned(self.path)
+      except Exception:
+        pass
       return True
     return False
 
