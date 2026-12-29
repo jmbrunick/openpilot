@@ -348,6 +348,20 @@ class LongitudinalPlanner:
     elif not held:
       self._lead_y_rel = None
 
+  def _red_light_still(self) -> bool:
+    """stoplightd's existing state: gated at this stop, red, not green, fresh."""
+    try:
+      if getattr(self, "_stoplight_sock", None) is None:
+        self._stoplight_sock = messaging.sub_sock("stoplightNAP", conflate=True)
+      msg = messaging.recv_one_or_none(self._stoplight_sock)
+      if msg is not None:
+        sl = msg.stoplightNAP
+        self._stoplight = (bool(sl.enabled), bool(sl.gated), bool(sl.redLight), bool(sl.green), time.monotonic())
+      st = getattr(self, "_stoplight", None)
+      return st is not None and st[0] and st[1] and st[2] and not st[3] and time.monotonic() - st[4] <= 2.5
+    except Exception:
+      return False
+
   def update(self, sm):
     t0 = time.perf_counter()
     self._update(sm)
@@ -1342,6 +1356,7 @@ class LongitudinalPlanner:
           stop_gap_on=self._stop_gap_on,
           stop_hint=self._stop_gap_hint(sm, v_ego),
           lock_owns=auth.owns,
+          red_still=self._red_light_still(),
         ))
       except Exception:
         self._note_unified_fault()
