@@ -61,11 +61,12 @@ class PersonalMapStore:
   def __init__(self, db_path: str | None = None) -> None:
     self.db_path = db_path or default_user_db_path()
     self._con = open_user_db(self.db_path)
+    self._closed = False
 
   def close(self) -> None:
-    if self._con is not None:
+    if not self._closed:
       self._con.close()
-      self._con = None
+      self._closed = True
 
   # ---- tombstones ----
   def record_tombstone(
@@ -322,7 +323,7 @@ class PersonalMapStore:
       )
       self._con.commit()
       return LearnedControlRow(
-        int(cur.lastrowid), int(kind), float(lat), float(lon), h,
+        int(cur.lastrowid or 0), int(kind), float(lat), float(lon), h,
         stop_line_lat, stop_line_lon, st, int(source), 1, drives, road_name, thumb_path, float(score), ts,
       )
 
