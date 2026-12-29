@@ -37,6 +37,12 @@ from openpilot.selfdrive.nap_dash.force_offroad_api import AckError, handle_ack,
 from openpilot.selfdrive.nap_dash.review_api import read_flags
 from openpilot.selfdrive.nap_dash.speed_sign_api import SignError, handle_sign, read_sign
 from openpilot.selfdrive.nap_dash.talk_api import TALK, parse_active
+from openpilot.selfdrive.nap_dash.tesla_nav_api import (
+  TeslaNavError, handle_tesla_nav, handle_tesla_nav_exchange, read_tesla_nav,
+)
+from openpilot.selfdrive.nap_dash.driver_profiles_api import (
+  DriverProfilesError, handle_driver_profiles, read_driver_profiles,
+)
 from openpilot.selfdrive.nap_dash.settings import SettingError
 from openpilot.selfdrive.nap_dash.system_api import (
   SoftwareError,
@@ -438,6 +444,16 @@ class Handler(BaseHTTPRequestHandler):
       return self.send_json(TALK.poll(parse_active(urlparse(self.path).query)))
     if path == "/api/talk/state":
       return self.send_json(TALK.state())
+    if path == "/api/tesla_nav":
+      try:
+        return self.send_json(read_tesla_nav(_params()), cache_control="no-store, max-age=0")
+      except Exception as exc:
+        return self.send_json({"error": str(exc)}, 500, cache_control="no-store, max-age=0")
+    if path == "/api/driver_profiles":
+      try:
+        return self.send_json(read_driver_profiles(_params()), cache_control="no-store, max-age=0")
+      except Exception as exc:
+        return self.send_json({"error": str(exc)}, 500, cache_control="no-store, max-age=0")
     if path == "/api/software":
       try:
         return self.send_json(read_software(_params()))
@@ -452,6 +468,12 @@ class Handler(BaseHTTPRequestHandler):
       if n < 0 or n > 16 * 1024:
         return self.send_json({"error": "payload too large"}, 413)
       payload = json.loads(self.rfile.read(n).decode() or "{}")
+      if path == "/api/tesla_nav":
+        return self.send_json(handle_tesla_nav(payload, _params()), cache_control="no-store, max-age=0")
+      if path == "/api/tesla_nav/exchange":
+        return self.send_json(handle_tesla_nav_exchange(payload, _params()), cache_control="no-store, max-age=0")
+      if path == "/api/driver_profiles":
+        return self.send_json(handle_driver_profiles(payload, _params()), cache_control="no-store, max-age=0")
       if path == "/api/software":
         return self.send_json(handle_software(payload, _params()))
       if path == "/api/force_offroad":
@@ -476,7 +498,7 @@ class Handler(BaseHTTPRequestHandler):
       return self.send_json(snap)
     except (AckError, SignError) as exc:
       return self.send_json({"error": str(exc)}, 400)
-    except SoftwareError as exc:
+    except (SoftwareError, TeslaNavError, DriverProfilesError) as exc:
       return self.send_json({"error": str(exc)}, 400)
     except SettingError as exc:
       return self.send_json({"error": str(exc)}, 400)
@@ -489,6 +511,21 @@ class DashHTTPServer(ThreadingHTTPServer):
   daemon_threads = True
 
 
+DASH_PORT_FILE = os.environ.get("NAP_DASH_PORT_FILE", "/tmp/nap_dash_port")
+
+
+def record_bound_port(bound_port, path=None):
+  """Write the port nap_dash actually bound so the Tesla Nav QR code can include it."""
+  target = DASH_PORT_FILE if path is None else path
+  try:
+    tmp = f"{target}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+      f.write(str(int(bound_port)))
+    os.replace(tmp, target)
+  except OSError as exc:
+    cloudlog.warning(f"nap_dash could not record bound port: {exc}")
+
+
 def bind_http_server(host=HOST, port=None):
   """Bind port 80, then 7070. Returns None if every port fails.
 
@@ -498,6 +535,7 @@ def bind_http_server(host=HOST, port=None):
   for one in ports:
     try:
       server = DashHTTPServer((host, one), Handler)
+      record_bound_port(server.server_address[1])
       cloudlog.info(f"nap_dash listening on {host}:{one} (Params + software, no cereal)")
       return server
     except OSError as exc:

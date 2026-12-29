@@ -274,6 +274,30 @@ class NAPLayout(Widget):
     )
     self._main_items.append(self._beam_buttons)
 
+    # ── Navigation ──
+    self._main_items.append(section_header_item("Navigation"))
+
+    self._add_toggle(
+      "NavigationEnabled",
+      "Navigation (alpha)",
+      "Enable openpilot navigation routing (navd) for turn-by-turn route tracking and pre-turn slowing.",
+    )
+    self._add_toggle(
+      "EVTeslaNavEnabled",
+      "Tesla MCU2 Nav Sync",
+      "Poll your Tesla's active navigation destination via Tesla Fleet API while driving and feed it to openpilot. Configure credentials in nap_dash.",
+    )
+    self._add_toggle(
+      "EVNavTurnSlowEnabled",
+      "Slow for Route Turns & Exits",
+      "Smoothly lower cruise speed ahead of upcoming navigation turns and highway exits. Ceiling-only; never raises set speed.",
+    )
+    self._add_toggle(
+      "EVDriverProfilesEnabled",
+      "Auto Driver Profiles",
+      "Automatically recognize each driver from the cabin camera when sitting down and switch saved openpilot preferences. Zero setup required.",
+    )
+
     # ── Section 5: Actions ──
     self._main_items.append(section_header_item("Actions"))
 
@@ -440,6 +464,8 @@ class NAPLayout(Widget):
       save_ev_settings_backup(self._params)
       if needs_reboot:
         self._show_reboot_modal()
+      if k == "EVTeslaNavEnabled":
+        self._on_tesla_nav_toggle(state)
 
     item = toggle_item(
       title,
@@ -731,7 +757,13 @@ class NAPLayout(Widget):
 
   # ── Render / lifecycle ──
 
+  def _apply_driver_profile_visibility(self):
+    """Release Mode: hide alpha-only Settings -> EV controls for a Release Mode driver."""
+    from openpilot.selfdrive.ev.driver_profiles.release_visibility import apply_release_visibility
+    apply_release_visibility(self)
+
   def _render(self, rect):
+    self._apply_driver_profile_visibility()
     if self._page == "speed_following":
       self._speed_following_page.render(rect)
     elif self._page == "steering":
@@ -754,6 +786,21 @@ class NAPLayout(Widget):
   def show_event(self):
     self._page = "main"
     self._scroller.show_event()
+    self._refresh_toggles()
+
+  def _on_tesla_nav_toggle(self, state: bool):
+    """Tesla MCU2 Nav Sync drives setup: turning it On while unconfigured opens the QR setup screen."""
+    from openpilot.selfdrive.ev.tesla_nav import setup_flow
+    from openpilot.selfdrive.ev.tesla_nav.setup_ui import show_setup_dialog
+    if setup_flow.toggle_needs_setup(self._params, bool(state)):
+      show_setup_dialog(self._params, on_close=self._after_tesla_nav_setup)
+
+  def _after_tesla_nav_setup(self):
+    from openpilot.selfdrive.ev.tesla_nav import setup_flow
+    # Cancelled or unfinished setup must not leave the toggle visually On.
+    if not self._params.get_bool("EVTeslaNavEnabled") or not setup_flow.configured():
+      self._params.put_bool("EVTeslaNavEnabled", False)
+    save_ev_settings_backup(self._params)
     self._refresh_toggles()
 
   def _refresh_toggles(self):

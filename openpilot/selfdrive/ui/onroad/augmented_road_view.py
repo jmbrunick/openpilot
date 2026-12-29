@@ -6,6 +6,7 @@ from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer, get_alert
 from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
+from openpilot.selfdrive.ui.onroad.tesla_nav_icon import TeslaNavIcon
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.radar.radar_view import RadarHudOverlay, radar_hud_rect
@@ -50,6 +51,7 @@ class AugmentedRoadView(CameraView):
     self._radar_hud = RadarHudOverlay()
     self.alert_renderer = AlertRenderer()
     self.driver_state_renderer = DriverStateRenderer()
+    self._tesla_nav_icon = TeslaNavIcon()
     self._muted_view = MutedRoadView(lambda: get_alert(ui_state.sm) is not None)  # NAP Screen Muting
 
   def _render(self, rect):
@@ -92,6 +94,7 @@ class AugmentedRoadView(CameraView):
     self._radar_hud.render(radar_hud_rect(self._content_rect))
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
+    self._tesla_nav_icon.render(self._content_rect, dm_icon_visible=self._dm_icon_visible())
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
@@ -101,6 +104,12 @@ class AugmentedRoadView(CameraView):
 
     # Draw colored border based on driving state
     self._draw_border(rect)
+
+  def _dm_icon_visible(self) -> bool:
+    try:
+      return bool(self.driver_state_renderer.is_visible)
+    except Exception:
+      return True
 
   def _handle_mouse_press(self, pos):
     if self._muted_view.on_tap(ui_state):  # wakes the muted screen; that tap does nothing else

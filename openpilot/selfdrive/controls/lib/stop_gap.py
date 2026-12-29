@@ -207,7 +207,8 @@ class StopGap:
 
   def apply(self, desired: float, *, dt: float, enabled: bool, gap: float, v_ego: float,
             v_lead: float, a_lead: float, law, gap_set_m: float, stop_distance_m: float,
-            a_move: float | None = None, hint: bool = False, on_path: float = 1.0) -> float:
+            a_move: float | None = None, hint: bool = False, on_path: float = 1.0,
+            departing: bool = False) -> float:
     """Return the follow command with the stop regime (and launch) blended in.
 
     `law(gap, v_lead, a_lead)` is the unified law with this frame's other
@@ -220,7 +221,7 @@ class StopGap:
       self.reset()
       return float(desired)
     frame = 0.05 if dt is None or float(dt) <= 1e-6 else float(dt)
-    target = commitment(v_lead, a_lead, hint, a_move)
+    target = 0.0 if (departing and float(a_lead) > -A_STOP_MIN_MS2) else commitment(v_lead, a_lead, hint, a_move)
     tau = W_RISE_TAU_S if target > self.w else W_FALL_TAU_S
     self.w += min(1.0, frame / tau) * (target - self.w)
     if target <= 0.0 and self.w < W_EPS:
@@ -247,10 +248,11 @@ class StopGap:
       self.last_stop_m = math.nan
       self.last_stop_a = 0.0
 
-    # Launch from a close stop.
+    # Launch from a close stop (also arm immediately when a confirmed lead is departing
+    # from a close stop right after co-op release, so standstill aligns to 3 m, not 6 m).
     g = max(0.0, float(gap))
-    if (not self.launch_armed and self.w >= STOP_OWN_W and float(v_ego) < LAUNCH_ARM_V_EGO_MS
-        and g < float(stop_distance_m) + 1.0):
+    if (not self.launch_armed and (self.w >= STOP_OWN_W or departing)
+        and float(v_ego) < LAUNCH_ARM_V_EGO_MS and g < float(stop_distance_m) + 1.0):
       self.launch_armed = True
     if self.launch_armed:
       lw = 1.0 - _smooth01((float(v_lead) - LAUNCH_V_LO_MS) / (LAUNCH_V_HI_MS - LAUNCH_V_LO_MS))
@@ -266,3 +268,243 @@ class StopGap:
     else:
       self.launch_w = 0.0
     return out
+
+
+# ---------------------------------------------------------------------------
+# Launch time gap (Justin, Dec 18 2026): from a stop behind a lead, leave with
+# the lead after a short settle pause, then let the follow gap grow as a time
+# gap, scaled by the Follow Distance setpoint, until it is the full
+# t_follow gap at the speed limit.
+#
+# Why: the follow law compresses a positive command toward TRICKLE_A
+# (0.12 m/s^2) while a lead pulls away near or beyond the setpoint ("do not
+# chase"). From a stop the standstill setpoint is 6 m, so a lead leaving at
+# 6 m is already at the setpoint and the car trickles away, letting the gap
+# open to 60-100 m before catching up. The stop-gap launch only helps when
+# the car settled close (~3 m) on Follow Distance 7, where the large setpoint
+# keeps the gap well inside it.
+#
+#   arm       ego stopped (< LAUNCH_ARM_V_EGO_MS) behind a standing lead
+#   confirm   lead moving off for LAUNCH_SETTLE_S (0.5 s): a creep / settle
+#             that stops again inside that time never launches. Until then
+#             the command in force stands (no early launch).
+#   launch    the law evaluated on its launch setpoint
+#               d_launch = standstill + t_follow * p * v_ref
+#               p = smooth01(v_ego / v_limit)   (0 at a stop, 1 at the limit)
+#               v_ref = max(v_ego, v_lead)
+#             and blended in: out = (1 - lw) * out + lw * max(out, a_launch)
+#             lw = on-path * (1 - stop commitment) * fade(v_ego -> limit).
+#             Only ever raises a non-braking command.
+#   brake     a braking command (out < 0), a lead braking (<= -0.3 m/s^2) or
+#             ego closing on the lead drops the launch at once.
+#   end       p reaches 1 (ego at the speed limit), or ego stops again.
+# ---------------------------------------------------------------------------
+
+LAUNCH_SETTLE_S = 0.18  # was 0.5 s: confirm the lead is moving off sooner so the launch is not late
+# Lead moving off: filtered lead speed above this.
+LAUNCH_LEAD_MOVE_MS = 0.3
+# Standing lead (arm).
+LAUNCH_LEAD_STAND_MS = 0.3
+# Ego stopped again after moving: launch ends.
+LAUNCH_EGO_RESTOP_MS = 0.15
+# Lead braking / ego closing: launch weight off.
+LAUNCH_LEAD_BRAKE_MS2 = -0.3
+LAUNCH_CLOSING_MS = 0.3
+# Launch weight fades out as ego approaches the speed limit.
+LAUNCH_FADE_LO = 0.85
+LAUNCH_W_TAU_S = 0.3
+# Launch command: a lead-speed copy plus a gap-to-launch-setpoint spring, so the
+# car follows the lead's launch and settles on the growing launch setpoint
+# instead of trickling (a 10 m slack gives ~0.2 m/s^2 in the follow law).
+LAUNCH_CLOSE_V_K = 0.15       # 1/s: extra closing speed per meter of slack
+LAUNCH_CLOSE_V_MAX_MS = 0.8   # ... capped
+LAUNCH_K_V = 0.5    # 1/s
+LAUNCH_GAP_OPEN_SPEED_FRAC = 1.0  # unified time-gap follow: no 0.875x speed handicap
+LAUNCH_A_LEAD_MAX_MS2 = 1.6
+# Smallest standstill part of the launch setpoint (never closer than this).
+LAUNCH_STANDSTILL_MIN_M = STOP_GAP_SETTLE_M
+# No speed limit / MAX known: grow to the full time gap by ~30 mph.
+LAUNCH_FALLBACK_LIMIT_MS = 13.4
+# A mild ease (speed matching above the setpoint) may be lifted by the launch.
+LAUNCH_EASE_MIN_MS2 = -0.3
+
+
+def launch_progress(v_ego: float, v_limit: float | None) -> float:
+  """0 at a stop, 1 at (or above) the speed limit / MAX."""
+  if v_limit is None or not math.isfinite(float(v_limit)) or float(v_limit) <= 1.0:
+    v_limit = LAUNCH_FALLBACK_LIMIT_MS
+  return min(1.0, max(0.0, float(v_ego)) / float(v_limit))
+
+
+def launch_gap_set_m(v_ego: float, v_lead: float, t_follow: float, standstill_m: float,
+                    progress: float) -> float:
+  """Launch setpoint: the standstill distance plus a time gap that grows with speed."""
+  v_ref = max(0.0, float(v_ego))
+  return float(standstill_m) + float(t_follow) * float(progress) * v_ref
+
+
+class LaunchGap:
+  """Stop-and-go launch state: arm at a stop, confirm the lead is leaving, run until the limit."""
+
+  def __init__(self) -> None:
+    self.reset()
+
+  def reset(self) -> None:
+    self.armed = False
+    self.confirm_s = 0.0
+    self.active = False
+    self.moved = False
+    self.w = 0.0
+    self.progress = 1.0
+    self.standstill_m = 0.0
+    self.t_follow = 1.45
+
+  def update(self, *, dt: float, enabled: bool, gap: float, v_ego: float, v_lead: float,
+             a_lead: float, stop_w: float, stop_distance_m: float, v_limit: float | None,
+             on_path: float = 1.0, t_follow: float = 1.45) -> float:
+    """Advance the state; returns the launch weight (0 = no launch)."""
+    if not enabled:
+      self.reset()
+      return 0.0
+    frame = 0.05 if dt is None or float(dt) <= 1e-6 else float(dt)
+    self.t_follow = float(t_follow)
+    v_e = max(0.0, float(v_ego))
+    v_l = max(0.0, float(v_lead))
+    g = max(0.0, float(gap))
+    if not self.armed and not self.active:
+      if v_e < LAUNCH_ARM_V_EGO_MS and v_l < LAUNCH_LEAD_STAND_MS:
+        self.armed = True
+        self.confirm_s = 0.0
+        # Standstill part: where we actually stand, between the settle and stock distance.
+        self.standstill_m = min(float(stop_distance_m), max(LAUNCH_STANDSTILL_MIN_M, g))
+    if self.armed and not self.active:
+      if v_l > LAUNCH_LEAD_MOVE_MS:
+        self.confirm_s += frame
+        if self.confirm_s + 1e-9 >= LAUNCH_SETTLE_S:
+          self.active = True
+          self.armed = False
+          self.moved = False
+      elif v_l < LAUNCH_LEAD_STAND_MS:
+        self.confirm_s = 0.0
+    target = 0.0
+    if self.active:
+      if v_e > LAUNCH_ARM_V_EGO_MS:
+        self.moved = True
+      p = launch_progress(v_e, v_limit)
+      self.progress = p
+      if (self.moved and v_e < LAUNCH_EGO_RESTOP_MS) or p >= 1.0 - 1e-6:
+        self.active = False
+      else:
+        brake_off = 1.0 - _smooth01((LAUNCH_LEAD_BRAKE_MS2 - float(a_lead)) / 0.3)
+        # Ego faster than the lead only drops the launch once the gap is
+        # inside the normal follow setpoint; outside it the launch keeps
+        # closing gently onto the growing launch setpoint.
+        gs_full = float(self.t_follow) * v_l + float(stop_distance_m)
+        inside = _smooth01((gs_full - g) / 2.0)
+        close_off = 1.0 - _smooth01(((v_e - v_l) - LAUNCH_CLOSING_MS) / 0.5) * inside
+        fade = 1.0 - _smooth01((p - LAUNCH_FADE_LO) / (1.0 - LAUNCH_FADE_LO))
+        target = (min(1.0, max(0.0, float(on_path))) * (1.0 - min(1.0, max(0.0, float(stop_w))))
+                  * brake_off * close_off * fade)
+    self.w += min(1.0, frame / LAUNCH_W_TAU_S) * (target - self.w)
+    if target <= 0.0 and self.w < W_EPS:
+      self.w = 0.0
+    return self.w
+
+  def holding(self) -> bool:
+    """Armed, lead has started to move, but the settle pause is not over yet."""
+    return self.armed and not self.active and self.confirm_s > 0.0
+
+
+def launch_accel(gap: float, v_ego: float, v_lead: float, a_lead: float, gap_set_launch: float) -> float:
+  """Accel that follows the lead's launch and settles on the launch setpoint."""
+  a_l = min(max(float(a_lead), 0.0), LAUNCH_A_LEAD_MAX_MS2)
+  # Closing the slack onto the launch setpoint at a bounded extra speed, so
+  # ego never runs well past the lead's speed and overshoots the setpoint.
+  slack = max(0.0, float(gap) - float(gap_set_launch))
+  v_close_des = min(LAUNCH_CLOSE_V_MAX_MS, LAUNCH_CLOSE_V_K * slack)
+  v_target = float(v_lead) + v_close_des
+  # Below the follow setpoint, aim for ~0.875x the lead speed so a smooth gap
+  # opens right away instead of the car lagging behind the lead.
+  if float(gap) < float(gap_set_launch) and float(v_lead) > 0.5:
+    if float(v_ego) <= LAUNCH_GAP_OPEN_SPEED_FRAC * float(v_lead):
+      v_target = min(v_target, LAUNCH_GAP_OPEN_SPEED_FRAC * float(v_lead))
+  return a_l + LAUNCH_K_V * (v_target - float(v_ego))
+
+# ---------------------------------------------------------------------------
+# Shared lead-departure detector (used by both coop_braking and unified_lead).
+# Releases smoothly once a confirmed lead is moving off and the gap is growing,
+# avoiding stacked stop holds while rejecting stationary radar jitter.
+# ---------------------------------------------------------------------------
+DEPART_V_MIN_MS = 0.10        # filtered lead speed for confirmed-lead creep (> 0.084 m/s stationary jitter)
+DEPART_GAP_GROW_M = 0.15      # gap growth since standstill anchor (> 0.125 m stationary span)
+DEPART_CONFIRM_S = 0.15       # sustain dwell for confirmed low-speed departure (3x 20Hz / 15x 100Hz frames)
+DEPART_FAST_V_MS = 0.50       # fast lead moving-off threshold
+DEPART_FAST_S = 0.20          # sustain dwell for fast moving-off lead
+DEPART_GAP_OPEN_M = 0.50      # unconditional gap-opening release threshold
+DEPART_MODEL_PROB_MIN = 0.70  # strong camera confirmation floor for low-speed creep release
+DEPART_V_TAU_S = 0.10         # low-pass filter on v_lead to reject radar velocity jitter
+
+
+class LeadDepartureTracker:
+  """Single shared lead-departure state for coop braking and the unified planner."""
+
+  def __init__(self) -> None:
+    self.reset()
+
+  def reset(self) -> None:
+    self.v_f: float | None = None
+    self.d_anchor: float | None = None
+    self.confirm_s = 0.0
+    self.fast_s = 0.0
+    self.departing = False
+
+  def anchor(self, d_rel: float | None) -> None:
+    self.d_anchor = None if d_rel is None else max(0.0, float(d_rel))
+    self.confirm_s = 0.0
+    self.fast_s = 0.0
+    self.departing = False
+
+  def update(self, *, dt: float, present: bool, v_lead: float, d_rel: float | None,
+             model_prob: float = 1.0, v_ego: float = 0.0) -> bool:
+    if not present:
+      self.reset()
+      return False
+    frame = max(0.0, min(0.25, float(dt)))
+    v_l = float(v_lead or 0.0)
+    d = None if d_rel is None else max(0.0, float(d_rel))
+    if self.v_f is None or frame <= 0.0:
+      self.v_f = v_l
+    else:
+      alpha = min(1.0, frame / (DEPART_V_TAU_S + frame))
+      self.v_f += alpha * (v_l - self.v_f)
+    if d is not None:
+      if self.d_anchor is None:
+        self.d_anchor = d
+      elif self.v_f < 0.10 and float(v_ego) < 0.30 and d < self.d_anchor:
+        # Lead settled slightly closer while stopped: track downward only.
+        self.d_anchor = d
+
+    gap_growth = (d - self.d_anchor) if (d is not None and self.d_anchor is not None) else 0.0
+
+    # Path 1: camera-confirmed lead actively pulling away (v_lead > v_ego) with measurable gap growth.
+    if (float(model_prob) >= DEPART_MODEL_PROB_MIN
+        and v_l > float(v_ego)
+        and self.v_f >= DEPART_V_MIN_MS
+        and gap_growth >= DEPART_GAP_GROW_M):
+      self.confirm_s += frame
+    else:
+      self.confirm_s = 0.0
+
+    # Path 2: lead clearly above moving-off speed.
+    if v_l > DEPART_FAST_V_MS:
+      self.fast_s += frame
+    else:
+      self.fast_s = 0.0
+
+    if (self.confirm_s + 1e-6 >= DEPART_CONFIRM_S
+        or self.fast_s + 1e-6 >= DEPART_FAST_S
+        or gap_growth >= DEPART_GAP_OPEN_M):
+      self.departing = True
+    elif v_l < 0.05 and self.v_f < 0.08 and gap_growth < DEPART_GAP_GROW_M:
+      self.departing = False
+    return self.departing

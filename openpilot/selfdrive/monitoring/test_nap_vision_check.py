@@ -181,7 +181,7 @@ def test_non_sl_flags_still_mitigated():
   }
   frames = int(TEST_TIMESPAN / DT_DMON)
   for name, msg in cases.items():
-    levels, awareness, holding, _dm, _ = _trace([msg] * frames, enabled=True)
+    levels, _awareness, holding, _dm, _ = _trace([msg] * frames, enabled=True)
     _off_levels, _off_aw, _, _, _ = _trace([msg] * frames, enabled=False)
     assert max(_off_levels) == 3, name  # stock would escalate
     assert max(levels) < 2, name

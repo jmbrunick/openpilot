@@ -82,7 +82,9 @@ def test_amber_mask_is_between_yellow_and_red():
 def test_verdict_needs_consecutive_frames(color, code):
   cv = CameraVerifier()
   fn, _ = frames(color, d=50.0)
-  outs = [cv.step(0.2 * k, 7, straight_path(), CALIB, fn) for k in range(CONFIRM_FRAMES[color])]
+  # Alternating passes: lights scan on even frames (0, 2, 4, ...), confirming on frame 2*(n-1).
+  n_steps = 2 * CONFIRM_FRAMES[color] - 1
+  outs = [cv.step(0.2 * k, 7, straight_path(), CALIB, fn) for k in range(n_steps)]
   assert all(o["light"] == 0 for o in outs[:-1])
   assert outs[-1]["light"] == code and outs[-1]["reqId"] == 7 and outs[-1]["active"]
   assert outs[-1]["lightDistM"] > 0.0
@@ -99,7 +101,7 @@ def test_no_request_never_reads_the_camera():
 def test_a_new_request_starts_from_scratch():
   cv = CameraVerifier()
   fn, _ = frames("red")
-  for k in range(3):
+  for k in range(4):
     out = cv.step(0.2 * k, 1, straight_path(), CALIB, fn)
   assert out["light"] == 3 and out["redSeen"]
   out = cv.step(1.0, 2, straight_path(), CALIB, fn)
@@ -110,10 +112,33 @@ def test_green_seen_is_sticky_for_the_request():
   cv = CameraVerifier()
   g, _ = frames("green")
   n, _ = frames(None)
-  for k in range(2):
+  for k in range(3):
     cv.step(0.2 * k, 3, straight_path(), CALIB, g)
-  out = cv.step(0.6, 3, straight_path(), CALIB, n)
+  # Next light scan is on frame 4 (step index 4); step 3 is a stop-sign pass.
+  cv.step(0.6, 3, straight_path(), CALIB, n)
+  out = cv.step(0.8, 3, straight_path(), CALIB, n)
   assert out["greenSeen"] and out["light"] == 0
+
+
+def test_verifier_alternates_light_and_stopsign_passes(monkeypatch):
+  from openpilot.selfdrive.nap_stopverify import verify as V
+  calls = []
+  orig_light = V.L.scan
+  orig_sign = V.SS.find_stop_signs
+  monkeypatch.setattr(V.L, "scan", lambda *a, **k: (calls.append("light"), orig_light(*a, **k))[1])
+  monkeypatch.setattr(V.SS, "find_stop_signs", lambda *a, **k: (calls.append("sign"), orig_sign(*a, **k))[1])
+  cv = CameraVerifier()
+  fn, _ = frames("red", d=50.0)
+  outs = [cv.step(0.2 * k, 11, straight_path(), CALIB, fn) for k in range(4)]
+  assert calls == ["light", "sign", "light", "sign"]
+  # Confirmed red light from frame 2 stays reported on odd frame 3 (no flicker to 0).
+  assert outs[2]["light"] == 3 and outs[3]["light"] == 3 and outs[3]["lightDistM"] > 0.0
+
+
+def test_tightened_light_region_boxes_skip_near_off_frame():
+  cam, view = PR.camera_for_width(W), PR.view_from_calib(0.0, 0.0, 0.0)
+  boxes = L.region_boxes(straight_path(), cam, view, L.LATERAL_MAX_M)
+  assert boxes and min(b[0] for b in boxes) >= L.ROI_MIN_DIST_M
 
 
 def test_no_path_or_no_frame_is_reported_not_guessed():

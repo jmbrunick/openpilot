@@ -81,27 +81,52 @@ def parse_manual(raw, metric: bool | None = None) -> dict | None:
       return None
     if not speed_units.valid_unit(kph, True):
       return None
-    return {"mph": speed_units.kph_to_mph_int(kph), "kph": kph, "unit": "kph", "seq": seq}
-  if metric is True:
-    return None
+    out: dict = {"mph": speed_units.kph_to_mph_int(kph), "kph": kph, "unit": "kph", "seq": seq}
+  else:
+    if metric is True:
+      return None
+    try:
+      mph = int(d["mph"])
+    except Exception:
+      return None
+    if not (5 <= mph <= 85) or mph % 5:
+      return None
+    out = {"mph": mph, "seq": seq}
+  if d.get("forward_only"):
+    out["forward_only"] = True
   try:
-    mph = int(d["mph"])
-  except Exception:
-    return None
-  if not (5 <= mph <= 85) or mph % 5:
-    return None
-  return {"mph": mph, "seq": seq}
+    if (d.get("way_id") is not None and int(d["way_id"]) > 0
+        and d.get("lat") is not None and d.get("lon") is not None and d.get("heading") is not None):
+      out["way_id"] = int(d["way_id"])
+      out["lat"] = float(d["lat"])
+      out["lon"] = float(d["lon"])
+      out["heading"] = float(d["heading"])
+  except (TypeError, ValueError):
+    pass
+  return out
 
 
 def manual_confirmed(raw, way_id: int | None, lat: float | None, lon: float | None,
                      bearing: float | None, metric: bool | None = None) -> dict | None:
-  """NAPSpeedSignConfirmed-style payload for SpeedOverrides.consume: the way and
-  heading the car is on now, starting at the car (sign point = car point)."""
+  """NAPSpeedSignConfirmed-style payload for SpeedOverrides.consume.
+
+  Uses the embedded anchor (way_id, lat, lon, heading) when present (e.g. a
+  stalk override anchored at the first stalk bump), else the car's current
+  position (LIMIT-plate popup)."""
   m = parse_manual(raw, metric)
-  if m is None or not way_id or lat is None or lon is None or bearing is None:
+  if m is None:
     return None
-  out = {"mph": m["mph"], "seq": m["seq"], "way_id": int(way_id), "heading": float(bearing),
-          "lat": float(lat), "lon": float(lon), "sign_lat": float(lat), "sign_lon": float(lon), "manual": True}
+  use_way = m.get("way_id", way_id)
+  use_lat = m.get("lat", lat)
+  use_lon = m.get("lon", lon)
+  use_hdg = m.get("heading", bearing)
+  if not use_way or use_lat is None or use_lon is None or use_hdg is None:
+    return None
+  out = {"mph": m["mph"], "seq": m["seq"], "way_id": int(use_way), "heading": float(use_hdg),
+          "lat": float(use_lat), "lon": float(use_lon), "sign_lat": float(use_lat), "sign_lon": float(use_lon),
+          "manual": True}
+  if m.get("forward_only"):
+    out["forward_only"] = True
   return speed_units.stamp_record(out, m)
 
 
@@ -111,9 +136,22 @@ def step_mph(mph: int, up: bool, metric: bool = False) -> int:
   return speed_units.step_unit(mph, up, metric)
 
 
-def request_manual(mph: int, seq: float, params=None, metric: bool = False) -> bool:
+def request_manual(mph: int, seq: float, params=None, metric: bool = False,
+                   anchor: dict | None = None, forward_only: bool = False) -> bool:
   """mph is in display units: mph, or km/h when metric."""
-  payload = {**speed_units.make_request_fields(mph, metric), "seq": float(seq)}
+  payload: dict = {**speed_units.make_request_fields(mph, metric), "seq": float(seq)}
+  if forward_only:
+    payload["forward_only"] = True
+  if isinstance(anchor, dict):
+    try:
+      w = int(anchor.get("way_id") or 0)
+      if w > 0 and anchor.get("lat") is not None and anchor.get("lon") is not None and anchor.get("heading") is not None:
+        payload["way_id"] = w
+        payload["lat"] = float(anchor["lat"])
+        payload["lon"] = float(anchor["lon"])
+        payload["heading"] = float(anchor["heading"])
+    except (TypeError, ValueError):
+      pass
   if parse_manual(payload) is None:
     return False
   try:

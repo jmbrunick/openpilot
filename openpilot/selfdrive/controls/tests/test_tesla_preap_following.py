@@ -512,7 +512,7 @@ def test_nap_follow_setting_map_and_physical_gaps_are_strictly_monotonic():
 
 
 def test_nap_follow_settings_control_monotonic_maneuver_gaps():
-  # Physical t_follow * v + stop_distance. The unified law deliberately closes
+  # Physical t_follow * v + 3 m standstill buffer. The unified law deliberately closes
   # a 100 m same-speed gap without a catch-up lunge (MAX is a hard ceiling), so
   # it needs ~240 s to settle; it must still land on every Follow setting.
   steady_gaps = [
@@ -524,7 +524,7 @@ def test_nap_follow_settings_control_monotonic_maneuver_gaps():
     for nap_follow_dist in NAP_FOLLOW_SETTINGS
   ]
   expected_gaps = [
-    t_follow * FOLLOW_TEST_SPEED_MPS + STOP_DISTANCE_M
+    t_follow * FOLLOW_TEST_SPEED_MPS + 3.0
     for t_follow in NAP_FOLLOW_TIMES_S
   ]
 
@@ -548,9 +548,10 @@ def test_max_follow_setting_recovers_from_a_close_lead_without_closing_first():
   valid, output = maneuver.evaluate()
   assert valid
   assert np.min(output[:, 6]) >= 19.5
-  # Unified opens the gap and trickles back toward Follow 7 (53.5 m) with no
+  # Unified opens the gap and trickles back toward Follow 7 (50.5 m) with no
   # closing lunge: never inside the 20 m start, never short of FD, still bounded.
-  assert 53.0 <= output[-1, 6] <= 53.5 + 30.0
+  desired_gap_m = get_T_FOLLOW(nap_follow_dist=7) * FOLLOW_TEST_SPEED_MPS + 3.0
+  assert desired_gap_m - 0.5 <= output[-1, 6] <= desired_gap_m + 30.0
   assert output[-1, 3] == pytest.approx(FOLLOW_TEST_SPEED_MPS, abs=0.5)
 
 

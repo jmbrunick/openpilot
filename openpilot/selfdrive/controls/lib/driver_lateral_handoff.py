@@ -646,6 +646,14 @@ class DriverLateralHandoff:
   def reset(self):
     self._reset()
 
+  def force_yield(self) -> None:
+    """Blend past-the-cap escape: yield now so the EPS releases."""
+    if self.enabled:
+      self._enter_yield()
+
+  def output(self) -> HandoffOutput:
+    return HandoffOutput(self.authority, self.ui_paused, self._yielded, self._blending, False)
+
   def driver_resume_request(self) -> None:
     """In-session stalk pull: force the take-back taper. No chime.
 

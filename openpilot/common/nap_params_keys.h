@@ -74,6 +74,11 @@
     // Pedal mode: 2 s engage-stalk hold latches radar dRel (long may be paused).
     {"EVGapLock", {PERSISTENT, BOOL, "1"}},
     {"EVGapLockAuthority", {PERSISTENT, BOOL, "1"}},
+    // Settings → EV → Speed & Following → Co-op Braking. Default On.
+    // Pedal mode: a brake press while openpilot is already slowing (last 1.5 s)
+    // pauses longitudinal and keeps the set speed; lifting off resumes it.
+    // Off = brake drops longitudinal until a stalk SET, as before.
+    {"EVCoopBraking", {PERSISTENT, BOOL, "1"}},
     // Gap lock stalk bump (gap_lock_bump.py). Not preferences.
     // Active: planner writes on lock on/off; card reads once per stalk gesture.
     // Bump: card writes seq*10+code per tip (1 closer, 2 farther, 3 full press).
@@ -118,6 +123,9 @@
     // Shadow digit reader (nap/speed_sign_digit): CRNN reads the top YOLO hit and logs digit_mph / digit_agree.
     // Default OFF. Log-only: never changes the plate, prompt or confirm. Weights /data/media/0/nap/digit_crnn.onnx.
     {"EVSignDigitReader", {PERSISTENT, BOOL, "0"}},
+    // Missed-sign crop logger (speedsignd/missed_log.py). Default OFF, same as EVSignDigitReader:
+    // no JPEG and no JSONL until this is 1. Ring-capped under /data/media/0/nap/missed_signs/.
+    {"NAPSignMissedLog", {PERSISTENT, BOOL, "0"}},
     // Tesla Pre-AP map limit (CAN 0x238 mux 3 / 0x2F8) into liveMapDataNAP + review flags. Default off.
     {"EVTeslaLimitEnable", {PERSISTENT, BOOL, "0"}},
     // Tesla Map Limit First. Default ON. The Tesla base map limit (0x238 mux 3, held 3 s at conf >= 90)
@@ -148,6 +156,9 @@
     // Manual: LIMIT-plate long-press popup -> mapd (confirmed row from the car's spot, both directions, never behind).
     {"EVSpeedLimitPreferOsm", {PERSISTENT, BOOL, "0"}},
     {"EVSpeedLimitOsmFallback", {PERSISTENT, BOOL, "1"}},
+    // Max Speed Updates Map Limit: On = a stalk MAX change is the cruise target now (Cap too) and,
+    // after MAX is unchanged for 10 s, is saved as this road's manual map limit. Default On (alpha test).
+    {"EVMaxSpeedUpdatesMap", {PERSISTENT, BOOL, "1"}},
     {"NAPSpeedLimitManual", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},
     {"NAPSpeedSignClearOverride", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},  // remove the Yes override where the car is now
     {"NAPSpeedSignAnswer", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},  // v2.3 HUD Yes/No -> speedsignd plate
@@ -162,6 +173,9 @@
     // handsOnLevel >= 1; blend after ~80 ms hands-off. Hard brake during
     // yield fully cancels. Settings can turn Off.
     {"EVDriverLatHandoff", {PERSISTENT, BOOL, "1"}},
+    // Settings -> EV -> Steering -> Handoff Style. 0 = Release (push to take,
+    // release to give back), 1 = Blend (torque blend + mirrored return). Default Blend.
+    {"EVLatHandoffMode", {PERSISTENT, INT, "1"}},
     // Low-visibility lateral back-off. Default On. When lane/road-edge
     // confidence collapses with a wide path, or road-camera exposure
     // collapses (sooner if the sun is low and ahead), lateral eases
@@ -258,6 +272,19 @@
     // Reset to Defaults also clear. When on, hardwared keeps started=false
     // after the Pre-AP stock-CC handoff reports ready (or a short timeout).
     {"NAPForceOffroad", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL, "0"}},
+    // Tesla MCU2 Fleet API navigation bridge (selfdrive/ev/tesla_nav). Default Off until configured.
+    {"EVTeslaNavEnabled", {PERSISTENT, BOOL, "0"}},
+    // Pre-turn and highway-exit longitudinal speed ceiling from navInstruction (selfdrive/ev/tesla_nav/turn_speed.py).
+    {"EVNavTurnSlowEnabled", {PERSISTENT, BOOL, "1"}},
+    // Tesla Nav Sync onboarding: set once the first-run "Set up Tesla Nav Sync?" prompt is answered
+    // (or the toggle is used), so the prompt never nags on later boots.
+    {"EVTeslaNavSetupPrompted", {PERSISTENT, BOOL, "0"}},
+    // Automatic zero-setup driver profile recognition (selfdrive/ev/driver_profiles).
+    {"EVDriverProfilesEnabled", {PERSISTENT, BOOL, "1"}},
+    // Per-driver Release Mode runtime state (driver_profiles/release_sync.py): "1" while the active
+    // driver uses the ev-release feature set, plus the comma-separated alpha-only keys to hide in Settings -> EV.
+    {"EVActiveDriverReleaseMode", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
+    {"EVDriverProfileHiddenToggles", {CLEAR_ON_MANAGER_START, STRING, ""}},
     // card → hardwared: stock CC is ENABLED (or handoff gave up). Do not
     // CLEAR_ON_OFFROAD — going offroad is the point. Default off.
     {"NAPForceOffroadHandoffReady", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL, "0"}},

@@ -61,6 +61,12 @@ from openpilot.selfdrive.controls.lib.lead_approach import (
 )
 from openpilot.selfdrive.controls.lib.follow_distance import FollowDistanceBlend, NAP_FOLLOW_DISTANCE_RANGE
 from openpilot.selfdrive.controls.lib.stop_gap import stop_gap_param_enabled
+from openpilot.selfdrive.controls.lib.preap_driver_brake import driver_braking
+from openpilot.selfdrive.controls.lib.radar_launch_filter import (
+  UnconfirmedRadarLaunchFilter,
+  camera_visibility_from_sm,
+  vision_lead_near_radar,
+)
 from openpilot.selfdrive.nap.curve_speed.scale import refresh as refresh_curve_speed_scale
 from openpilot.selfdrive.nap.turn_model.early_slow import (
   TurnEarlySlow, TurnInputs, turn_param_enabled, format_log_line as turn_slow_log_line,
@@ -87,6 +93,9 @@ from openpilot.selfdrive.controls.lib.hill_climb import (
 )
 from openpilot.selfdrive.controls.lib.hypermile import (
   effective_nap_follow_dist, read_hypermile_params,
+)
+from openpilot.selfdrive.ev.tesla_nav.turn_speed import (
+  NavTurnSpeedController, nav_turn_slow_enabled,
 )
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
@@ -252,6 +261,7 @@ class LongitudinalPlanner:
     # Continuous lead follow: the one longitudinal controller for a lead on Pre-AP.
     self.unified_a_target = 0.0
     self._unified = UnifiedLeadController()
+    self._radar_launch_filter = UnconfirmedRadarLaunchFilter()
     self._approach_trim = ApproachAccelTrim(dt)
     self.approach_trim_a = 0.0
     self._gap_lock = GapLockLatch()
@@ -275,6 +285,8 @@ class LongitudinalPlanner:
     self._turn_slow = TurnEarlySlow()  # EVTurnModelEarlySlow (nap/turn_model/early_slow.py)
     self._turn_slow_on = turn_param_enabled(self._params) if self._is_preap else False
     self._turn_slow_last_log = -1e9
+    self._nav_turn_speed = NavTurnSpeedController()  # EVNavTurnSlowEnabled (ev/tesla_nav/turn_speed.py)
+    self._nav_turn_slow_on = nav_turn_slow_enabled(self._params)
     self._model_blend_faulted = False
     self._model_blend_last_log = -1e9
     self._model_blend_clock = 0.0
@@ -363,6 +375,7 @@ class LongitudinalPlanner:
       self._cf_mode = read_curve_follow_mode(self._params)
       refresh_curve_speed_scale(self._params)  # EVCurveSpeedScale (nap/curve_speed/scale.py)
       self._turn_slow_on = turn_param_enabled(self._params)
+      self._nav_turn_slow_on = nav_turn_slow_enabled(self._params)
       self._sc_mode = read_sight_cap_mode(self._params)
       self._gap_lock_enabled = gap_lock_param_enabled(self._params)
       self._gap_auth_enabled = authority_param_enabled(self._params)
@@ -418,7 +431,7 @@ class LongitudinalPlanner:
       self._lead_close_hold_age = 0.0
       self._lead_y_rel = None
       self._corner_curvature = 0.0
-      self._unified.reset()
+      self._unified.reset(keep_departure=True)
       self._unified_lead_id = None
       self._unified_following = False
       self._curve_preview.reset()
@@ -484,6 +497,13 @@ class LongitudinalPlanner:
         rb_steer = 0.0
       if self._rb_exit_hold.update(rb_hint is not None and rb_hint.on_roundabout, rb_hint is not None, rb_steer, self.dt):
         v_cruise, v_hud_ms, a_rb_plan = max(v_cruise, v_ego), max(v_hud_ms, v_ego), max(a_rb_plan, 0.0)
+    if (not force_slow_decel) and (not reset_state) and self._nav_turn_slow_on:
+      nav_v_cap = self._nav_turn_speed.update_from_sm(sm, v_ego, v_cruise, self.dt)
+      if nav_v_cap is not None:
+        v_cruise = min(v_cruise, nav_v_cap)
+        v_hud_ms = min(v_hud_ms, nav_v_cap)
+    else:
+      self._nav_turn_speed.reset()
     self._unified_v_cap_ms = float(v_hud_ms)
 
     self.active_nap_follow_dist = effective_nap_follow_dist(self._is_preap, self.nap_follow_dist)
@@ -1158,6 +1178,30 @@ class LongitudinalPlanner:
       lead.dRel, lead.modelProb, lead.radar, active=False,
     )
     held = self._lead_close_hold_d is not None and self._lead_close_hold_v is not None
+    # After brake release from a stop in clear camera visibility, ignore an
+    # unconfirmed radar-only stationary return so the car launches cleanly
+    # instead of creeping at 1-2 mph. In poor visibility or behind a vision-
+    # confirmed stopped vehicle, keep trusting radar and hold.
+    try:
+      _brk = driver_braking(sm["carState"])
+    except Exception:
+      _brk = False
+    _vis_clear = camera_visibility_from_sm(sm)
+    _vis_match = live and vision_lead_near_radar(sm, float(lead.dRel))
+    if self._radar_launch_filter.should_ignore(
+      dt=self.dt,
+      brake_pressed=_brk,
+      v_ego=v_ego,
+      lead_present=live,
+      radar=bool(getattr(lead, "radar", False)) if live else False,
+      v_lead=float(lead.vLead) if live else 0.0,
+      d_rel=float(lead.dRel) if live else 0.0,
+      model_prob=float(getattr(lead, "modelProb", 0.0)) if live else 0.0,
+      visibility_clear=_vis_clear,
+      vision_matches_dist=_vis_match,
+    ):
+      live = False
+      held = False
     if live:
       gap = float(lead.dRel)
       v_lead = float(lead.vLead)
@@ -1327,7 +1371,7 @@ class LongitudinalPlanner:
     # (grade, pedal map) while approaching a lead. Bounded, slewed, <= 0.
     try:
       cs = sm["carState"]
-      trim_on = long_on and not bool(cs.gasPressed) and not bool(cs.brakePressed) and not auth.holding
+      trim_on = long_on and not bool(cs.gasPressed) and not driver_braking(cs) and not auth.holding
       self.approach_trim_a = float(self._approach_trim.update(
         a_ego=float(cs.aEgo), a_cmd=command, v_ego=v_ego, v_lead=v_lead,
         gap=gap, long_on=trim_on, a_floor=float(self.prev_accel_clip[0]),

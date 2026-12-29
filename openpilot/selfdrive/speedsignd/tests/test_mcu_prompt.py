@@ -408,3 +408,34 @@ def test_yes_with_road_has_no_note(monkeypatch, tmp_path):
   monkeypatch.setattr("openpilot.selfdrive.mapd.speed_overrides.request_override", lambda *a, **k: True)
   assert M.answer_prompt(6, True, params=p)
   assert M.read_note(p) is None
+
+
+def test_stale_pending_falls_back_to_prompt_location(tmp_path, monkeypatch):
+  """When pending.json is stale/mismatched, on_confirm_accuracy falls back to the prompt's
+  own read-time location (way_id, heading, lat, lon) instead of saving a chainless row."""
+  p = _bind(monkeypatch, tmp_path)
+  view = _view(seq=9, mph=50, way=777, heading=90.0, proposed_lat=45.315, proposed_lon=-95.605)
+  assert M.sync_hud_prompt(view, p) is False
+  pending = M.read_pending(p)
+  assert abs(pending["lat"] - 45.315) < 1e-6 and abs(pending["lon"] - (-95.605)) < 1e-6
+
+  sent = []
+  monkeypatch.setattr("openpilot.selfdrive.speedsignd.two_stage.record_answer",
+                      lambda mph, yes, seq=None, **kw: {
+                        "stale_pending": True, "lat": 99.0, "lon": 99.0, "bearing": 180.0,
+                        "sign_lat": 99.0, "sign_lon": 99.0, "sign_range_m": 25.0,
+                      })
+  monkeypatch.setattr("openpilot.selfdrive.speedsignd.confirm.write_answer", lambda *a, **k: True)
+  monkeypatch.setattr("openpilot.selfdrive.mapd.speed_overrides.request_override",
+                      lambda mph, rec, seq, params=None, way_id=None, heading=None:
+                      sent.append((mph, rec, way_id, heading)) or True)
+
+  assert M.answer_prompt(9, True, params=p)
+  assert len(sent) == 1
+  mph, rec, way_id, heading = sent[0]
+  assert mph == 50 and way_id == 777 and heading == 90.0
+  # Stale pending.json coordinates (99.0) were discarded and replaced by the prompt's read-time location
+  assert abs(rec["lat"] - 45.315) < 1e-6
+  assert abs(rec["lon"] - (-95.605)) < 1e-6
+  assert abs(rec["bearing"] - 90.0) < 1e-6
+  assert rec["sign_lat"] is None and rec["sign_lon"] is None

@@ -215,12 +215,21 @@ def _open(cur) -> bool:
 def _fields(d: dict) -> dict:
   heading = d.get("heading")
   way = d.get("way_id")
-  return {
+  out: dict = {
     "id": int(d["id"]),
     "mph": int(d["mph"]),
     "way_id": 0 if way is None else int(way),
     "heading": 0.0 if heading is None else float(heading),
   }
+  lat, lon = d.get("lat"), d.get("lon")
+  if lat is not None and lon is not None:
+    try:
+      fl, fn = float(lat), float(lon)
+      if abs(fl) > 1e-6 or abs(fn) > 1e-6:
+        out["lat"], out["lon"] = fl, fn
+    except (TypeError, ValueError):
+      pass
+  return out
 
 
 def _same(cur: dict, showing: dict) -> bool:
@@ -246,6 +255,8 @@ def prompt_from_view(view) -> dict | None:
     "mph": mph,
     "way_id": getattr(view, "proposed_way_id", 0),
     "heading": getattr(view, "proposed_heading", 0.0),
+    "lat": getattr(view, "proposed_lat", 0.0),
+    "lon": getattr(view, "proposed_lon", 0.0),
   })
 
 
@@ -329,6 +340,19 @@ def on_confirm_accuracy(mph: int, yes, proposal: dict | None = None) -> None:
   if rec is not None and rec.get("stale_pending"):
     rec = dict(rec, lat=None, lon=None, bearing=None,   # never another read's location
                sign_lat=None, sign_lon=None, sign_range_m=None)
+  # If pending.json was stale or missing its location, fall back to the prompt's
+  # own read-time location instead of saving a low-priority chainless row.
+  if rec is None or rec.get("lat") is None or rec.get("lon") is None:
+    p_lat, p_lon = prop.get("lat"), prop.get("lon")
+    if p_lat is not None and p_lon is not None:
+      try:
+        fl, fn = float(p_lat), float(p_lon)
+        if abs(fl) > 1e-6 or abs(fn) > 1e-6:
+          rec = dict(rec or {}, lat=fl, lon=fn)
+          if rec.get("bearing") is None and prop.get("heading") is not None:
+            rec["bearing"] = float(prop["heading"])
+      except (TypeError, ValueError):
+        pass
   applied = False
   if prop.get("seq"):
     # The plate already shows the read; Yes only adds the map override.
@@ -415,11 +439,15 @@ def answer_prompt(prompt_id: int, yes, params=None, snapshot: dict | None = None
     elif owned is None:
       return False
   try:
-    on_confirm_accuracy(int(owned["mph"]), "temp" if kind == "temp" else yes, {
+    prop_out = {
       "seq": int(owned["id"]),
       "way_id": int(owned["way_id"]),
       "heading": float(owned["heading"]),
-    })
+    }
+    if "lat" in owned and "lon" in owned:
+      prop_out["lat"] = float(owned["lat"])
+      prop_out["lon"] = float(owned["lon"])
+    on_confirm_accuracy(int(owned["mph"]), "temp" if kind == "temp" else yes, prop_out)
   except Exception:
     cloudlog.exception("mcu_prompt: confirm failed")
   return True

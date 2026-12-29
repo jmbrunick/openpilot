@@ -373,6 +373,7 @@ def test_reset_preserves_car_hardware_and_calibration(tmp_path, monkeypatch):
   params.put("EVQuietChimesLevel", 3)
   params.put_bool("EVOnePedalLong", False)
   params.put_bool("EVGapLock", False)
+  params.put_bool("EVCoopBraking", False)
   params.put_bool("EVSpeedSignLog", False)
   save_ev_settings_backup(params)
 
@@ -400,6 +401,7 @@ def test_reset_preserves_car_hardware_and_calibration(tmp_path, monkeypatch):
   saved = json.loads(bfile.read_text(encoding="utf-8"))["params"]
   assert saved["EVMapSpeedAccel"] == 5
   assert saved["EVOnePedalLong"] is True
+  assert saved["EVCoopBraking"] in (True, "True")
   assert saved["NAPPedalEnabled"] is True
   assert saved["NAPPedalCalibDone"] is True
   assert abs(saved["NAPPedalCalibZero"] - 3.5) < 1e-6

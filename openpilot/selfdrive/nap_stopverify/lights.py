@@ -35,7 +35,9 @@ AMBER_MAX_ASPECT = 1.5
 AMBER_MIN_CHROMA = 40.0     # mean |V-128| of the colored px (amber's V is lower than red's)
 AMBER_MIN_PEAK = 120
 AMBER_SIZE_RATIO = (0.5, 2.0)
-ROW_MARGIN_PX = 60.0
+ROW_MARGIN_PX = 40.0
+ROI_MIN_DIST_M = 22.0       # nearer 5.5 m heads sit above the narrow camera's top edge
+ROI_HEAD_HALF_H_M = 1.4
 LATERAL_MAX_M = 7.0         # lane + a corner pole (measured: tools/nap/stop_verify_replay.py)
 
 
@@ -86,15 +88,17 @@ class FrameLights:
 
 
 def region_boxes(path: PR.Path, cam: PR.Camera, view, half_m: float):
-  """pathregion.path_region_boxes with a wider lateral half width (corner-pole heads)."""
+  """pathregion.path_region_boxes with a wider lateral half width (corner-pole heads), trimmed to on-frame boxes."""
   out = []
-  d = PR.MIN_DIST_M
+  d = max(PR.MIN_DIST_M, ROI_MIN_DIST_M)
   top = min(PR.MAX_DIST_M, float(path.x[-1]))
   while d <= top:
     y, z = path.at(d)
     got = PR.project(cam, view, (d, y, z - PR.HEAD_HEIGHT_M))
     if got is not None:
-      out.append((d, got[0], got[1], cam.focal * half_m / d, cam.focal * 1.6 / d))
+      hw, vh = cam.focal * half_m / d, cam.focal * ROI_HEAD_HALF_H_M / d
+      if got[1] + vh >= 0.0 and got[1] - vh < cam.height:
+        out.append((d, got[0], got[1], hw, vh))
     d += PR.REGION_STEP_M
   return out
 

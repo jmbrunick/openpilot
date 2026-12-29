@@ -680,3 +680,41 @@ def test_detect_gate_is_not_parked_or_force_offroad():
   assert "modelV2" in text
   assert '["gpsLocationExternal", "gpsLocation", "selfdriveState", "modelV2", "extrinsicsCalibration", "liveMapDataNAP"]' in text
   assert '"carState"' not in text
+  assert "NAPSignMissedLog" in text
+  assert "REPEAT_COOLDOWN_S" in text
+
+
+def test_same_mph_repeat_is_not_published():
+  """speedsignd publishes a burst only when mark_planned_read returns it.
+
+  A second track of the same mph inside 5 s must not open another prompt.
+  A different mph still does.
+  """
+  from openpilot.selfdrive.speedsignd import two_stage as ts
+  from openpilot.selfdrive.speedsignd.confirm import PlateState
+  from openpilot.selfdrive.speedsignd.detect_types import SpeedSign
+
+  def agree(mph):
+    return SpeedSign(mph=mph, conf=0.90, bbox=(0, 0, 40, 40), class_mph=mph, class_conf=0.90,
+                     refine_mph=mph, refine_conf=0.70)
+
+  def track(tid):
+    return ts.Track(tid=tid, box=(1400, 600, 40, 40), score=0.4, first_t=0.0, last_t=0.0, hits=2, planned=True)
+
+  tracker = ts.SignTracker()
+  plate = PlateState()
+
+  def publish(tid, mph, t):
+    released = tracker.mark_planned_read(track(tid), [agree(mph)], 40.0, t=t)
+    if not released:
+      return False
+    top = max(released, key=lambda s: float(s.conf))
+    plate.propose(int(top.mph), float(top.conf), read_id=("read", tid, t), now=t)
+    return True
+
+  assert publish(1, 55, 1.0)
+  assert not publish(2, 55, 3.0)
+  assert publish(3, 35, 3.2)
+  assert plate.plate_mph == 35
+  assert plate.seq == 2
+  assert plate.proposal is not None and plate.proposal.read_id == ("read", 3, 3.2)
