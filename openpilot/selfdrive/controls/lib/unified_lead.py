@@ -82,6 +82,12 @@ from openpilot.selfdrive.controls.lib.stop_gap import (
   StopGap,
 )
 
+# Known still-red light: creep-up limits inside the unified follow command.
+RED_CREEP_A_MAX_MS2 = 0.25
+RED_CREEP_V_MAX_MS = 1.0     # ~2.2 mph
+RED_CLEAR_V_LEAD_MS = 2.5    # lead clearly leaving (~5.6 mph)
+RED_CLEAR_GAP_M = 6.0        # gap opened this far past the standstill anchor
+
 # Single unified standstill buffer (matches STOP_GAP_SETTLE_M = 3.0 m) so
 # d_target = STOP_DISTANCE_M + t_follow * v_lead scales smoothly as one pure
 # time-gap equation from 0 mph all the way to top speed (no regime blend).
@@ -1202,7 +1208,8 @@ class UnifiedLeadController:
            v_lat: float = 0.0, long_on: bool = True,
            a_ceiling: float | None = None,
            stop_gap_on: bool = True, stop_hint: bool = False,
-           lock_owns: bool = False, launch_on: bool = True) -> float:
+           lock_owns: bool = False, launch_on: bool = True,
+           red_still: bool = False) -> float:
     """One planner frame. Returns the slewed road-relative accel, or 0 with no lead.
 
     `a_ceiling` is the path-ahead accel ceiling (curve follow / curve
@@ -1326,6 +1333,17 @@ class UnifiedLeadController:
         pass
       else:
         desired = filtered
+    # Stopped at a light known to be red and still red: a lead that only creeps up in
+    # line is not pulling away. The unified launch (departure + takeoff ease) waits for
+    # green or a clear departure (lead well above creep speed, or the gap opened a lot,
+    # e.g. a right on red). Until then the same follow command may only creep up:
+    # low accel, low speed cap, and never inside the standstill gap.
+    red_creep = False
+    if red_still and float(v_ego) < RED_CREEP_V_MAX_MS * 2.0:
+      anchor = self._depart.d_anchor
+      growth = (float(gap) - float(anchor)) if anchor is not None else 0.0
+      clear = float(v_lead) >= RED_CLEAR_V_LEAD_MS or growth >= RED_CLEAR_GAP_M
+      red_creep = not clear
     # Stop gap (stop_gap.py): a lead committed to a full stop is also followed
     # as a stopped object at its projected stopping point, settling
     # STOP_GAP_SETTLE_M behind it instead of holding the moving time gap.
@@ -1361,10 +1379,23 @@ class UnifiedLeadController:
       self._takeoff_ease = True
     elif not ease_ok or float(v_ego) >= 2.0:
       self._takeoff_ease = False
+    if red_creep:
+      self._takeoff_ease = False
     if self._takeoff_ease:
       ease_w = 1.0 - _smooth01(float(v_ego) - 1.0)
       a_ease = min(0.65, max(0.50, 0.7 * (float(v_lead) - float(v_ego)) + max(0.0, float(a_lead)))) * ease_w
       desired = max(float(desired), a_ease)
+    if red_creep:
+      if float(gap) <= STOP_GAP_SETTLE_M or float(v_ego) >= RED_CREEP_V_MAX_MS:
+        desired = min(float(desired), 0.0)
+      else:
+        room = 1.0 - _smooth01((float(v_ego) - 0.6 * RED_CREEP_V_MAX_MS) / (0.4 * RED_CREEP_V_MAX_MS))
+        creep = RED_CREEP_A_MAX_MS2 * room
+        if float(v_lead) > float(v_ego) and float(v_lead) > 0.3 and float(desired) > -0.05:
+          # Lead is edging forward and the gap is open: creep up gently, never a launch.
+          desired = creep
+        else:
+          desired = min(float(desired), creep)
     self.stop_gap_w = float(self._stop_gap.w)
     # Unified equation owns launch through highway (no competing LaunchGap
     # override or 0.875x lead-speed handicap).
