@@ -181,6 +181,11 @@ def main():
       if tesla is not None:
         tesla.flags_on = tesla_log_on
         tesla.primary_on = tesla_primary_on
+      if tesla is not None and db.loaded:
+        try:
+          tesla.attach_map(db)
+        except Exception:
+          cloudlog.exception("mapd: Tesla learned positions failed")
       if db.loaded:
         note = ring_watch.check(db.path)
         if note is not None:

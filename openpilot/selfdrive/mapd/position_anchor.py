@@ -247,14 +247,14 @@ class ReanchorCache:
 
   def _resolve(self, so, e: dict, db) -> dict | None:
     try:
-      if row_matches_map(so, e, db):
+      if self._row_matches(so, e, db):
         return e
       lat, lon = e.get("lat"), e.get("lon")
       if lat is None or lon is None:
         return e
       status, way, s, _d = snap(so, db, float(lat), float(lon), e.get("heading"))
       if status == "ok":
-        n = rebuild_row(so, e, db, way, s)
+        n = self._rebuild(so, e, db, way, s)
         if n is not None:
           self._log(e, "re-anchored %s mph from way %s to way %s by position", (e.get("mph"), e.get("way_id"), n["way_id"]))
           return n
@@ -268,6 +268,12 @@ class ReanchorCache:
     except Exception:
       log.exception("speed override re-anchor failed")
       return e
+
+  def _row_matches(self, so, e: dict, db) -> bool:
+    return row_matches_map(so, e, db)
+
+  def _rebuild(self, so, e: dict, db, way: dict, s: float) -> dict | None:
+    return rebuild_row(so, e, db, way, s)
 
   def _log(self, e, msg, args) -> None:
     k = (e.get("way_id"), e.get("t"), e.get("mph"), msg)

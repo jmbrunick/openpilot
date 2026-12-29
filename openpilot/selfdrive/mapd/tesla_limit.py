@@ -550,6 +550,11 @@ class MapdTeslaHook:
       self.learned.load()
     return self.learned
 
+  def attach_map(self, db) -> None:
+    store = self.learned_store()
+    if store is not None:
+      store.bind_map(db)
+
   def learn_tick(self, now: float, wall: float, way_id, s, osm_raw_mph: int, speed_ms: float,
                  lat, lon, bearing, road: str, metric: bool = False) -> list | None:
     """Record live debounced Tesla vs raw OSM for the current way section.
@@ -563,7 +568,8 @@ class MapdTeslaHook:
     osm_cmp = int(osm_raw_mph or 0)
     if metric and osm_cmp > 0:
       osm_cmp = int(round(osm_cmp * MPH_TO_MS * speed_units.MS_TO_KPH))   # compare in km/h
-    row = store.observe(way_id, s, st.base_mph if st.valid else 0, osm_cmp, speed_ms, wall, metric=metric)
+    row = store.observe(way_id, s, st.base_mph if st.valid else 0, osm_cmp, speed_ms, wall, metric=metric,
+                        position=(lat, lon, bearing) if lat is not None and lon is not None else None)
     if row is not None:
       try:
         self.flagger.seg_clock.update(now)
