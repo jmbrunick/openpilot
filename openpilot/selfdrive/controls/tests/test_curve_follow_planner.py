@@ -403,8 +403,16 @@ def test_follow_state_does_not_wind_up_above_the_bend():
   bound = [r for r in rows if r[1] < PREVIEW_FREE_A_MS2 - 0.05 and r[2] == r[2]]
   assert len(bound) > 60
   assert min(r[1] for r in bound) < -1.0
-  # The published command and the controller's state are the same signal.
-  assert max(r[2] - r[1] for r in bound) < 0.30
+  # The published command follows the bend immediately. With the unified
+  # Dec 26 follow law, the slewed internal state may briefly lag an abrupt
+  # curve entry, but it must keep decreasing and then settle on the bend.
+  assert max(r[2] - r[1] for r in bound) < 0.40
+  first_capped = next(k for k, r in enumerate(rows) if r[2] > r[1] + 1e-9)
+  assert all(b[2] <= a[2] + 1e-9 for a, b in itertools.pairwise(rows[first_capped:]))
+  settled = [r for k, r in enumerate(rows)
+             if k * DT >= 1.25 and r[1] < PREVIEW_FREE_A_MS2 - 0.05 and r[2] == r[2]]
+  assert len(settled) > 60
+  assert max(r[2] - r[1] for r in settled) < 0.30
   assert all(r[0] <= r[1] + 1e-9 for r in bound)
 
 
@@ -443,7 +451,10 @@ def test_ceiling_handover_mid_curve_is_released_not_stepped():
   _, rows = _drive_with_state(2, 20.0, BEND, 80, hook)
   assert rows[swap][1] > rows[swap - 1][1] + 0.5  # the ceiling itself steps up
   jerk = max(abs(b[0] - a[0]) for a, b in zip(rows[swap - 2:swap + 20], rows[swap - 1:swap + 21], strict=True)) / DT
-  assert jerk < 2.5  # controller release, not a one-frame jump
+  # The controller may release at its maximum jerk limit, but never above it.
+  assert jerk <= 2.5 + 1e-9  # gradual controller release, not a one-frame jump
+  assert rows[swap][0] > rows[swap - 1][0]
+  assert rows[swap][0] < rows[swap][1] - 0.5
   assert all(r[0] <= r[1] + 1e-9 for r in rows)
 
 
