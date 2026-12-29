@@ -35,11 +35,11 @@ RELEASE_REVISION = "5"
 
 # Live index Download US Maps fetches when GitHub is reachable (small JSON).
 # Refresh maps does not use this URL — it queries Overpass around the vehicle.
-MAPS_INDEX_REF = "nap-dev"
+MAPS_INDEX_REF = "ev-release"
 MAPS_INDEX_FILENAME = "maps-index.json"
 MAPS_INDEX_URL = (
   f"https://raw.githubusercontent.com/{GITHUB_REPO}/{MAPS_INDEX_REF}"
-  + f"/selfdrive/mapd/{MAPS_INDEX_FILENAME}"
+  + f"/openpilot/selfdrive/mapd/{MAPS_INDEX_FILENAME}"
 )
 
 # Measured osm-us-speed-limits-v5 (~399 MiB zst → ~1094 MiB sqlite: posted + state-default ways, rb_ways, rail_crossings).
