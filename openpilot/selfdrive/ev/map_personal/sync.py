@@ -171,31 +171,66 @@ def _sync_overrides(store, rows) -> None:
     con.commit()
 
 
+def learned_geo(r):
+  """(lat, lon, heading, section_json) mirrored from one learned JSON row."""
+  if len(r) <= 11 or r[11] is None:
+    return None, None, None, None
+  p = r[11]
+  if p == "unavailable":
+    return None, None, None, json.dumps({"status": "unavailable"}, separators=(",", ":"))
+  from openpilot.selfdrive.mapd.tesla_learned_anchor import valid_position
+  if not valid_position(p):
+    return None, None, None, None
+  section = {
+    "start": [p[3], p[4]] if p[3] is not None else None,
+    "end": [p[5], p[6]] if p[3] is not None else None,
+    "source": p[9],
+  }
+  return (float(p[0]), float(p[1]), None if p[2] is None else float(p[2]),
+          json.dumps(section, separators=(",", ":")))
+
+
 def _sync_learned(store, rows) -> None:
   con = store._con
   want = {}
+  geo = {}
   for r in rows:
     try:
       if not isinstance(r, list) or len(r) < 10:
         continue
       key = (int(r[0]), int(r[1]))
       metric = int(len(r) > 10 and int(r[10]) == 1)
-      want[key] = (int(r[2]), int(r[3]), metric, int(r[4]), int(r[9]), int(r[8]), int(r[5]), int(r[6]), str(r[7]))
+      values = (int(r[2]), int(r[3]), metric, int(r[4]), int(r[9]), int(r[8]), int(r[5]), int(r[6]), str(r[7]))
+      g = learned_geo(r)
+      want[key] = values
+      geo[key] = g
     except (TypeError, ValueError):
       continue
-  have = {(int(a), int(b)): (c, d, e, f, g, h, i, j, str(k)) for a, b, c, d, e, f, g, h, i, j, k in con.execute(
-    "SELECT way_id, bin_idx, limit_val, osm_val, metric, passes, drives, active, first_ts, last_ts, drive_id FROM tesla_learned")}
+  have = {}
+  have_geo = {}
+  for row in con.execute(
+      """SELECT way_id, bin_idx, limit_val, osm_val, metric, passes, drives, active, first_ts, last_ts, drive_id,
+                lat, lon, heading, section_json FROM tesla_learned"""):
+    key = (int(row[0]), int(row[1]))
+    have[key] = (*row[2:10], str(row[10]))
+    have_geo[key] = tuple(row[11:15])
   changed = False
   for key, v in want.items():
-    if have.get(key) == v:
+    g = geo[key]
+    old_g = have_geo.get(key)
+    # Preserve coordinates previously written directly to the personal database for a legacy row.
+    if g[0] is None and old_g is not None and old_g[0] is not None and old_g[1] is not None and have[key][:3] == v[:3]:
+      g = old_g
+    if have.get(key) == v and old_g == g:
       continue
     if key not in have and store.is_tombstoned("tesla_learned", f"{key[0]}:{key[1]}"):
       continue
     con.execute(
       """INSERT OR REPLACE INTO tesla_learned
-         (way_id, bin_idx, limit_val, osm_val, metric, passes, drives, active, first_ts, last_ts, drive_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-      (key[0], key[1], *v),
+         (way_id, bin_idx, limit_val, osm_val, metric, passes, drives, active, first_ts, last_ts, drive_id,
+          lat, lon, heading, section_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+      (key[0], key[1], *v, *g),
     )
     changed = True
   for key in have:
