@@ -26,7 +26,7 @@ from openpilot.selfdrive.mapd.speed_overrides import CLEAR_PARAM as SIGN_CLEAR_P
 from openpilot.selfdrive.mapd.roundabout_map import PARAM_RING, RingCache, roundabout_comfort_speed_ms
 from openpilot.selfdrive.mapd.roundabout_status import RingDataWatch, map_msg_valid
 from openpilot.selfdrive.mapd.tesla_limit import (
-  PARAM_ENABLE as TESLA_PARAM, PARAM_PRIMARY as TESLA_PRIMARY_PARAM, MapdTeslaHook, SignHold, next_for_published,
+  PARAM_ENABLE as TESLA_PARAM, PARAM_PRIMARY as TESLA_PRIMARY_PARAM, MapdTeslaHook, SignHold, next_for_priority,
 )
 from openpilot.selfdrive.mapd import temp_limit
 from openpilot.selfdrive.mapd import limit_source
@@ -34,6 +34,20 @@ from openpilot.selfdrive.nap import speed_units
 
 MAPD_HZ = 2.0
 RELOAD_PERIOD_S = 15.0
+
+
+def resume_prior(tesla, osm_fallback_on: bool) -> dict:
+  """Learned / live Tesla limit for the opposite-direction resume saved with a confirmed sign."""
+  out = {"learned": None, "tesla_mph": 0, "osm_fallback_on": bool(osm_fallback_on)}
+  if tesla is None:
+    return out
+  try:
+    learned = tesla.learned_store()
+    out["learned"] = learned if learned is not None and learned.has_active() else None
+    out["tesla_mph"] = int(tesla.primary_mph(time.monotonic(), None) or 0)
+  except Exception:
+    pass
+  return out
 
 
 def _db_path(params: Params) -> str:
@@ -207,7 +221,8 @@ def main():
       raw_conf = None
     if raw_conf is not None:
       try:
-        added = overrides.consume(raw_conf, match, bearing, now, way_coords=db.way_coords, db=db)
+        added = overrides.consume(raw_conf, match, bearing, now, way_coords=db.way_coords, db=db,
+                          **resume_prior(tesla, osm_fallback_on))
         if raw_conf is not None:
           params.remove(SIGN_CONFIRMED_PARAM)
         if added is not None and str(added.get("source", "")).startswith("sign_auto"):
@@ -233,7 +248,8 @@ def main():
         params.remove(limit_source.PARAM_MANUAL)
         conf = limit_source.manual_confirmed(raw_man, int(match.way_id) if match is not None else None,
                                              lat if gps_ok else None, lon if gps_ok else None, bearing, metric=metric)
-        added = overrides.consume(conf, match, bearing, now, way_coords=db.way_coords, db=db) if conf is not None else None
+        added = overrides.consume(conf, match, bearing, now, way_coords=db.way_coords, db=db,
+                                             **resume_prior(tesla, osm_fallback_on)) if conf is not None else None
         cloudlog.warning("mapd: manual limit %s way=%s heading=%s stored=%s", (conf or {}).get("mph"),
                          (conf or {}).get("way_id"), bearing, added is not None)
       except Exception:
@@ -247,7 +263,7 @@ def main():
         params.remove(SIGN_CLEAR_PARAM)
         sign_hold.reset()
         fresh_yes.clear()
-        gone = (overrides.clear(int(match.way_id), bearing, lat, lon, match.coords or db.way_coords(int(match.way_id)))
+        gone = (overrides.clear(int(match.way_id), bearing, lat, lon, match.coords or db.way_coords(int(match.way_id)), db=db)
                 if match is not None else [])
         cloudlog.warning("mapd: sign override clear way=%s bearing=%s removed=%s",
                          int(match.way_id) if match is not None else 0, bearing, [g["mph"] for g in gone])
@@ -255,7 +271,8 @@ def main():
         cloudlog.exception("mapd: sign override clear failed")
     # Span rows need the way polyline; a match with a next limit can arrive
     # without coords, so fall back to the stored way.
-    sign_ms = (overrides.limit_ms(int(match.way_id), bearing, lat, lon, match.coords or db.way_coords(int(match.way_id)))
+    sign_ms = (overrides.limit_ms(int(match.way_id), bearing, lat, lon, match.coords or db.way_coords(int(match.way_id)),
+                                           db=db)
                if match is not None else None)
     legacy = overrides.find_legacy(int(match.way_id), bearing) if match is not None else None
     lkey = (int(match.way_id), int(legacy["mph"])) if legacy is not None else None
@@ -317,7 +334,8 @@ def main():
       tesla_mph, learned_ms = 0, None
       if tesla is not None:
         try:
-          tesla_mph = tesla.primary_mph(now, (match.road_name, str(match.highway or "").replace("_link", "")))
+          tesla_mph = tesla.primary_mph(now, (match.road_name, str(match.highway or "").replace("_link", "")),
+                                        road_context=(match, lat, lon, bearing, db))
           learned = tesla.learned_store()
           if learned is not None:
             aw = along_way(lat, lon, match.coords or db.way_coords(int(match.way_id)))
@@ -347,10 +365,13 @@ def main():
       learned_fn = learned.limit_ms if learned is not None and learned.has_active() else None
       prof, prof_walked = [], 0.0
       try:
-        prof, prof_walked = limit_profile(overrides.entries, db, int(match.way_id),
+        prof, prof_walked = limit_profile(overrides.applied_entries(db), db, int(match.way_id),
                                           match.coords or db.way_coords(int(match.way_id)), lat, lon, bearing,
                                           learned=learned_fn)
         raw_cur_ms = float(cur_ms)
+        if tesla is not None and tesla.primary.road_change.released:
+          short_hold.reset()    # turned onto a new road: its saved value or map limit applies now
+          tesla.primary.road_change.released = False
         cur_ms = short_hold.update(raw_cur_ms, cur_src, odo_m, prof, prof_walked, now=now)
         skey = (round(raw_cur_ms, 1), round(float(cur_ms), 1)) if short_hold.held else None
         if skey is not None and skey != last_short_log:
@@ -375,25 +396,31 @@ def main():
       # Next limit follows the effective limit ahead: confirmed sections >
       # active Tesla-learned sections > OSM. Live Tesla has no lookahead, so
       # this is walked from the sign / learned / OSM value, never the live
-      # Tesla one (a Tesla-vs-OSM mismatch here is not a change ahead); then a
-      # next equal to the published value is dropped.
+      # Tesla one; next_for_priority below then drops a lower plain-OSM change
+      # while a sign / Tesla / learned value is the current limit, and a next
+      # equal to the published value.
       osm_next = ((float(match.next_speed_limit_ms), float(match.next_distance_m))
                   if float(match.next_speed_limit_ms) > 0 else None)
       walk_ms = float(sign_ms if sign_ms is not None else lim_ms)
+      next_origin: list = []
       try:
-        nxt = effective_next(overrides.entries, db, int(match.way_id),
+        nxt = effective_next(overrides.applied_entries(db), db, int(match.way_id),
                              match.coords or db.way_coords(int(match.way_id)), lat, lon, bearing,
                              walk_ms, sign_ms is not None, osm_next, osm_sign_lead_m(v_ego_ms),
-                             learned=learned.limit_ms if learned is not None and learned.has_active() else None)
+                             learned=learned.limit_ms if learned is not None and learned.has_active() else None,
+                             origin=next_origin)
       except Exception:
         cloudlog.exception("mapd: effective next limit failed")
         nxt = osm_next
+        next_origin = ["osm"]
       try:
         nxt = short_filter_next(float(d.speedLimit), nxt, prof, prof_walked)
       except Exception:
         cloudlog.exception("mapd: short segment next failed")
-      if cur_src in ("tesla", "tesla_learned") or (sign_ms is None and hold_ms is not None):
-        nxt = next_for_published(nxt, float(d.speedLimit))
+      # Lookahead follows the current-limit priority: while a sign, live Tesla
+      # or a learned section sets the limit, a lower plain-OSM change ahead is
+      # not published (Dec 29 MAX wander). OSM as the source keeps its lookahead.
+      nxt = next_for_priority(nxt, float(d.speedLimit), d.source, next_origin[0] if next_origin else None)
       # Temp beats everything above (sign sections, Tesla, OSM) until it ends.
       try:
         temp_ms = temp.tick(match, match.coords or db.way_coords(int(match.way_id)), lat, lon, bearing,

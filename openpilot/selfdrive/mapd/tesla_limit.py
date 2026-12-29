@@ -23,9 +23,12 @@ read by itself and changes what mapd publishes:
       different value replaces the row (inactive until 2 passes again).
   lookahead (nextSpeedLimit, early slowdown):
       confirmed sign > active Tesla-learned section > OSM. The live Tesla value
-      has no lookahead, so the walk starts from the sign / learned / OSM value
-      and a next equal to the published limit is dropped (next_for_published):
-      a Tesla-vs-OSM mismatch is never an "upcoming change".
+      has no lookahead, so the walk starts from the sign / learned / OSM value.
+      The lookahead follows the same priority as the current limit
+      (next_for_priority, Dec 29 2026): while a sign, live Tesla or a learned
+      section is the current limit, a lower plain-OSM change ahead is dropped,
+      and a next equal to the published limit is dropped. OSM as the current
+      source keeps its OSM lookahead.
   liveMapDataNAP.source: "sign" | "tesla" | "tesla_learned" | "osm" | "osm_default".
 Auto-confirm still compares a read with raw OSM (osmRawMph) and the plain
 debounced Tesla value (teslaBaseMph / teslaValid), never the published value,
@@ -40,6 +43,8 @@ import time
 
 from openpilot.selfdrive.nap import speed_units
 from dataclasses import dataclass
+
+from openpilot.selfdrive.mapd.road_change_fill import RoadChange
 
 ADDR_ROAD_SIGN = 0x238
 ADDR_GPS_SPEED = 0x2F8
@@ -189,10 +194,16 @@ MPH_TO_MS = 0.44704
 # one frame (~0.4-1 s) about every 15 s while driving, which the 3 s debounce
 # turned into a 3-4 s hole every ~15-20 s; a few gaps run 2-6 s. 6 s covers
 # them; the same value coming back is bridged through its 3 s re-debounce.
-PRIMARY_HOLD_S = 6.0
+# Dec 29 2026 (routes 91 / 92): gaps of ~5-10 s still flipped the limit to OSM
+# (14:18:06, Tesla blank ~10 s). 10 s covers those; a longer blank is a real
+# loss of the Tesla map and falls back to OSM.
+PRIMARY_HOLD_S = 10.0
 # A dropout that lands on a way-name change (US 12 -> Atlantic Ave in town) only
 # gets a short grace: enough for the usual 1-frame gap, not a carried limit.
-ROAD_CHANGE_HOLD_S = 3.0
+# Dec 29 2026 14:53:56: the match moved onto an unnamed primary_link while Tesla
+# was blank, and the 3 s road-change grace dropped 55 to OSM 45 for ~30 s. A
+# blank Tesla across a road change now gets the same dropout hold.
+ROAD_CHANGE_HOLD_S = PRIMARY_HOLD_S
 SEEN_GRACE_S = 1.0    # a Tesla value seen this recently still counts through one 0 frame
 
 
@@ -222,15 +233,21 @@ class TeslaPrimary:
     self.last_road = None
     self.held = False
     self.seen_mph, self.seen_t = 0, None
+    self.road_change = RoadChange()
 
   def reset(self) -> None:
     self.last_mph, self.last_t, self.last_road, self.held = 0, None, None, False
     self.seen_mph, self.seen_t = 0, None
+    self.road_change.reset()
 
-  def update(self, fusion: TeslaLimitFusion, now: float, road=None) -> int:
+  def update(self, fusion: TeslaLimitFusion, now: float, road=None, road_context=None) -> int:
     st = fusion.state(now)
     self.held = False
+    if road_context is not None:
+      self.road_change.released = False
     if st.valid:
+      if road_context is not None:
+        self.road_change.remember(road_context)
       self.last_mph, self.last_t, self.last_road = st.base_mph, now, road
       self.seen_mph, self.seen_t = st.base_mph, now
       return st.base_mph
@@ -243,6 +260,13 @@ class TeslaPrimary:
     # a 1-frame 0 inside a new candidate is not "Tesla has nothing"
     pending = cand if cand > 0 else (self.seen_mph if self.seen_t is not None and now - self.seen_t <= SEEN_GRACE_S else 0)
     since = now - self.last_t
+    # Tesla blank and the car turned onto another road: drop the old road's value now.
+    # A nonzero Tesla value that is still debouncing keeps the existing bridge.
+    new_pending = pending > 0 and pending != self.last_mph
+    if road_context is not None and cand == 0 and not new_pending and self.road_change.turned(road_context, now):
+      self.reset()
+      self.road_change.released = True
+      return 0
     if cand == self.last_mph and since <= self.hold_s:
       # same value back: bridge its re-debounce, also across a map-match
       # road-name flicker (Tesla itself still says this value here)
@@ -419,6 +443,31 @@ def select_current(sign_ms: float | None, tesla_mph: int, osm_ms: float,
   return float(osm_ms), None
 
 
+# Sources whose current limit outranks OSM. While one of them sets the current
+# limit, a plain OSM change ahead is not a change the car will take.
+PRIORITY_SOURCES = ("sign", SOURCE_TESLA, SOURCE_LEARNED)
+
+
+def next_for_priority(nxt: tuple[float, float] | None, published_ms: float, cur_src: str | None,
+                      next_origin: str | None) -> tuple[float, float] | None:
+  """Lookahead that follows the same priority as the current limit.
+
+  Priority: confirmed sign / override > learned Tesla section > live Tesla > OSM.
+  While the current limit comes from a sign, live Tesla or a learned section, a
+  lower plain-OSM change ahead (next_origin "osm") is dropped: OSM disagrees
+  here, so its change ahead is not where the limit will change, and easing MAX
+  toward it made MAX dip and recover (Dec 29). A confirmed section or learned
+  section ahead is kept, and so is any next while OSM itself is the source
+  (osm / osm_default / osm_fallback). Then a next equal to the published value
+  is dropped as before (next_for_published)."""
+  if nxt is not None and cur_src in PRIORITY_SOURCES and next_origin not in ("sign", "learned"):
+    if float(nxt[0]) < float(published_ms) - 0.3:
+      return None
+  if cur_src in (SOURCE_TESLA, SOURCE_LEARNED) or cur_src == "sign":
+    return next_for_published(nxt, published_ms)
+  return nxt
+
+
 def next_for_published(nxt: tuple[float, float] | None, published_ms: float) -> tuple[float, float] | None:
   """Drop a 'next' limit that equals what is already published.
 
@@ -484,12 +533,12 @@ class MapdTeslaHook:
     except Exception:
       pass
 
-  def primary_mph(self, now: float, road=None) -> int:
+  def primary_mph(self, now: float, road=None, road_context=None) -> int:
     """Tesla mph for the published limit (0 = use OSM); 0 while EVTeslaLimitPrimary is off."""
     if not self.primary_on:
       self.primary.reset()
       return 0
-    return self.primary.update(self.reader.fusion, now, road)
+    return self.primary.update(self.reader.fusion, now, road, road_context)
 
   def learned_store(self):
     """The Tesla-learned table (loaded once), or None while EVTeslaLimitPrimary is off."""
