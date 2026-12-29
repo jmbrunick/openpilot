@@ -5,7 +5,7 @@ from openpilot.selfdrive.mapd.tesla_limit import (
 )
 from openpilot.selfdrive.mapd.tests.test_speed_override_sections import mk_db, pt, short_ways, way_at, yes
 from openpilot.selfdrive.mapd.tests.test_tesla_learned import _learned_45
-from openpilot.selfdrive.mapd.tests.test_tesla_primary import ROAD, feed
+from openpilot.selfdrive.mapd.tests.test_tesla_primary import feed
 
 M = MPH_TO_MS
 
