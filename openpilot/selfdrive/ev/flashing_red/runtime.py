@@ -9,11 +9,12 @@ note_confirmed_flashing_red when a GPS fix is known.
 from __future__ import annotations
 
 from openpilot.common.constants import CV
-from openpilot.selfdrive.ev.flashing_red.detect import FlashingRedDetector, LampObs
+from openpilot.selfdrive.ev.flashing_red.detect import FlashingRedDetector, FlashingYellowDetector, LampObs
 from openpilot.selfdrive.ev.flashing_red import departure as dep
 
 WATCH_SPEED = 30.0 * CV.MPH_TO_MS
 SCAN_HZ = 10.0
+YELLOW_HIGH_SPEED_HZ = 5.0   # above 30 mph only watch for flashing yellow
 PUBLISH_EVERY_S = 0.5
 
 
@@ -21,6 +22,7 @@ class FlashingRedWatcher:
   def __init__(self, params):
     self.params = params
     self.det = FlashingRedDetector()
+    self.yellow = FlashingYellowDetector()
     self.last_pub = -1e9
     self.last_state = None
     self.was_confirmed = False
@@ -81,11 +83,15 @@ class FlashingRedWatcher:
       return self.det.confirmed
     reds = [LampObs(float(lp.x), float(lp.y), float(lp.size)) for lp in lamps if lp.color == "red"]
     other = any(lp.color == "green" for lp in lamps) or len(ambers) > 0
+    self._observe_yellow(now, ambers, y_half)
     confirmed = self.det.update(now, reds, other)
     if confirmed and not self.was_confirmed and not self.saved and self.gps is not None:
       try:
+        from openpilot.selfdrive.ev.flashing_red.placement import estimate_distance, place_light
         lat, lon, heading = self.gps
-        self.saved = dep.note_confirmed_flashing_red(lat, lon, heading) is not None
+        distance, _source = estimate_distance(self.params, self.det)
+        light_lat, light_lon = place_light(lat, lon, heading, distance)
+        self.saved = dep.note_confirmed_flashing_red(light_lat, light_lon, heading) is not None
       except Exception:
         pass
     if not confirmed and self.was_confirmed:
@@ -93,14 +99,48 @@ class FlashingRedWatcher:
     self.was_confirmed = confirmed
     return confirmed
 
+  def _observe_yellow(self, now: float, ambers, y_half) -> None:
+    try:
+      from openpilot.selfdrive.nap_stopverify.lights import amber_ok
+      from openpilot.selfdrive.stoplightd.tracker import REF_WIDTH
+      width = float(self.det.frame_width)
+      self.yellow.frame_width = width
+      scale = width / REF_WIDTH
+      height = float(y_half.shape[0] * 2)
+      yellows = [LampObs(float(lp.x), float(lp.y), float(lp.size))
+                 for lp in ambers if amber_ok(lp, scale, height)]
+      self.yellow.update(now, yellows)
+    except Exception:
+      self.yellow.reset()
+
+  def wants_high_speed_yellow(self, speed, drive: bool) -> bool:
+    # Call after wants_frame(), which refreshes the toggle.
+    return bool(self.enabled and drive and speed is not None and float(speed) > WATCH_SPEED)
+
+  def observe_high_speed(self, now: float, frame) -> None:
+    if frame is None:
+      return
+    try:
+      from openpilot.selfdrive.nap_stopverify import lights as L
+      (y_half, u, v), width = frame
+      if width and width > 0:
+        self.det.frame_width = float(width)
+      self._observe_yellow(now, L.find_ambers(y_half, u, v, 0.0, 0.56), y_half)
+    except Exception:
+      self.yellow.reset()
+
   def publish(self, now: float, confirmed: bool) -> None:
-    if confirmed != self.last_state or now - self.last_pub >= PUBLISH_EVERY_S:
-      dep.publish_flashing(self.params, confirmed, now)
-      self.last_state = confirmed
+    yellow = bool(self.yellow.confirmed and not confirmed)
+    state = (confirmed, yellow)
+    if state != self.last_state or now - self.last_pub >= PUBLISH_EVERY_S:
+      dep.publish_flashing(self.params, confirmed, now, yellow)
+      self.last_state = state
       self.last_pub = now
 
   def idle(self, now: float) -> None:
     if self.det.tracks or self.det.confirmed:
       self.det.reset()
+    if self.yellow.tracks or self.yellow.confirmed:
+      self.yellow.reset()
     self.was_confirmed = False
     self.publish(now, False)

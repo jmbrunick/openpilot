@@ -60,6 +60,9 @@ class _Track:
   flashing_t: float = -1e9
   cycles: int = 0
   period: float = 0.0
+  size: float = 0.0
+  lit_x: float = 0.0
+  lit_y: float = 0.0
 
 
 def _denoise(hist):
@@ -106,6 +109,7 @@ class FlashingRedDetector:
     self.period = 0.0
     self.last_x = -1.0
     self.last_y = -1.0
+    self.last_size = 0.0
     self.frames = 0
 
   def reset(self) -> None:
@@ -144,6 +148,7 @@ class FlashingRedDetector:
         nvx, nvy = (reds[ri].x - tr.x) / dt, (reds[ri].y - tr.y) / dt
         tr.vx, tr.vy = 0.5 * tr.vx + 0.5 * nvx, 0.5 * tr.vy + 0.5 * nvy
       tr.x, tr.y, tr.last_t, tr.last_lit_t = reds[ri].x, reds[ri].y, t, t
+      tr.lit_x, tr.lit_y, tr.size = reds[ri].x, reds[ri].y, reds[ri].size
       tr.hist.append((t, True))
       matched_tracks.add(ti)
       unmatched.remove(ri)
@@ -155,7 +160,8 @@ class FlashingRedDetector:
         tr.last_t = t
         tr.hist.append((t, False))
     for ri in unmatched:
-      tr = _Track(reds[ri].x, reds[ri].y, last_t=t, last_lit_t=t)
+      tr = _Track(reds[ri].x, reds[ri].y, last_t=t, last_lit_t=t,
+                  size=reds[ri].size, lit_x=reds[ri].x, lit_y=reds[ri].y)
       tr.hist.append((t, True))
       self.tracks.append(tr)
 
@@ -173,6 +179,8 @@ class FlashingRedDetector:
       self.cycles = max(tr.cycles for tr in live)
       self.period = best.period
       self.last_x, self.last_y = best.x, best.y
+      self.last_size = best.size
+      self.lit_x, self.lit_y = best.lit_x, best.lit_y
     elif self.confirmed and (t - self.confirmed_t > HOLD_S or t - self.other_color_t <= WINDOW_S):
       self.confirmed = False
     return self.confirmed
@@ -212,3 +220,31 @@ class FlashingRedDetector:
     tr.flashing_t = t
     tr.cycles = len(periods)
     tr.period = sum(periods) / len(periods)
+
+
+class FlashingYellowDetector(FlashingRedDetector):
+  """Same per-lamp on / off / on beacon logic as red; a flashing yellow is ignored."""
+
+  def _judge(self, tr: _Track, t: float) -> None:
+    runs = _runs(_denoise(tr.hist))
+    if runs and t - runs[-1][1] > PERIOD_MAX_S:
+      # Stayed on (or off) longer than any beacon phase: no longer a flashing yellow.
+      tr.flashing_t = -1e9
+      tr.hist = [(ts, lit) for ts, lit in tr.hist if ts >= runs[-1][1]]
+      return
+    # Do not keep refreshing the verdict from an old blink after the lamp stopped changing.
+    super()._judge(tr, t)
+
+  def update(self, t: float, reds, other_color: bool = False, dt_hint: float = 0.05) -> bool:
+    super().update(t, reds, other_color, dt_hint)
+    # Only lamps that are still blinking count. Dark phases of a beacon are at most ~1.7 s.
+    active = []
+    for tr in self.tracks:
+      runs = _runs(_denoise(tr.hist))
+      if tr.flashing_t == t and runs and t - runs[-1][1] <= PERIOD_MAX_S:
+        active.append(tr)
+    self.confirmed = bool(active)
+    if active:
+      best = max(active, key=lambda tr: tr.flashing_t)
+      self.last_x, self.last_y = best.x, best.y
+    return self.confirmed

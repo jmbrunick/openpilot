@@ -93,8 +93,20 @@ def enabled(params) -> bool:
     return True
 
 
-def publish_flashing(params, flashing: bool, now: float | None = None) -> None:
-  _write_json(params, PARAM_STATE, {"flashing": bool(flashing), "t": float(time.monotonic() if now is None else now)})
+def publish_flashing(params, flashing: bool, now: float | None = None, yellow: bool = False) -> None:
+  _write_json(params, PARAM_STATE, {"flashing": bool(flashing), "yellow": bool(yellow),
+                                   "t": float(time.monotonic() if now is None else now)})
+
+
+def flashing_yellow_confirmed(params, now: float | None = None) -> bool:
+  d = _read_json(params, PARAM_STATE)
+  if not d or not bool(d.get("yellow")) or bool(d.get("flashing")):
+    return False
+  try:
+    age = (time.monotonic() if now is None else now) - float(d.get("t", -1e9))
+  except (TypeError, ValueError):
+    return False
+  return 0.0 <= age <= STATE_STALE_S
 
 
 def flashing_confirmed(params, now: float | None = None) -> bool:

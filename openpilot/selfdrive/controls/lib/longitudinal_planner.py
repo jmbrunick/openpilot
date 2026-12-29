@@ -742,6 +742,17 @@ class LongitudinalPlanner:
       # Stop requests are also verified by stopverifyd's on-demand camera check.
       answer = self._stop_verify_answer(sm)
       answer.update(self._stop_map_input(sm))
+      try:
+        from openpilot.selfdrive.ev.flashing_red import departure as fr_dep
+        now_fr = time.monotonic()
+        if now_fr >= getattr(self, "_flashing_yellow_next", 0.0):
+          self._flashing_yellow = bool(fr_dep.flashing_yellow_confirmed(self._params, now_fr)
+                                      and fr_dep.enabled(self._params))
+          self._flashing_yellow_next = now_fr + 0.2
+        if getattr(self, "_flashing_yellow", False):
+          answer["flashing_yellow"] = True
+      except Exception:
+        pass
       t_plan = ModelConstants.T_IDXS
       v_plan = list(model.velocity.x)
       if len(v_plan) != len(t_plan):

@@ -29,6 +29,17 @@ GPS_MAX_AGE_S = 1.5
 NICE = 19
 
 
+_fr_params_cache = None
+
+
+def _fr_params():
+  global _fr_params_cache
+  if _fr_params_cache is None:
+    from openpilot.common.params import Params
+    _fr_params_cache = Params()
+  return _fr_params_cache
+
+
 class LeadGate:
   """The trust bit only once the same stop has been trusted for LEAD_STABLE_S."""
 
@@ -114,11 +125,17 @@ def _loop(messaging, gps_sample_from_sm, gps_sock: str, sm, pm, smap: StopMap, l
       req = int(sm["longitudinalPlan"].napStopVerifyReq)
       sv = sm["stopVerifyNAP"]
       fresh = int(sv.reqId) == req and req != 0
+      flashing_yellow = False
+      try:
+        from openpilot.selfdrive.ev.flashing_red import departure as fr_dep
+        flashing_yellow = bool(fr_dep.flashing_yellow_confirmed(_fr_params(), start))
+      except Exception:
+        pass
       lead = sm["radarState"].leadOne
       learner.step(Tick(
         t=start, lat=lat, lon=lon, bearing=float(brg) if gps_ok else 0.0, gps_ok=gps_ok, v=v, req=req,
         cam_sign=bool(fresh and sv.stopSign and int(sv.stopSignSource) == 1), cam_sign_dist=float(sv.stopSignDistM),
-        light_seen=bool(fresh and (int(sv.light) != 0 or bool(sv.greenSeen))),
+        light_seen=bool(flashing_yellow or (fresh and (int(sv.light) != 0 or bool(sv.greenSeen)))),
         lead_near=bool(lead.present and float(lead.dRel) < LEAD_NEAR_M)))
     except Exception:
       pass

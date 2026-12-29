@@ -84,6 +84,10 @@ class FrameDetection:
   thumb_path: str = ""
 
 
+def is_ignored_yellow(d: FrameDetection) -> bool:
+  return d.color.lower() == "flashing_yellow"
+
+
 class SlowStopLearner:
   """State machine that learns missing stop signs & stoplights during unmapped approaches."""
 
@@ -253,6 +257,7 @@ class SlowStopLearner:
       self._slow_frames += 1
       dets = frame_checker(PHASE_SLOWING)
       sig_this_frame: ProjectedObs | None = None
+      dets = [d for d in dets if not is_ignored_yellow(d)]
       for d in dets:
         if d.score < MIN_SCORE or d.forward_m <= 0.5:
           continue
@@ -279,6 +284,7 @@ class SlowStopLearner:
       self._stop_frames += 1
       dets = frame_checker(PHASE_STOPPED)
       sig_this_frame = None
+      dets = [d for d in dets if not is_ignored_yellow(d)]
       for d in dets:
         # Enforce stoplights-only at full stop even if caller passes a stop sign
         if d.kind != KIND_SIGNAL or d.score < MIN_SCORE or d.forward_m <= 0.5:
