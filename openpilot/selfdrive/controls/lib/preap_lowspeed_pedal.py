@@ -100,8 +100,8 @@ def install_preap_lowspeed_pedal_fix() -> None:
         return float(zero_torque_di) + delta * scale
     return raw
 
-  _wrapped_zt_get._nap_lowspeed_pedal_fix = True
-  _wrapped_ff_get._nap_lowspeed_pedal_fix = True
+  _wrapped_zt_get._nap_lowspeed_pedal_fix = True  # ty: ignore[missing-attribute]
+  _wrapped_ff_get._nap_lowspeed_pedal_fix = True  # ty: ignore[missing-attribute]
   PedalZeroTorque.get = _wrapped_zt_get
   FeedforwardModel.get = _wrapped_ff_get
   _installed = True

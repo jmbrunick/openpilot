@@ -37,7 +37,8 @@ import json
 import os
 import time
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from openpilot.selfdrive.ev.driver_profiles.cpu_gate import CpuHeadroomGate
 from openpilot.selfdrive.ev.driver_profiles.face_features import (
@@ -427,7 +428,7 @@ class DriverProfileController:
       for addr, data in can_frames:
         self.presence.update_can_frame(addr, data, now)
 
-    pres = self.presence.step(now=now, onroad=onroad, v_ego=v_ego, face_detected=face_detected)
+    presence = self.presence.step(now=now, onroad=onroad, v_ego=v_ego, face_detected=face_detected)
 
     if onroad:
       self._seen_onroad = True
@@ -435,14 +436,14 @@ class DriverProfileController:
     # 1. Seat exit -> reset session lock cleanly for next driver
     #    A latched resume ignores offroad until the car has reported onroad once,
     #    so a brief offroad reading during boot cannot drop the resumed driver.
-    if pres.seat_left and self._resumed_from_latch and not self._seen_onroad and not onroad:
+    if presence.seat_left and self._resumed_from_latch and not self._seen_onroad and not onroad:
       return StepResult(
         event="idle",
         session_state=self.session_state,
         active_profile_id=self.active_profile_id,
         active_profile_name=self._active_name(),
       )
-    if pres.seat_left:
+    if presence.seat_left:
       self.session_state = STATE_EMPTY
       self.active_profile_id = None
       self.pending_unknown_descriptor = None
@@ -479,7 +480,7 @@ class DriverProfileController:
       )
 
     # 2. Seat entry -> begin one-shot identification
-    if pres.seat_entered:
+    if presence.seat_entered:
       self.session_state = STATE_IDENTIFYING
       self.active_profile_id = None
       self.pending_unknown_descriptor = None
@@ -541,7 +542,7 @@ class DriverProfileController:
             )
 
     # 4. Settings-change watcher (skipped during anti-feedback suppress window)
-    if pres.seated and now >= self._suppress_watch_until:
+    if presence.seated and now >= self._suppress_watch_until:
       current_settings = snapshot_tracked_settings(params)
       if not self._last_known_settings:
         self._last_known_settings = current_settings

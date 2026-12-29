@@ -268,7 +268,7 @@
         "controlsd",
         "lagd"
       ],
-      "source": "2c912ca5de3b1ee9|0000025d--6eb6bcbca4--4",
+      "source": "aebd8f1d4ea16066|000002d8--5850d3ea5c--2",
       "source_bytes": null,
       "source_sha256": null
     },
@@ -345,7 +345,7 @@
   ],
   "expected_cases": 18,
   "expected_params_digest": "200ac7871bca5f1026c3a271864d88cc7a28e36f10051e85ce73205409658522",
-  "expected_sources_digest": "d08466e4dfe7796111b612aed7bbc2532bb40567fc85b9d71ea4343440d7736f",
+  "expected_sources_digest": "25b87218e5145ce0756fe3ef9989953e694c5d11b881d9be3f2e6b94581c4f95",
   "expected_tasks": 78,
   "inventory": "staged",
   "partition": {

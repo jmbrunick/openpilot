@@ -1,6 +1,7 @@
 """Audit tests: Fleet API endpoints, OSRM routing fallback, nav icon state/placement, walkthrough + fork switch."""
 from __future__ import annotations
 
+
 import json
 import os
 import stat
@@ -79,18 +80,21 @@ def test_vehicle_data_requests_location_data_and_drive_state(tmp_path):
   assert s.calls[0][1]["params"] == {"endpoints": "location_data;drive_state"}
   assert VEHICLE_DATA_ENDPOINTS == "location_data;drive_state"
   assert client_cfg["vin"] == CAR_VIN
-  assert parse_active_route(res.drive_state).destination == "Benson"
+  parsed = parse_active_route(res.drive_state)
+  assert parsed is not None and parsed.destination == "Benson"
 
 
 def test_route_fields_in_location_data_block_are_used():
   merged = merge_drive_state({"drive_state": {"shift_state": "D"}, "location_data": dict(ROUTE)})
-  assert parse_active_route(merged).destination == "Benson"
+  parsed_merged = parse_active_route(merged)
+  assert parsed_merged is not None and parsed_merged.destination == "Benson"
   only_loc = merge_drive_state({"location_data": dict(ROUTE)})
-  assert parse_active_route(only_loc).latitude == pytest.approx(45.315)
+  parsed_loc = parse_active_route(only_loc)
+  assert parsed_loc is not None and parsed_loc.latitude == pytest.approx(45.315)
   assert merge_drive_state({"charge_state": {}}) is None
   # drive_state values win when present
   m2 = merge_drive_state({"drive_state": dict(ROUTE), "location_data": {"active_route_destination": "Other"}})
-  assert m2["active_route_destination"] == "Benson"
+  assert m2 is not None and m2["active_route_destination"] == "Benson"
 
 
 def test_callback_html_handoff_url_and_code_parse():
@@ -124,7 +128,7 @@ def test_osrm_steps_get_mapbox_banners_for_next_maneuver():
 def test_fetch_osrm_route_uses_get_and_falls_through_hosts():
   s = Session([Resp(503, {}), Resp(200, OSRM)])
   steps = rf.fetch_osrm_route((-95.6, 45.3), (-95.59, 45.31), session=s)
-  assert len(steps) == 3
+  assert steps is not None and len(steps) == 3
   assert len(s.calls) == 2
   assert "/route/v1/driving/-95.600000,45.300000;-95.590000,45.310000" in s.calls[0][0]
 
@@ -219,13 +223,12 @@ def test_icon_state_rules():
 
 def test_turn_slow_active_matches_planner_gates():
   f = nav_hud.turn_slow_active_from_nav
-  base = {"enabled": True, "valid": True, "maneuver_type": "turn", "maneuver_modifier": "left", "maneuver_distance_m": 150.0, "age_s": 1.0}
-  assert f(**base)
-  assert not f(**{**base, "enabled": False})
-  assert not f(**{**base, "valid": False})
-  assert not f(**{**base, "maneuver_distance_m": 400.0})
-  assert not f(**{**base, "age_s": 9.0})
-  assert not f(**{**base, "maneuver_type": "continue", "maneuver_modifier": "straight"})
+  assert f(enabled=True, valid=True, maneuver_type="turn", maneuver_modifier="left", maneuver_distance_m=150.0, age_s=1.0)
+  assert not f(enabled=False, valid=True, maneuver_type="turn", maneuver_modifier="left", maneuver_distance_m=150.0, age_s=1.0)
+  assert not f(enabled=True, valid=False, maneuver_type="turn", maneuver_modifier="left", maneuver_distance_m=150.0, age_s=1.0)
+  assert not f(enabled=True, valid=True, maneuver_type="turn", maneuver_modifier="left", maneuver_distance_m=400.0, age_s=1.0)
+  assert not f(enabled=True, valid=True, maneuver_type="turn", maneuver_modifier="left", maneuver_distance_m=150.0, age_s=9.0)
+  assert not f(enabled=True, valid=True, maneuver_type="continue", maneuver_modifier="straight", maneuver_distance_m=150.0, age_s=1.0)
 
 
 def _overlap(a, b):
@@ -240,13 +243,16 @@ def test_icon_placement_clear_of_existing_bottom_left_elements():
   small_alert_top = 30.0 + 1020.0 - 271.0
 
   normal = nav_hud.nav_icon_rect(content, radar_hud=False, dm_icon_visible=True, alert_active=False)
+  assert normal is not None
   assert not _overlap(normal, dm) and not _overlap(normal, sign_col)
   assert normal[1] + normal[3] <= 1050.0 and normal[0] >= 30.0
 
   no_dm = nav_hud.nav_icon_rect(content, radar_hud=False, dm_icon_visible=False, alert_active=False)
+  assert no_dm is not None
   assert no_dm[0] == 60.0 and not _overlap(no_dm, sign_col)
 
   with_radar = nav_hud.nav_icon_rect(content, radar_hud=True, dm_icon_visible=True, alert_active=False)
+  assert with_radar is not None
   assert not _overlap(with_radar, radar) and not _overlap(with_radar, sign_col)
   assert with_radar[1] + with_radar[3] < radar[1]
   assert with_radar[1] + with_radar[3] < small_alert_top or True

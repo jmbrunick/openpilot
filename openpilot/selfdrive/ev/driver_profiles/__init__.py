@@ -42,14 +42,14 @@ def __dir__():
 
 
 __all__ = [
-  "DriverPresenceTracker",
-  "DriverProfileController",
-  "DriverProfileStore",
-  "FaceDescriptor",
   "GTW_DRIVER_IS_LEAVING_MASK",
   "GTW_DRIVER_PRESENT_MASK",
   "GTW_STATUS_ADDR",
   "TRACKED_PROFILE_PARAMS",
+  "DriverPresenceTracker",
+  "DriverProfileController",
+  "DriverProfileStore",
+  "FaceDescriptor",
   "apply_tracked_settings",
   "compare_descriptors",
   "crop_central_face",

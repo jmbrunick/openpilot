@@ -158,8 +158,8 @@ MUTATIONS = (
   HistoricalMutation(
     name="rb-assist-default-on",
     source_path="openpilot/common/nap_params_keys.h",
-    original=b'{"NAPRoundaboutAssist", {PERSISTENT, BOOL, "0"}}',
-    replacement=b'{"NAPRoundaboutAssist", {PERSISTENT, BOOL, "1"}}',
+    original=b'{"EVRoundaboutAssist", {PERSISTENT, BOOL, "0"}}',
+    replacement=b'{"EVRoundaboutAssist", {PERSISTENT, BOOL, "1"}}',
     test_nodes=(
       f"{RB_GUIDE_TEST_PATH}::test_params_and_menu_wiring",
     ),
@@ -277,7 +277,7 @@ MUTATIONS += (
     name="rb-card-ring-slowdown-gated-on-assist-toggle",
     source_path=CARD,
     original=b"    rb_hint = live_map_roundabout_hint(rb_md)\n",
-    replacement=b"    rb_hint = live_map_roundabout_hint(rb_md) if Params().get_bool('NAPRoundaboutAssist') else None\n",
+    replacement=b"    rb_hint = live_map_roundabout_hint(rb_md) if Params().get_bool('EVRoundaboutAssist') else None\n",
     test_nodes=(
       f"{T}::test_card_and_mapd_never_read_the_assist_toggle",
     ),

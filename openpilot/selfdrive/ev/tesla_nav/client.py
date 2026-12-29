@@ -113,7 +113,7 @@ def parse_active_route(drive_state: dict[str, Any] | None) -> ActiveRoute | None
 
 
 def needs_token_refresh(cfg: dict[str, Any], now: float | None = None) -> bool:
-  t = time.time() if now is None else float(now)
+  t = time.time() if now is None else float(now)  # noqa: TID251
   if not cfg.get("access_token"):
     return True
   expires_at = _finite_float(cfg.get("token_expires_at")) or 0.0
@@ -130,7 +130,7 @@ def refresh_access_token(
   force: bool = False,
 ) -> tuple[bool, dict[str, Any], str]:
   """Refresh OAuth2 access_token using refresh_token and persist atomically."""
-  t = time.time() if now is None else float(now)
+  t = time.time() if now is None else float(now)  # noqa: TID251
   if not force and not needs_token_refresh(cfg, now=t):
     return True, cfg, ""
   if not cfg.get("client_id") or not cfg.get("refresh_token"):
@@ -321,7 +321,7 @@ def exchange_auth_code(
   timeout: float = DEFAULT_TIMEOUT_S,
 ) -> tuple[bool, dict[str, Any], str]:
   """Exchange a one-time Tesla OAuth2 authorization code for access + refresh tokens."""
-  t = time.time() if now is None else float(now)
+  t = time.time() if now is None else float(now)  # noqa: TID251
   code = extract_auth_code(raw_code_or_url)
   if not code:
     return False, cfg, "Missing authorization code (paste the redirected URL or code= value)"
