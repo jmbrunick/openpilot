@@ -42,13 +42,13 @@ def estimate_distance(params, det) -> tuple[float, str]:
     heights, sizes = [], []
     for x, y, size in lamps:
       d_size = cam.focal * PR.LENS_M / float(size) if size and size > 0 else None
-      if _valid(d_size):
+      if d_size is not None and _valid(d_size):
         sizes.append(float(d_size))
       if calib is not None:
         hit = PR.locate_lamp(SimpleNamespace(x=float(x), y=float(y), size=float(size)), PR.straight_path(calib[3]), cam, PR.view_from_calib(*calib[:3]))
         if hit is not None and _valid(hit.dist_m):
           # Reject a height estimate that is wildly inconsistent with the apparent size.
-          if not _valid(d_size) or 0.25 <= hit.dist_m / d_size <= 4.0:
+          if d_size is None or not _valid(d_size) or 0.25 <= hit.dist_m / d_size <= 4.0:
             heights.append(float(hit.dist_m))
     if heights:
       return float(statistics.median(heights)), "camera_height"

@@ -1,4 +1,5 @@
 import math
+from typing import Any
 
 import numpy as np
 import pytest
@@ -23,7 +24,7 @@ YUV = {
 
 class FakeParams:
   def __init__(self, calibrated=True):
-    self.d = {"EVFlashingRed": True}
+    self.d: dict[str, Any] = {"EVFlashingRed": True}
     if calibrated:
       self.d["CalibrationParams"] = b"calibration"
 
@@ -40,6 +41,7 @@ def lamp_frame(color=None, d=40.0, alternating=False):
   v = np.full_like(y, 128)
   if color is not None:
     cam = PR.camera_for_width(W)
+    assert cam is not None
     head = PR.HEAD_HEIGHT_M - (0.8 if alternating else 0.0)
     px = PR.project(cam, PR.view_from_calib(0.0, 0.0, 0.0), (d, 0.0, 1.22 - head))
     assert px is not None
