@@ -1,21 +1,19 @@
-"""Early radar lead: a fast-closing, moving, in-path radar track the camera
+"""Early radar lead: a fast-closing in-path or near-path radar track the camera
 has not matched yet.
 
 Oct 23 17:28 US 212: radar saw the slow car from 155 m closing ~9 m/s, but
 the camera lead read ~58 mph against a real ~36 mph, so the association
 velocity gate refused the track until ~55 m and the car then sat on the
-regen floor. Two narrow cases now take the radar track as leadOne:
+regen floor.
 
-  * camera speed disagrees: the vision lead is at long range and agrees
-    with the track in distance and lateral, only its speed is off, and
-    radar says slower (the direction that brakes, never one that pulls);
-  * lone track: no lead at all, the track alone.
-
-Both need the same gates, held continuously for EARLY_PERSIST_S: ego at
-speed, a measured track, inside a tight path corridor, moving in our
-direction (bridges, signs and stopped cars read ~0 m/s and never pass),
-closing fast, and inside a range / time-to-contact window. The follow law
-then starts its far, gentle close earlier.
+Dec 29 2026: extended to the radar's full usable range (no artificial distance
+or TTC cutoff) and to all non-oncoming fast-closing targets (including stopped
+vehicles at >= 15 mph / 6.7 m/s closing, and moving targets at >= 4.0 m/s
+closing). Gated by track stability (continuous measured persistence, genuine
+range closure, and lateral stability) and path corridor (in-path or near-path).
+Uncorroborated radar-only braking is continuously weighted by path alignment
+and vision corroboration inside unified_lead.py so overhead signs, bridges,
+and roadside objects never trigger hard braking.
 """
 from typing import Any
 from collections.abc import Sequence
@@ -24,12 +22,14 @@ from openpilot.selfdrive.controls.lib.radar_path_gate import path_lateral_m, tra
 
 EARLY_MIN_V_EGO_MS = 15.0
 EARLY_MIN_D_M = 40.0
-EARLY_MAX_D_M = 170.0
-EARLY_MIN_V_TRACK_MS = 6.0  # moving with us: stationary returns never qualify
-EARLY_MIN_CLOSE_MS = 4.0
-EARLY_MAX_TTC_S = 20.0
+EARLY_MIN_V_TRACK_MS = 6.0  # moving-with-us threshold for the lower (-4 m/s) close gate
+EARLY_MIN_CLOSE_MS = 4.0    # moving targets inside the tight corridor
+EARLY_FAST_CLOSE_MS = 6.7   # ~15 mph: any non-oncoming target (including stopped)
 EARLY_PATH_HALF_WIDTH_M = 1.2
+EARLY_NEAR_PATH_HALF_WIDTH_M = 2.0
 EARLY_PERSIST_S = 1.5
+EARLY_STABLE_MIN_CLOSE_M = 2.0  # must close at least this much over persistence (rejects frozen ghosts)
+EARLY_MAX_LAT_JUMP_M = 1.5      # single-step lateral jump resets persistence
 # Camera-disagree match: vision must be far and agree in d / lateral.
 EARLY_VISION_MIN_D_M = 50.0
 EARLY_VISION_D_GATE_M = 12.0
@@ -53,47 +53,73 @@ def early_track_gates(track: Any, v_ego: float, path_x: Sequence[float] | None,
     return False
   if not measured or float(v_ego) < EARLY_MIN_V_EGO_MS:
     return False
-  if not ((EARLY_HOLD_MIN_D_M if held else EARLY_MIN_D_M) <= d <= EARLY_MAX_D_M):
+  min_d = EARLY_HOLD_MIN_D_M if held else EARLY_MIN_D_M
+  if d < min_d:
     return False
-  v_track = float(v_ego) + v_rel
-  if v_track < EARLY_MIN_V_TRACK_MS or track_is_oncoming(track, v_ego):
+  if track_is_oncoming(track, v_ego):
     return False
-  if not held:
-    if v_rel > -EARLY_MIN_CLOSE_MS:
-      return False
-    if d / max(-v_rel, 1e-3) > EARLY_MAX_TTC_S:
-      return False
   if path_x is None or path_y is None or len(path_x) == 0:
     return False  # no path, no early lead
   lat = path_lateral_m(track, path_x, path_y)
-  half = EARLY_HOLD_HALF_WIDTH_M if held else EARLY_PATH_HALF_WIDTH_M
-  return lat is not None and abs(lat) <= half
+  if lat is None:
+    return False
+  abs_lat = abs(lat)
+  if held:
+    return abs_lat <= EARLY_HOLD_HALF_WIDTH_M
+
+  v_track = float(v_ego) + v_rel
+  fast_close = v_rel <= -EARLY_FAST_CLOSE_MS
+  if fast_close:
+    return abs_lat <= EARLY_NEAR_PATH_HALF_WIDTH_M
+  if v_track >= EARLY_MIN_V_TRACK_MS and v_rel <= -EARLY_MIN_CLOSE_MS:
+    return abs_lat <= EARLY_PATH_HALF_WIDTH_M
+  return False
 
 
 class EarlyRadarLead:
-  """Per-track persistence of the early gates."""
+  """Per-track persistence and stability of the early gates."""
 
   def __init__(self):
     self._since: dict[int, float] = {}
+    self._d_start: dict[int, float] = {}
+    self._last_lat: dict[int, float] = {}
     self.held_id: int | None = None
 
   def update(self, t: float, tracks: dict[int, Any], v_ego: float,
              path_x: Sequence[float] | None, path_y: Sequence[float] | None) -> list[Any]:
-    """Tracks that have held every gate for EARLY_PERSIST_S, nearest first.
+    """Tracks that have held every gate stably for EARLY_PERSIST_S, nearest first.
     A held track that still passes the keep gate comes first."""
     ok = []
-    since = {}
+    since: dict[int, float] = {}
+    d_start: dict[int, float] = {}
+    last_lat: dict[int, float] = {}
     held = None
+    now = float(t)
     for tid, tr in tracks.items():
+      lat = path_lateral_m(tr, path_x, path_y) if (path_x is not None and path_y is not None and len(path_x) > 0) else None
       if tid == self.held_id and early_track_gates(tr, v_ego, path_x, path_y, held=True):
         held = tr
-        since[tid] = self._since.get(tid, float(t))
+        since[tid] = self._since.get(tid, now)
+        d_start[tid] = self._d_start.get(tid, float(tr.dRel))
+        if lat is not None:
+          last_lat[tid] = float(lat)
         continue
-      if early_track_gates(tr, v_ego, path_x, path_y):
-        since[tid] = self._since.get(tid, float(t))
-        if float(t) - since[tid] >= EARLY_PERSIST_S - 1e-6:
+      if early_track_gates(tr, v_ego, path_x, path_y) and lat is not None:
+        lat_f = float(lat)
+        d_f = float(tr.dRel)
+        prev_lat = self._last_lat.get(tid)
+        if tid in self._since and prev_lat is not None and abs(lat_f - prev_lat) <= EARLY_MAX_LAT_JUMP_M:
+          since[tid] = self._since[tid]
+          d_start[tid] = self._d_start[tid]
+        else:
+          since[tid] = now
+          d_start[tid] = d_f
+        last_lat[tid] = lat_f
+        if now - since[tid] >= EARLY_PERSIST_S - 1e-6 and (d_start[tid] - d_f) >= EARLY_STABLE_MIN_CLOSE_M:
           ok.append(tr)
     self._since = since
+    self._d_start = d_start
+    self._last_lat = last_lat
     if held is None:
       self.held_id = None
     ok.sort(key=lambda tr: float(tr.dRel))
@@ -105,6 +131,8 @@ class EarlyRadarLead:
 
   def reset(self) -> None:
     self._since = {}
+    self._d_start = {}
+    self._last_lat = {}
     self.held_id = None
 
 

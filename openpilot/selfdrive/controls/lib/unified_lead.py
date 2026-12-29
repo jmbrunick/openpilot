@@ -352,6 +352,20 @@ NEED_KEEP_TF_FRAC = 0.5  # keep distance: standstill + half the follow time
 NEED_MARGIN = 1.25
 NEED_MILD_MS2 = 0.22  # an untrusted lead may always ease at the EV's mild settle
 
+# Uncorroborated far radar-only lead weighting (radar=True, low model_prob).
+# Keeps early radar-only braking continuous in closing speed, distance, and
+# path alignment while capping uncorroborated decel below hard braking so
+# overhead signs, bridges, and roadside objects never slam the brakes.
+UNCORR_FAR_LO_M = 40.0
+UNCORR_FAR_HI_M = 70.0
+UNCORR_VIS_LO = 0.15
+UNCORR_VIS_HI = 0.50
+UNCORR_PATH_Y0_M = 0.8
+UNCORR_PATH_Y1_M = 2.0
+UNCORR_PATH_MIN = 0.25
+UNCORR_RADAR_MAX_DECEL_MS2 = 1.35
+UNCORR_RADAR_GAIN = 0.55
+
 # Far rapid-brake path. Full credit inside our own half-width. None once
 # the lead is past a lane line (drifting out, adjacent lane, or a lateral
 # ghost). Smooth between, so a noisy yRel does not step the command.
@@ -718,6 +732,45 @@ def trust_bound(a: float, floor: float, trust: float) -> float:
   return float(floor) + min(1.0, max(0.0, float(trust))) * (a - float(floor))
 
 
+def uncorroborated_radar_scale(a_cmd: float, gap: float, y_rel: float = 0.0,
+                               curvature: float = 0.0, path_lat: float | None = None,
+                               model_prob: float | None = None, radar: bool | None = None,
+                               lock_owns: bool = False) -> float:
+  """Continuous weighting for far radar-only leads not yet corroborated by vision.
+
+  Identity when vision corroborates (model_prob >= UNCORR_VIS_HI), when
+  model_prob is not supplied, at close range (<= UNCORR_FAR_LO_M), when not
+  braking, or when gap-lock owns. For far uncorroborated radar targets, scales
+  braking smoothly with closing-speed/distance demand (already in a_cmd) and
+  path alignment (full on-path, gentle near-path), saturating below hard braking
+  so overhead signs, bridges, and roadside objects never trigger hard regen.
+  """
+  a = float(a_cmd)
+  if a >= 0.0 or radar is not True or lock_owns or model_prob is None:
+    return a
+  p = float(model_prob)
+  if not math.isfinite(p) or p >= UNCORR_VIS_HI:
+    return a
+  g = max(0.0, float(gap))
+  far_w = _smooth01((g - UNCORR_FAR_LO_M) / (UNCORR_FAR_HI_M - UNCORR_FAR_LO_M))
+  if far_w <= 0.0:
+    return a
+  vis_w = _smooth01((p - UNCORR_VIS_LO) / (UNCORR_VIS_HI - UNCORR_VIS_LO))
+  corr_w = 1.0 - far_w * (1.0 - vis_w)
+  if corr_w >= 1.0:
+    return a
+  if path_lat is not None and math.isfinite(float(path_lat)):
+    y = abs(float(path_lat))
+  else:
+    lane = abs(0.5 * float(curvature) * g * g)
+    y = max(0.0, abs(float(y_rel)) - lane)
+  path_w = 1.0 - (1.0 - UNCORR_PATH_MIN) * _smooth01(
+    (y - UNCORR_PATH_Y0_M) / (UNCORR_PATH_Y1_M - UNCORR_PATH_Y0_M))
+  cap = UNCORR_RADAR_MAX_DECEL_MS2 * path_w
+  a_uncorr = -cap * math.tanh((-a * UNCORR_RADAR_GAIN) / max(cap, 1e-3))
+  return corr_w * a + (1.0 - corr_w) * a_uncorr
+
+
 def speed_ceiling_accel(v_ego: float, v_cap: float) -> float:
   """Speed-error term for MAX / curve caps.
 
@@ -912,6 +965,9 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
   # Off-path far rapid decel must not keep a deep floor that re-firms the blend.
   a_l = credited_rapid_lead(a_l, slack, v_close, path_credit)
   a_cmd = trust_bound(a_cmd, hard_decel_floor(gap_f, v_e, v_l, a_l, t_follow), trust)
+  a_cmd = uncorroborated_radar_scale(
+    a_cmd, gap_f, y_rel, curvature, path_lat, model_prob, radar, lock_owns,
+  )
 
   # A locked gap is the driver's setpoint. MAX does not hold it back.
   # A curve cap, when the planner passes one, still does.

@@ -81,8 +81,14 @@ def test_lead_close_hold_covers_status_flicker_and_far_bosch():
   )
   assert d_use == pytest.approx(160.0)
   assert lead_close_should_cap(160.0, model_prob=0.2, radar=True)
+  # Radar tracks use the sensor's full usable range (no artificial 200 m ceiling).
   d_use, v_use, held_d, held_v, age = resolve_lead_close_hold(
     True, 220.0, 22.0, 80.0, 22.0, 0.10, 0.05, model_prob=1.0, radar=True,
+  )
+  assert d_use == pytest.approx(220.0)
+  # Vision-only tracks past the ceiling still drop.
+  d_use, v_use, held_d, held_v, age = resolve_lead_close_hold(
+    True, 220.0, 22.0, 80.0, 22.0, 0.10, 0.05, model_prob=1.0, radar=False,
   )
   assert d_use is None
   assert not lead_close_should_cap(220.0, model_prob=1.0, radar=True)
