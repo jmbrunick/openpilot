@@ -198,3 +198,50 @@ class PreAPLaunchCapBoost:
     # Strictly never boost when closing on a slower or stopped lead (dv <= 0).
     if dv <= LAUNCH_CAP_EXIT_DV_MIN or v_l < LAUNCH_CAP_LEAD_V_MIN or float(a_target) <= 0.0:
       self.reset()
+      return a_min, base_a_max
+
+    entered = False
+    at_standstill = v_e <= LAUNCH_CAP_STANDSTILL_V_MAX
+    outside_gap = d >= gap_set
+    if not self.active:
+      if (confirmed and in_range and v_e < LAUNCH_CAP_ENTER_V_EGO_MAX
+          and dv >= LAUNCH_CAP_ENTER_DV_MIN and (at_standstill or outside_gap)):
+        self.active = True
+        self.from_standstill = at_standstill
+        entered = True
+    else:
+      if not confirmed or not in_range or v_e >= LAUNCH_CAP_EXIT_V_EGO_MAX:
+        self.active = False
+        self.from_standstill = False
+
+    if self.active:
+      # Taper smoothly as speed approaches exit and as ego catches lead speed inside gap_set.
+      v_fade = 1.0 if v_e <= 9.0 else max(0.0, (LAUNCH_CAP_EXIT_V_EGO_MAX - v_e) / (LAUNCH_CAP_EXIT_V_EGO_MAX - 9.0))
+      if self.from_standstill:
+        gap_fade = 1.0
+      elif d >= gap_set:
+        gap_fade = 1.0
+      else:
+        gap_fade = max(0.0, min(1.0, (d - (gap_set - LAUNCH_CAP_GAP_FADE_M)) / max(LAUNCH_CAP_GAP_FADE_M, 1e-3)))
+      if d > gap_set or dv >= LAUNCH_CAP_ENTER_DV_MIN:
+        catch_fade = 1.0
+      else:
+        catch_fade = max(0.0, min(1.0, dv / max(LAUNCH_CAP_ENTER_DV_MIN, 1e-3)))
+      target_w = v_fade * gap_fade * catch_fade
+    else:
+      target_w = 0.0
+
+    if entered:
+      # Engage immediately on confirmed lead departure (no 0.5 s 0.30 m/s^2 flat spot;
+      # LongControl still caps at a_target and VDAS/pedal smoothing shapes the ramp).
+      self.w = target_w
+    else:
+      frame = max(0.0, min(0.1, float(dt)))
+      tau = LAUNCH_CAP_RISE_TAU_S if target_w > self.w else LAUNCH_CAP_FALL_TAU_S
+      self.w += min(1.0, frame / (tau + frame)) * (target_w - self.w)
+      if target_w <= 0.0 and self.w < 1e-3:
+        self.w = 0.0
+
+    boost_cap = _interp_launch_cap(v_e)
+    boosted = base_a_max + self.w * max(0.0, boost_cap - base_a_max)
+    return a_min, max(base_a_max, boosted)
