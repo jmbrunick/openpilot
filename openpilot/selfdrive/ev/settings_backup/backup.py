@@ -135,7 +135,6 @@ BACKED_UP_OPENPILOT_KEYS: tuple[str, ...] = (
   "LongitudinalPersonality",
   "DisengageOnAccelerator",
   "IsMetric",
-  "NavigationEnabled",
 )
 
 # Settings introduced on EV* keys directly (no NAP* predecessor).
@@ -143,11 +142,6 @@ EV_ONLY_KEYS: tuple[str, ...] = (
   "EVCoopBraking",
   "EVLatHandoffMode",
   "EVMaxSpeedUpdatesMap",
-  # Tesla MCU2 Nav Sync toggles + one-time setup prompt flag. Credentials/tokens
-  # live in /data/media/0/ev/tesla_nav_config.json, which also survives fork switches.
-  "EVTeslaNavEnabled",
-  "EVNavTurnSlowEnabled",
-  "EVTeslaNavSetupPrompted",
   "EVDriverProfilesEnabled",
 )
 
@@ -195,9 +189,7 @@ _BOOL_KEYS = frozenset({
   "NAPRadarIgnoreHwFail", "NAPRadarIgnoreSensorDirty",
   "NAPForcePreAP", "NAPiBoosterEnabled",
   # Stock openpilot bools
-  "DisengageOnAccelerator", "IsMetric", "NavigationEnabled",
-  # Tesla MCU2 Nav Sync
-  "EVTeslaNavEnabled", "EVNavTurnSlowEnabled", "EVTeslaNavSetupPrompted",
+  "DisengageOnAccelerator", "IsMetric",
   "EVDriverProfilesEnabled",
 })
 

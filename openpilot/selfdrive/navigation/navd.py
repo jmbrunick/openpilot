@@ -103,13 +103,7 @@ class RouteEngine:
 
     token = self.mapbox_token
     if self.api is not None:
-      try:
-        token = self.api.get_token()
-      except Exception:
-        token = None  # no device key: fall through to the EV open routing fallback
-    if self.api is not None and not token:
-      self.apply_route_steps(self.ev_fallback_route(destination))
-      return
+      token = self.api.get_token()
 
     params = {
       'access_token': token,
@@ -133,36 +127,16 @@ class RouteEngine:
 
       r = resp.json()
       if len(r['routes']):
-        self.apply_route_steps(r['routes'][0]['legs'][0]['steps'])
+        self.route = r['routes'][0]['legs'][0]['steps']
+        self.route_geometry = [np.array(step['geometry']['coordinates'], dtype=np.float64).reshape((-1, 2)) for step in self.route]
+        self.step_idx = 0
       else:
         cloudlog.warning("Got empty route response")
-        self.apply_route_steps(self.ev_fallback_route(destination))
+        self.clear_route()
 
     except requests.exceptions.RequestException:
       cloudlog.exception("failed to get route")
-      self.apply_route_steps(self.ev_fallback_route(destination))
-
-  def apply_route_steps(self, steps):
-    if steps:
-      self.route = steps
-      self.route_geometry = [np.array(step['geometry']['coordinates'], dtype=np.float64).reshape((-1, 2)) for step in self.route]
-      self.step_idx = 0
-    else:
       self.clear_route()
-
-  def ev_fallback_route(self, destination):
-    """EV: free OSRM route when Mapbox / comma prime is unavailable (ev/tesla_nav/routing_fallback.py)."""
-    try:
-      from openpilot.selfdrive.ev.tesla_nav.routing_fallback import fetch_osrm_route
-      if self.last_position is None:
-        return None
-      steps = fetch_osrm_route(tuple(self.last_position), tuple(destination))
-      if steps:
-        cloudlog.warning("navd: using EV open routing fallback")
-      return steps
-    except Exception:
-      cloudlog.exception("navd: EV routing fallback failed")
-      return None
 
   def send_instruction(self):
     msg = messaging.new_message('navInstruction', valid=True)
