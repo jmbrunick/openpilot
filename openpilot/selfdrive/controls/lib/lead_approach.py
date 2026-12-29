@@ -746,9 +746,13 @@ def lead_close_should_cap(d_rel, model_prob=None, radar=None, active=False) -> b
   if d_rel is None:
     return False
   d = float(d_rel)
-  d_max = LEAD_CLOSE_MAX_M + (LEAD_APPROACH_MAX_HOLD_M if active else 0.0)
-  if d <= 0.0 or d > d_max:
+  if d <= 0.0:
     return False
+  # Radar tracks use the sensor's full usable range with no artificial ceiling.
+  if radar is not True:
+    d_max = LEAD_CLOSE_MAX_M + (LEAD_APPROACH_MAX_HOLD_M if active else 0.0)
+    if d > d_max:
+      return False
   return lead_approach_track_ok(d, model_prob, radar, active=active)
 
 
@@ -772,7 +776,7 @@ def resolve_lead_close_hold(status, d_rel, v_lead, held_d, held_v, held_age, dt,
     return d, v, d, v, 0.0
 
   past_bosch = (
-    d_rel is not None and float(d_rel) > LEAD_CLOSE_MAX_M + LEAD_APPROACH_MAX_HOLD_M
+    (radar is not True) and d_rel is not None and float(d_rel) > LEAD_CLOSE_MAX_M + LEAD_APPROACH_MAX_HOLD_M
   )
   if past_bosch or held_d is None or held_v is None:
     return None, None, None, None, 0.0
