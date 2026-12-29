@@ -268,14 +268,14 @@
         "controlsd",
         "lagd"
       ],
-      "source": "2c912ca5de3b1ee9|0000025d--6eb6bcbca4--4",
-      "source_bytes": 8287366,
-      "source_sha256": "ca3bfc37b118f0e1987c2177b77b7446d44fbc7806cc5fae71c2ed79d4776fff"
+      "source": "aebd8f1d4ea16066|000002d8--5850d3ea5c--2",
+      "source_bytes": 12375667,
+      "source_sha256": "1770f70d8f8053e5b1984ed4f9d704be8d58f6d55b59cafd6aa11109aaf777c1"
     }
   ],
   "expected_cases": 16,
   "expected_params_digest": "39222ea1947da902789761de487c2f308ebe66c6b2242c983a7cf9d9d64913d3",
-  "expected_sources_digest": "73a05665dbaaf10abae7f7566e53cfb2e90f30ef7aafa5f4ce035d9b71298ca7",
+  "expected_sources_digest": "f38966ac5909772894cb2002f4334eabd6db01654d80a208d4e8fa055ce7ec28",
   "expected_tasks": 66,
   "inventory": "active",
   "partition": {

@@ -31,8 +31,9 @@ def simulate(*, gap0=6.0, lvl=4, lead=None, T=40.0, max_mph=40.0, launch_on=True
   _set(lvl)
   pl = LongitudinalPlanner(make_preap_params(), init_v=0.0)
   if not launch_on:
+    assert pl._unified is not None
     step = pl._unified.step
-    assert callable(step)
+    assert step is not None
     pl._unified.step = lambda **kw: step(**{**kw, "launch_on": False})
   x_ego = v_ego = a_ego = 0.0
   x_lead, v_lead = gap0, 0.0

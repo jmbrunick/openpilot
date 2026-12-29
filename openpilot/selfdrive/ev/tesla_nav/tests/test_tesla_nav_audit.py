@@ -1,7 +1,6 @@
 """Audit tests: Fleet API endpoints, OSRM routing fallback, nav icon state/placement, walkthrough + fork switch."""
 from __future__ import annotations
 
-from typing import Any
 
 import json
 import os
@@ -224,13 +223,12 @@ def test_icon_state_rules():
 
 def test_turn_slow_active_matches_planner_gates():
   f = nav_hud.turn_slow_active_from_nav
-  base: dict[str, Any] = {"enabled": True, "valid": True, "maneuver_type": "turn", "maneuver_modifier": "left", "maneuver_distance_m": 150.0, "age_s": 1.0}
-  assert f(**base)
-  assert not f(**{**base, "enabled": False})
-  assert not f(**{**base, "valid": False})
-  assert not f(**{**base, "maneuver_distance_m": 400.0})
-  assert not f(**{**base, "age_s": 9.0})
-  assert not f(**{**base, "maneuver_type": "continue", "maneuver_modifier": "straight"})
+  assert f(enabled=True, valid=True, maneuver_type="turn", maneuver_modifier="left", maneuver_distance_m=150.0, age_s=1.0)
+  assert not f(enabled=False, valid=True, maneuver_type="turn", maneuver_modifier="left", maneuver_distance_m=150.0, age_s=1.0)
+  assert not f(enabled=True, valid=False, maneuver_type="turn", maneuver_modifier="left", maneuver_distance_m=150.0, age_s=1.0)
+  assert not f(enabled=True, valid=True, maneuver_type="turn", maneuver_modifier="left", maneuver_distance_m=400.0, age_s=1.0)
+  assert not f(enabled=True, valid=True, maneuver_type="turn", maneuver_modifier="left", maneuver_distance_m=150.0, age_s=9.0)
+  assert not f(enabled=True, valid=True, maneuver_type="continue", maneuver_modifier="straight", maneuver_distance_m=150.0, age_s=1.0)
 
 
 def _overlap(a, b):
