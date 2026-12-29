@@ -8,13 +8,12 @@ so a stop on a cross street (approach bearing ~90 deg off) never matches.
 """
 from __future__ import annotations
 
-import json
 import math
 import os
-import tempfile
 import time
 from dataclasses import dataclass, field
 
+from openpilot.selfdrive.ev.map_backup import durable_load_json, durable_write_json, load_latest_snapshot_file, log_trim
 from openpilot.selfdrive.nap_stopmap.seed import FLAG_ALL_WAY, FLAG_DIRECTED, Approach, load_file, read_bbox, seed_files
 
 CELL_DEG = 0.01
@@ -108,6 +107,7 @@ class LearnedStore:
     self.items: list[Learned] = []
     self.dirty = False
     self.mtime = 0.0
+    self._corrupt_unrecoverable = False
     self.load()
 
   def _file_mtime(self) -> float:
@@ -126,25 +126,35 @@ class LearnedStore:
 
   def load(self) -> None:
     self.mtime = self._file_mtime()
-    try:
-      with open(self.path) as f:
-        raw = json.load(f)
-      self.items = [Learned.from_json(d) for d in raw.get("stops", [])]
-    except (OSError, ValueError, KeyError, TypeError):
+    raw, source = durable_load_json(
+      self.path,
+      validator=lambda d: isinstance(d, dict) and isinstance(d.get("stops", []), list),
+      snapshot_loader=lambda: load_latest_snapshot_file(
+        os.path.basename(self.path), ev_dir=os.path.dirname(self.path) or None
+      ),
+    )
+    if source == "corrupt":
+      self._corrupt_unrecoverable = True
+      return
+    self._corrupt_unrecoverable = False
+    if raw is None:
       self.items = []
+      return
+    try:
+      self.items = [Learned.from_json(d) for d in raw.get("stops", [])]
+    except (KeyError, TypeError, ValueError):
+      self._corrupt_unrecoverable = True
 
   def save(self) -> bool:
-    try:
-      os.makedirs(os.path.dirname(self.path), exist_ok=True)
-      fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.path), prefix=".stops_")
-      with os.fdopen(fd, "w") as f:
-        json.dump({"version": 1, "stops": [s.to_json() for s in self.items]}, f)
-      os.replace(tmp, self.path)
+    if self._corrupt_unrecoverable and not self.items:
+      return False
+    payload = {"version": 1, "stops": [s.to_json() for s in self.items]}
+    if durable_write_json(self.path, payload, compact=True):
+      self._corrupt_unrecoverable = False
       self.dirty = False
       self.mtime = self._file_mtime()
       return True
-    except OSError:
-      return False
+    return False
 
   def clear(self) -> int:
     n = len(self.items)
@@ -173,7 +183,9 @@ class LearnedStore:
       self.items.append(s)
       if len(self.items) > MAX_LEARNED:
         self.items.sort(key=lambda x: x.last_t)
-        del self.items[0]
+        dropped = len(self.items) - MAX_LEARNED
+        del self.items[:dropped]
+        log_trim("stop_signs_learned", dropped, len(self.items), MAX_LEARNED)
     elif kind == SRC_CAM:
       s.lat, s.lon, s.kind = lat, lon, SRC_CAM  # the camera line is the better position
     elif s.kind != SRC_CAM:

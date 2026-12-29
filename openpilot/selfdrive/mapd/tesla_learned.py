@@ -35,8 +35,8 @@ saves at once).
 from __future__ import annotations
 
 import collections
-import json
 
+from openpilot.selfdrive.ev.map_backup import durable_load_json, durable_write_json, load_latest_snapshot_file, log_trim
 from openpilot.selfdrive.nap import speed_units
 import os
 
@@ -84,16 +84,23 @@ class TeslaLearned:
     self._cur_wall = 0.0
     self.loaded = False
     self.n_active = 0
+    self._corrupt_unrecoverable = False
 
   # ---- persistence ----
   def load(self) -> None:
     self.loaded = True
-    try:
-      with open(self.path) as f:
-        d = json.load(f)
-      rows = d.get("rows", []) if isinstance(d, dict) else []
-    except (OSError, ValueError):
+    d, source = durable_load_json(
+      self.path,
+      validator=lambda x: isinstance(x, dict) and isinstance(x.get("rows", []), list),
+      snapshot_loader=lambda: load_latest_snapshot_file(FILENAME, ev_dir=os.path.dirname(self.path) or None),
+    )
+    if source == "corrupt":
+      self._corrupt_unrecoverable = True
       return
+    self._corrupt_unrecoverable = False
+    if d is None:
+      return
+    rows = d.get("rows", [])
     out = {}
     for r in rows:
       try:
@@ -113,19 +120,17 @@ class TeslaLearned:
   def save(self, mono: float, force: bool = False) -> bool:
     if not self.dirty:
       return False
+    if self._corrupt_unrecoverable and not self.rows:
+      return False
     if not force and self._save_t is not None and mono - self._save_t < SAVE_PERIOD_S:
       return False
     self._save_t = mono
-    tmp = self.path + ".tmp"
-    try:
-      os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-      with open(tmp, "w") as f:
-        json.dump({"v": VERSION, "bin_m": BIN_M, "rows": list(self.rows.values())}, f, separators=(",", ":"))
-      os.replace(tmp, self.path)
+    payload = {"v": VERSION, "bin_m": BIN_M, "rows": list(self.rows.values())}
+    if durable_write_json(self.path, payload, compact=True):
+      self._corrupt_unrecoverable = False
       self.dirty = False
       return True
-    except OSError:
-      return False
+    return False
 
   # ---- lookups ----
   def limit_ms(self, way_id: int, s: float | None) -> float | None:
@@ -214,5 +219,7 @@ class TeslaLearned:
   def _cap(self) -> None:
     if len(self.rows) <= MAX_ROWS:
       return
+    dropped = len(self.rows) - PRUNE_TO
     keep = sorted(self.rows.items(), key=lambda kv: kv[1][LAST], reverse=True)[:PRUNE_TO]
     self.rows = dict(keep)
+    log_trim("tesla_learned", dropped, len(self.rows), MAX_ROWS)

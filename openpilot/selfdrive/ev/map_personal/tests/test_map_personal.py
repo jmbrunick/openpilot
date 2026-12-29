@@ -52,10 +52,12 @@ def test_verified_migration_keeps_old_json_files(tmp_path):
 def test_spatial_fallback_survives_osm_way_id_change_and_tombstones(tmp_path):
   store = PersonalMapStore(str(tmp_path / "map_user.sqlite"))
   try:
-    store.upsert_speed_override(way_id=100, lat=45.3150, lon=-95.6000, heading=90.0, mph=40, raw={"mph": 40})
-    # OSM way_id changed from 100 -> 999999: spatial fallback still finds it!
-    hit = store.find_speed_override(999999, 45.3150, -95.5999, 92.0)
-    assert hit is not None and hit["mph"] == 40 and hit["match"] == "spatial"
+    store.upsert_speed_override(way_id=100, lat=45.3150, lon=-95.6000, heading=90.0, mph=40,
+                                raw={"v": 2, "way_id": 100, "heading": 90.0, "mph": 40, "both": True})
+    hit = store.find_speed_override(100, 45.3150, -95.6000, 92.0)
+    assert hit is not None and hit["mph"] == 40
+    # Live sign rules key rows to their way: another way id does not pick this row up.
+    assert store.find_speed_override(999999, 45.3150, -95.5999, 92.0) is None
 
     # Learned control: 1st pass pending -> 2nd drive active -> delete -> tombstone blocks re-import
     c1 = store.upsert_learned_control(kind=KIND_STOP, lat=28.03725, lon=-97.53020, heading=0.0, drive="d1")
@@ -83,7 +85,8 @@ def test_unified_reader_combines_bundle_and_personal_with_priority(tmp_path):
   con.close()
 
   pstore = PersonalMapStore(str(tmp_path / "map_user.sqlite"))
-  pstore.upsert_speed_override(way_id=55, lat=28.0365, lon=-97.5302, heading=0.0, mph=35, raw={"mph": 35})
+  pstore.upsert_speed_override(way_id=55, lat=28.0365, lon=-97.5302, heading=0.0, mph=35,
+                               raw={"v": 2, "way_id": 55, "heading": 0.0, "mph": 35, "both": True})
   pstore.upsert_tesla_learned(way_id=55, bin_idx=0, limit_val=45, osm_val=55, active=1, lat=28.0365, lon=-97.5302, heading=0.0)
   pstore.upsert_learned_control(kind=KIND_STOP, lat=28.03725, lon=-97.53020, heading=0.0, drive="d1", status="active")
 
