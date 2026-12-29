@@ -30,6 +30,9 @@ from openpilot.selfdrive.mapd.map_speed_policy import (
   MapCruiseHold, apply_map_speed_kph, decide_map_cruise, effective_map_limit_ms,
   map_slew_a_ms2, read_map_speed_params, should_write_preap_pedal, slew_map_speed_ms,
 )
+from openpilot.selfdrive.nap.max_speed_map_override.max_speed_map_override import (
+  MaxSpeedMapOverride, read_enabled as read_max_speed_map_enabled, read_sign_confirm_seq, save_manual_limit,
+)
 from openpilot.selfdrive.mapd.roundabout import (
   RB_EXIT_RESTORE_MS2,
   RingExitGate,
@@ -301,6 +304,9 @@ class Car:
 
     self.v_cruise_helper = VCruiseHelper(self.CP)
     self._map_hold = MapCruiseHold()
+    self._max_speed_map = MaxSpeedMapOverride()  # EVMaxSpeedUpdatesMap
+    self._max_speed_map_on = True
+    self._sign_confirm_seq: int | None = None
     self._curve_max = CurveMaxHold()
     self._map_slew_ms: float | None = None
     self._last_pedal_kph: float | None = None
@@ -330,11 +336,15 @@ class Car:
       from opendbc.car.tesla.preap.radar_donor_vin import RadarDonorVinCommissioner
 
       from openpilot.selfdrive.controls.lib.lead_approach import install_preap_plant_regen_guard
+      from openpilot.selfdrive.controls.lib.preap_lowspeed_pedal import install_preap_lowspeed_pedal_fix
 
       install_blinker_lat_pause()
+      from openpilot.selfdrive.nap.coop_braking.coop_braking import install_coop_braking
+      install_coop_braking()  # NAP co-op braking (after the engagement patches it wraps)
       install_body_controls_test()
       install_force_offroad_handoff()
       install_preap_plant_regen_guard()
+      install_preap_lowspeed_pedal_fix()
 
       def store_donor_vin(vin: str) -> None:
         nap_conf.radar_donor_vin = vin
@@ -591,10 +601,66 @@ class Car:
       self._map_slew_ms = None
     elif not map_valid:
       self._map_slew_ms = None
+    # EVMaxSpeedUpdatesMap: stalk MAX change holds now; the map limit is saved
+    # only when the driver pulls the engage stalk within the 5 s commit window.
+    # Pre-AP napStalkSeq bumps once per in-session engage-stalk pull (a pull
+    # while already engaged); a fresh engage from off does not bump it.
+    stalk_seq = int(getattr(CS, "napStalkSeq", 0) or 0) & 0xFF
+    prev_stalk_seq = getattr(self, "_msm_stalk_seq", None)
+    self._msm_stalk_seq = stalk_seq
+    msm_stalk_pull = prev_stalk_seq is not None and stalk_seq != prev_stalk_seq
+    if not hasattr(self, "_max_speed_map"):
+      self._max_speed_map = MaxSpeedMapOverride()
+    msm_anchor = None
+    if md is not None and int(getattr(md, "wayId", 0) or 0) > 0:
+      msm_anchor = {
+        "way_id": int(md.wayId),
+        "lat": float(md.latitude),
+        "lon": float(md.longitude),
+        "heading": float(md.bearingDeg),
+      }
+    msm = self._max_speed_map.update(
+      enabled=bool(getattr(self, "_max_speed_map_on", False)),
+      engaged=session_engaged,
+      mode=self._map_speed_mode,
+      raw_kph=raw_kph,
+      raw_posted_kph=raw_posted_kph,
+      offset_kph=map_offset_kph,
+      now=time.monotonic(),
+      long_active=soft_long,
+      self_wrote_pedal=self_wrote_pedal,
+      stalk_routed_elsewhere=bool(follow_stalk),
+      take_speed_now=bool(take_speed_now),
+      metric=bool(getattr(self, "is_metric", False)),
+      anchor=msm_anchor,
+      sign_confirm_seq=getattr(self, "_sign_confirm_seq", None),
+      stalk_pull=msm_stalk_pull,
+    )
+    if msm.released_by_sign:
+      self._map_hold.sticky_set_kph = None
+      self._map_hold.follow_override_until = 0.0
+      dec.sticky = False
+      dec.follow_override = False
+      if posted_kph is not None and posted_kph > 0:
+        dec.seed_kph = float(posted_kph)
+        self._map_hold.held_max_kph = float(posted_kph)
+    if msm.save_mph is not None:
+      if save_manual_limit(msm.save_mph, time.monotonic(), self.params,
+                           metric=bool(getattr(self, "is_metric", False)), anchor=msm.save_anchor):
+        cloudlog.warning("card: stalk pull saved max speed as map limit mph=%s", msm.save_mph)
+    msm_seed = None
+    if msm.hold_kph is not None:
+      self._map_hold.held_max_kph = float(msm.hold_kph)
+      if msm.adjust or abs(float(raw_kph) - float(msm.hold_kph)) > MANUAL_SET_EPS_KPH:
+        msm_seed = float(msm.hold_kph)
     # seed_kph is a one-shot write (engage, posted raise, stalk step).
     # Sticky hold uses driver_kph / follow_override — do not write pedal
     # every frame or CI.update's stalk step is undone.
-    if dec.seed_kph is not None:
+    if msm.hold_kph is not None:
+      preap_v_cruise_kph = float(msm.hold_kph)
+      if msm_seed is not None:
+        self._map_slew_ms = map_slew_from_displayed_kph(msm_seed, map_offset_kph)
+    elif dec.seed_kph is not None:
       preap_v_cruise_kph = dec.seed_kph
       self._map_slew_ms = map_slew_from_displayed_kph(dec.seed_kph, map_offset_kph)
     else:
@@ -639,6 +705,8 @@ class Car:
     preap_v_cruise_kph = float(curve_out.hud_kph)
     restore_seed_kph = curve_out.restore_seed_kph
     seed_kph = dec.seed_kph if restore_seed_kph is None else float(restore_seed_kph)
+    if msm_seed is not None and restore_seed_kph is None:
+      seed_kph = msm_seed
     if restore_seed_kph is not None:
       self._map_slew_ms = map_slew_from_displayed_kph(float(restore_seed_kph), map_offset_kph)
     if exiting_ring:
@@ -982,6 +1050,16 @@ class Car:
     if not self.CP.passive and initialized:
       self.controls_update(CS, self.sm['carControl'])
 
+    if getattr(self, "_tesla_preap", False):
+      # NAP co-op braking: the commanded accel decides the 1.5 s slowing window.
+      from openpilot.selfdrive.nap.coop_braking.coop_braking import note_command, poll_stoplight
+      note_command(self.sm['carControl'])
+      poll_stoplight()  # red light ahead holds a from-stop co-op release
+      from openpilot.selfdrive.nap.coop_braking.coop_braking import note_map
+      note_map(self.sm)  # parking lot / off road holds a from-stop co-op release
+      from openpilot.selfdrive.nap.coop_braking.coop_braking import note_lead
+      note_lead(self.sm)  # stopped / closing lead keeps a co-op release paused
+
     self.initialized_prev = initialized
     self.CS_prev = CS
 
@@ -997,6 +1075,8 @@ class Car:
     self._map_step_down_on = read_hypermile_step_down(self.params)
     self._map_speed_lookahead = lookahead
     self._map_speed_accel = accel
+    self._max_speed_map_on = read_max_speed_map_enabled(self.params)
+    self._sign_confirm_seq = read_sign_confirm_seq(self.params)
 
   def _live_map_offset_kph(self, raw_posted_kph: float | None,
                            maps_posted: bool | None = None) -> float:

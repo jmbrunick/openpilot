@@ -465,18 +465,21 @@ def parse_confirmed(raw) -> dict | None:
   if d.get("auto") in AUTO_SOURCES:
     out["auto"] = str(d["auto"])
   if d.get("manual"):
-    out["manual"] = True   # popup entry (limit_source.py): starts where the car is, no sign search
+    out["manual"] = True   # popup / stalk entry (limit_source.py): no sign search
+  if d.get("forward_only"):
+    out["forward_only"] = True   # stalk override: forward-only from first-bump anchor, directional
   return out
 
 
 # Auto-confirm sources (EVSignAutoConfirm). The stored row says which map agreed.
 AUTO_SOURCES = ("tesla", "osm", "sign")   # "sign": tiered tier-1 (EVSpeedSignAutoConfirm, sign alone)
 MANUAL_SOURCE = "manual"   # driver-entered limit from the LIMIT-plate long-press popup
+STALK_SOURCE = "manual_stalk"   # forward-only stalk MAX override (EVMaxSpeedUpdatesMap)
 
 
 def row_source(conf: dict) -> str:
   if conf.get("manual"):
-    return MANUAL_SOURCE
+    return STALK_SOURCE if conf.get("forward_only") else MANUAL_SOURCE
   return f"sign_auto_{conf['auto']}" if conf.get("auto") in AUTO_SOURCES else "sign_yes"
 
 
@@ -535,18 +538,13 @@ class SpeedOverrides:
 
   def find(self, way_id: int, bearing: float | None, lat: float | None = None, lon: float | None = None,
            coords=None) -> dict | None:
-    """Row that sets the limit at this point. Sign chains first: the nearest sign behind the point
-    along its chain (ties: newest). Else the newest legacy row covering it. Spans ignore the heading."""
+    """Row that sets the limit at this point. Sign chains first: the nearest chain behind the point
+    (same-direction preferred over opposite-direction both=True chains; directional both=False chains
+    match their own direction only; ties: newest). Else the newest non-chain row covering it."""
     pos = None
     if any(e.get("chain") for e in self.entries):
       pos = along_way(lat, lon, coords) or (None, None)
-      best_c, best_d = None, 1e18
-      for e in self.entries:
-        if not e.get("chain"):
-          continue
-        dd = chain_dist(e, way_id, pos[0])
-        if dd is not None and dd <= best_d:
-          best_c, best_d = e, dd
+      best_c = chain_at(self.entries, way_id, pos[0], bearing=bearing)
       if best_c is not None:
         return best_c
     best = None
@@ -611,7 +609,9 @@ class SpeedOverrides:
     gone = []
     for e in self.entries:
       if e.get("chain"):
-        if chain_dist(e, way_id, pos[0]) is not None:
+        if chain_dist(e, way_id, pos[0]) is not None and (
+            e.get("both", True) or bearing is None
+            or heading_delta(e.get("heading", 0.0), bearing) <= HEADING_MATCH_DEG):
           gone.append(e)
         continue
       if int(e["way_id"]) != int(way_id):
@@ -674,10 +674,14 @@ class SpeedOverrides:
         from_s = round(s_at, 1)
         sign_pt = _point_at(coords, from_s)
       back_m = None
-      if conf.get("manual"):
-        # Manual Save (Oct 27 2026): the driver fixes a limit that has already been wrong for a
-        # while, so the row covers the whole current map-limit stretch -- from the previous map
-        # limit change behind the car to the next one ahead (both directions of travel).
+      forward_only = bool(conf.get("forward_only"))
+      if conf.get("manual") and forward_only:
+        # Stalk override: strictly forward-only from the first-bump anchor up to the next
+        # speed-limit change ahead (never walks backward; directional to this heading).
+        chain = build_chain(int(way_id), from_s, d, coords, db, carry_m=-1.0, mph=int(conf["mph"]))
+      elif conf.get("manual"):
+        # Manual Save (LIMIT-plate popup): covers the current map-limit stretch from the
+        # previous map limit change behind the car to the next one ahead (both directions).
         st = manual_stretch(int(way_id), from_s, d, coords, db)
         if st is not None:
           way_id, from_s, d, coords, chain, back_m = st
@@ -688,7 +692,7 @@ class SpeedOverrides:
         chain = build_chain(int(way_id), from_s, d, coords, db, mph=int(conf["mph"]))
       sign_at, cut = "located", 0.0
       if conf.get("manual"):
-        sign_at = "manual_stretch" if back_m is not None else "manual"   # never moved at load
+        sign_at = "manual_forward" if forward_only else ("manual_stretch" if back_m is not None else "manual")
       elif ahead <= 0.0:   # no located sign: the chain starts at the read point, behind the sign
         cut, sign_at = sign_cut_m(chain, int(conf["mph"]), db)
         chain = trim_chain(chain, cut)
@@ -700,17 +704,35 @@ class SpeedOverrides:
             way_id = w0
           sign_pt = _point_at(coords, from_s)
       ways = {int(sp[0]) for sp in chain}
+      src = row_source(conf)
+      rounded_chain = [[sp[0]] + [round(float(x), 1) for x in sp[1:]] for sp in chain]
+      new_chain_probe = {"chain": rounded_chain}
 
       def replaced(e) -> bool:
-        if e.get("chain"):     # the same sign confirmed again (same spot, same direction)
-          return (e.get("lat") is not None and sign_pt[0] is not None
-                  and _near((e["lat"], e["lon"]), sign_pt, SAME_SIGN_M)
-                  and heading_delta(e.get("heading", 0.0), heading) <= HEADING_MATCH_DEG)
-        return int(e["way_id"]) in ways   # older span rows on ways this section now covers
+        if e.get("chain"):
+          same_dir = heading_delta(e.get("heading", 0.0), heading) <= HEADING_MATCH_DEG
+          # Same spot & direction (re-confirming sign or stalk at the same location)
+          if (e.get("lat") is not None and sign_pt[0] is not None
+              and _near((e["lat"], e["lon"]), sign_pt, SAME_SIGN_M)
+              and same_dir):
+            return True
+          # A driver hand-confirmed sign (sign_yes) overwrites earlier manual/stalk
+          # overrides in the same direction that would otherwise outrank it:
+          #  - any earlier manual/stalk row whose start falls along the new sign's chain
+          #  - any earlier whole-stretch manual_stretch covering the sign's start
+          if src == "sign_yes" and e.get("source") in (MANUAL_SOURCE, STALK_SOURCE) and same_dir:
+            if e.get("from_s") is not None and chain_dist(new_chain_probe, int(e["way_id"]), float(e["from_s"])) is not None:
+              return True
+            if e.get("sign_at") == "manual_stretch" and chain_dist(e, int(way_id), from_s) is not None:
+              return True
+          return False
+        return int(e["way_id"]) in ways and (
+          not forward_only or e.get("both") or heading_delta(e.get("heading", 0.0), heading) <= HEADING_MATCH_DEG
+        )
       self._drop([e for e in self.entries if replaced(e)])   # legacy rows are not in entries: kept
       e = speed_units.stamp_record({"v": ENTRY_VERSION, "way_id": int(way_id), "heading": round(float(heading), 1), "mph": int(conf["mph"]),
-           "both": True, "from_s": from_s, "dir": d, "chain": [[sp[0]] + [round(float(x), 1) for x in sp[1:]] for sp in chain],
-           "lat": _r6(sign_pt[0]), "lon": _r6(sign_pt[1]), "road": road, "t": round(now, 1), "source": row_source(conf)}, conf)
+           "both": not forward_only, "from_s": from_s, "dir": d, "chain": rounded_chain,
+           "lat": _r6(sign_pt[0]), "lon": _r6(sign_pt[1]), "road": road, "t": round(now, 1), "source": src}, conf)
       e["sign_at"] = sign_at
       if back_m is not None:
         e["back_m"] = round(back_m, 1)
@@ -830,15 +852,29 @@ def _point_at(coords, s: float) -> tuple[float, float]:
   return coords[-1]
 
 
-def chain_at(entries, way_id: int, s: float) -> dict | None:
-  best, best_d = None, 1e18
+def chain_at(entries, way_id: int, s: float | None, bearing: float | None = None) -> dict | None:
+  """Nearest chain covering (way_id, s). When bearing is given, prefers same-direction
+  chains over opposite-direction both=True chains, and skips directional (both=False)
+  chains facing the opposite way. Ties go to the newest entry."""
+  best_same, best_same_d = None, 1e18
+  best_both, best_both_d = None, 1e18
   for e in entries:
     if not e.get("chain"):
       continue
     dd = chain_dist(e, way_id, s)
-    if dd is not None and dd <= best_d:
-      best, best_d = e, dd
-  return best
+    if dd is None:
+      continue
+    if bearing is None:
+      if dd <= best_same_d:
+        best_same, best_same_d = e, dd
+      continue
+    if heading_delta(e.get("heading", 0.0), bearing) <= HEADING_MATCH_DEG:
+      if dd <= best_same_d:
+        best_same, best_same_d = e, dd
+    elif e.get("both", True):
+      if dd <= best_both_d:
+        best_both, best_both_d = e, dd
+  return best_same if best_same is not None else best_both
 
 
 def route_ahead(db, way_id: int, coords, lat: float, lon: float, bearing: float,
@@ -907,7 +943,7 @@ def effective_next(entries, db, way_id: int, coords, lat: float, lon: float, bea
     return osm_next
 
   def at(w, s, osm_ms):
-    e = chain_at(entries, int(w["way_id"]), s) if has_chain else None
+    e = chain_at(entries, int(w["way_id"]), s, bearing=bearing) if has_chain else None
     if e is not None:
       return speed_units.record_ms(e), True
     if learned is not None:

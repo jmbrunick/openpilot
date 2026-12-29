@@ -14,9 +14,9 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   MAP_SPEED_MODES, MAP_SPEED_MODE_LABELS, MAP_SPEED_OFFSETS_MPH,
   NAP_SIGN_OTHERS,
   NAP_SPEED_LIMIT_OSM_FALLBACK,
+  EV_MAX_SPEED_UPDATES_MAP,
   NAP_SPEED_LIMIT_PREFER_OSM,
   NAP_SPEED_SIGN_AUTO_CONFIRM,
-  NAP_SPEED_SIGN_AUTO_CONFIRM_NIGHT,
   NAP_SPEED_SIGN_CONSTRUCTION_TEMP,
   NAP_SPEED_SIGN_LOG,
   NAP_TESLA_LIMIT_PRIMARY,
@@ -63,13 +63,14 @@ class SpeedLimitsSignsLayoutMici(NavScroller):
 
     speed_sign_reader = BigParamControl("speed sign reader", NAP_SPEED_SIGN_LOG, toggle_callback=on_save)
     auto_confirm = BigParamControl("auto-confirm speed signs", NAP_SPEED_SIGN_AUTO_CONFIRM, toggle_callback=on_save)
-    auto_confirm_night = BigParamControl("auto-confirm at night", NAP_SPEED_SIGN_AUTO_CONFIRM_NIGHT, toggle_callback=on_save)
     construction_temp = BigParamControl("construction sign temp limit", NAP_SPEED_SIGN_CONSTRUCTION_TEMP, toggle_callback=on_save)
     tesla_limit_first = BigParamControl("tesla map limit first", NAP_TESLA_LIMIT_PRIMARY, toggle_callback=on_save)
     prefer_osm = BigParamControl("speed limit source: osm", NAP_SPEED_LIMIT_PREFER_OSM, toggle_callback=on_save)
     prefer_osm.set_value("Off — Tesla first; On — OSM instead")
     self._osm_fallback = osm_fallback = BigParamControl("osm when maps differ > 20", NAP_SPEED_LIMIT_OSM_FALLBACK, toggle_callback=on_save)
     osm_fallback.set_value("On — OSM if Tesla and OSM differ by > 20 mph")
+    max_speed_map = BigParamControl("max speed updates map limit", EV_MAX_SPEED_UPDATES_MAP, toggle_callback=on_save)
+    max_speed_map.set_value("On — stalk MAX change is used now, pull the engage stalk within 5 s to save it to the map")
     sign_others = BigParamControl("other signs (display only)", NAP_SIGN_OTHERS, toggle_callback=on_save)
 
     self._map_db_status = BigButton("osm map data", installed_db_summary())
@@ -94,8 +95,8 @@ class SpeedLimitsSignsLayoutMici(NavScroller):
     install_weights_btn.set_enabled(ui_state.is_offroad)
 
     self._toggles = (
-      speed_sign_reader, auto_confirm, auto_confirm_night, construction_temp,
-      tesla_limit_first, prefer_osm, osm_fallback, sign_others,
+      speed_sign_reader, auto_confirm, construction_temp,
+      tesla_limit_first, prefer_osm, osm_fallback, max_speed_map, sign_others,
     )
     self._scroller.add_widgets([
       map_mode,
@@ -103,11 +104,11 @@ class SpeedLimitsSignsLayoutMici(NavScroller):
       map_lookahead,
       speed_sign_reader,
       auto_confirm,
-      auto_confirm_night,
       construction_temp,
       tesla_limit_first,
       prefer_osm,
       osm_fallback,
+      max_speed_map,
       sign_others,
       refresh_maps_btn,
       download_maps_btn,

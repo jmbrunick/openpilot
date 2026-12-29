@@ -379,7 +379,7 @@ ACTIVE_SOURCE_DIGESTS: dict[str, dict[str, int | str]] = {
   "ram": {"bytes": 11420074, "sha256": "cc1d8bb9729a71c3166e04343e436a67fbc1ff7107a30201a5d13ea9b45ea143"},
   "rivian": {"bytes": 11022997, "sha256": "2f2574c057b7cb55fbb2e05c99c5f1b1d6d894222422c4b51d4363ad66e6c840"},
   "subaru": {"bytes": 9393878, "sha256": "f501c1c99bae27ca710f40f723a1960ea4e898836d7edfb57ea6397591e5aff2"},
-  "tesla": {"bytes": 8287366, "sha256": "ca3bfc37b118f0e1987c2177b77b7446d44fbc7806cc5fae71c2ed79d4776fff"},
+  "tesla": {"bytes": 12375667, "sha256": "1770f70d8f8053e5b1984ed4f9d704be8d58f6d55b59cafd6aa11109aaf777c1"},
   "toyota": {"bytes": 10846201, "sha256": "6c028c0d40328fc00fa12acf91dba30d9f152e89d99a7089aadac62f6c7d5d64"},
   "toyota3": {"bytes": 9272538, "sha256": "876100021b13ddd1a39efad5fdb4e7376ad5b298f64bf390b5f58742ffc6e429"},
   "volkswagen": {"bytes": 10593610, "sha256": "bca512375f61ade1af793227f4aa9137ba1cbd0067d3b92f1242f5907f84a0af"},
@@ -417,7 +417,7 @@ ACTIVE_CASES: tuple[ReplayCase, ...] = (
   _legacy_case("mazda", "MAZDA", "regenACF84CCF482|2024-08-30--03-21-55--0", False),
   _legacy_case("ford", "FORD", "regen755D8CB1E1F|2025-04-08--23-13-43--0", False),
   _legacy_case("rivian", "RIVIAN", "regen5FCAC896BBE|2025-04-08--23-13-35--0", False),
-  _legacy_case("tesla", "TESLA", "2c912ca5de3b1ee9|0000025d--6eb6bcbca4--4", False),
+  _legacy_case("tesla", "TESLA", "aebd8f1d4ea16066|000002d8--5850d3ea5c--2", False),
 )
 
 # Compatibility alias for anything still iterating brand/segment pairs.

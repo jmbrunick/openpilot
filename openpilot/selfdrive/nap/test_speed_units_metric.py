@@ -174,6 +174,15 @@ def test_limit_popup_metric_steps_and_save():
   assert m2.value == 85               # mph mode unchanged
 
 
+def test_max_speed_updates_map_metric():
+  from openpilot.selfdrive.nap.max_speed_map_override.max_speed_map_override import limit_mph_for_max
+  assert limit_mph_for_max(50.0, 0.0, metric=True) == 50
+  assert limit_mph_for_max(112.0, 5.0, metric=True) == 105
+  assert limit_mph_for_max(160.0, 0.0, metric=True) is None
+  assert limit_mph_for_max(50 * 1.609344, 0.0) == 50
+  assert limit_mph_for_max(90 * 1.609344, 0.0) is None
+
+
 # ---- offset -------------------------------------------------------------------
 
 def test_offset_metric_is_5_kph():
@@ -238,6 +247,7 @@ def test_settings_text_switches_units(monkeypatch):
   monkeypatch.setattr(su, "ui_metric", lambda: True)
   assert "km/h" in nc.MAP_SPEED_OFFSET_DESCRIPTION()
   assert "30 km/h" in nc.SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION()
+  assert "5 km/h" in nc.MAX_SPEED_UPDATES_MAP_DESCRIPTION()
   for name in ("MAP_SPEED_ACCEL_DESCRIPTION", "FOLLOW_DISTANCE_CITY_DESCRIPTION", "FOLLOW_DISTANCE_HWY_DESCRIPTION",
                "FOLLOW_DISTANCE_DESCRIPTION", "HYPERMILE_STEP_DOWN_DESCRIPTION", "STOPLIGHT_CHIME_DESCRIPTION",
                "SPEED_SIGN_AUTO_CONFIRM_DESCRIPTION", "SPEED_LIMIT_PREFER_OSM_DESCRIPTION", "SPEED_SIGN_LOG_DESCRIPTION"):

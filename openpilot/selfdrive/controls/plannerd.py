@@ -21,8 +21,12 @@ def main():
   longitudinal_planner = LongitudinalPlanner(CP)
   pm = messaging.PubMaster(['longitudinalPlan', 'driverAssistance'])
   sm = messaging.SubMaster(['carControl', 'carState', 'controlsState', 'radarState', 'modelV2', 'selfdriveState', 'vehicleParameters',
-                            'liveMapDataNAP', 'pathObstacleVisionNAP', 'stopVerifyNAP', 'stopMapNAP'],
-                           poll='modelV2')
+                            'liveMapDataNAP', 'pathObstacleVisionNAP', 'stopVerifyNAP', 'stopMapNAP',
+                            'wideRoadCameraState', 'narrowRoadCameraState'],
+                           poll='modelV2',
+                           ignore_alive=['wideRoadCameraState', 'narrowRoadCameraState'],
+                           ignore_avg_freq=['wideRoadCameraState', 'narrowRoadCameraState'],
+                           ignore_valid=['wideRoadCameraState', 'narrowRoadCameraState'])
 
   while True:
     sm.update()

@@ -88,6 +88,19 @@ FOLLOW_DISTANCE_HWY_DESCRIPTION_KPH = (
 FOLLOW_DISTANCE_HWY_DESCRIPTION = speed_units.units_text(FOLLOW_DISTANCE_HWY_DESCRIPTION_MPH, FOLLOW_DISTANCE_HWY_DESCRIPTION_KPH)
 NAP_ONE_PEDAL_LONG = "EVOnePedalLong"
 NAP_GAP_LOCK = "EVGapLock"
+EV_COOP_BRAKING = "EVCoopBraking"
+COOP_BRAKING_DESCRIPTION = (
+  "Default On. Pedal mode only. If openpilot is already slowing the car "
+  + "(for traffic, a stop or a curve) and you press the brake, speed control "
+  + "pauses and steering stays on. Let go of the brake and it picks back up at "
+  + "your set speed, even from a stop. Braking hard, holding the brake a long "
+  + "time while moving, or braking when the car was not slowing turns speed "
+  + "control off as usual. Letting go while moving after a turn or exit leaves "
+  + "steering only, with a chime. Stopped at a red light, letting go does not "
+  + "pull away until the light turns green or you pull the stalk; stopped at a "
+  + "stop sign, only a stalk pull goes. Off = the brake always pauses speed "
+  + "control until a stalk SET."
+)
 GAP_LOCK_DESCRIPTION = (
   "Default On. Pedal mode. Hold the engage stalk toward you for 2 seconds "
   + "to keep the current radar gap in meters, even if long is paused. While "
@@ -154,7 +167,16 @@ NAP_SPEED_SIGN_AUTO_CONFIRM_NIGHT = "EVSpeedSignAutoConfirmNight"
 NAP_SPEED_SIGN_CONSTRUCTION_TEMP = "EVSpeedSignConstructionTemp"
 NAP_SPEED_LIMIT_PREFER_OSM = "EVSpeedLimitPreferOsm"
 NAP_SPEED_LIMIT_OSM_FALLBACK = "EVSpeedLimitOsmFallback"
+EV_MAX_SPEED_UPDATES_MAP = "EVMaxSpeedUpdatesMap"
 NAP_DRIVER_LAT_HANDOFF = "EVDriverLatHandoff"
+EV_LAT_HANDOFF_MODE = "EVLatHandoffMode"  # 0 = Release, 1 = Blend
+LAT_HANDOFF_MODE_DEFAULT = 1  # Blend
+LAT_HANDOFF_MODE_LABELS = ["Release", "Blend"]
+LAT_HANDOFF_MODE_DESCRIPTION = (
+  "How Soft Lateral Handoff reacts when you push the wheel. Release: openpilot lets go of " +
+  "steering while you steer, then takes it back. Blend: steering follows your push smoothly " +
+  "and glides back to the lane the way you swerved. Only used while Soft Lateral Handoff is On."
+)
 NAP_LOW_VIS_BACKOFF = "EVLowVisBackoff"
 NAP_CONE_LINE_HOLD = "EVConeLineHold"
 NAP_CONE_LINE_LOG = "EVConeLineLog"
@@ -357,6 +379,23 @@ SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION_KPH = (
   + "Confirmed signs and popup limits still win. Applies within 15 s."
 )
 SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION = speed_units.units_text(SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION_MPH, SPEED_LIMIT_OSM_FALLBACK_DESCRIPTION_KPH)
+MAX_SPEED_UPDATES_MAP_DESCRIPTION_MPH = (
+  "Default On. On: changing MAX with the cruise stalk uses that speed right away (in Cap too). "
+  + "Changing MAX never saves to the map by itself. If MAX no longer matches this road's speed limit "
+  + "and you pull the cruise stalk toward you within 5 seconds while engaged, that speed is saved as "
+  + "this road's speed limit in the map data from where you started adjusting, minus your speed limit "
+  + "offset, rounded to 5 mph. After 5 seconds with no pull, or if you disengage, turn this Off, or the "
+  + "road's limit changes, nothing is saved. Off: MAX changes never save to map data."
+)
+MAX_SPEED_UPDATES_MAP_DESCRIPTION_KPH = (
+  "Default On. On: changing MAX with the cruise stalk uses that speed right away (in Cap too). "
+  + "Changing MAX never saves to the map by itself. If MAX no longer matches this road's speed limit "
+  + "and you pull the cruise stalk toward you within 5 seconds while engaged, that speed is saved as "
+  + "this road's speed limit in the map data from where you started adjusting, minus your speed limit "
+  + "offset, rounded to 5 km/h. After 5 seconds with no pull, or if you disengage, turn this Off, or the "
+  + "road's limit changes, nothing is saved. Off: MAX changes never save to map data."
+)
+MAX_SPEED_UPDATES_MAP_DESCRIPTION = speed_units.units_text(MAX_SPEED_UPDATES_MAP_DESCRIPTION_MPH, MAX_SPEED_UPDATES_MAP_DESCRIPTION_KPH)
 
 SPEED_SIGN_LOG_DESCRIPTION_MPH = (
   "Log-only MUTCD speed-sign detector on the ROAD camera + GPS. Default Off. " +
@@ -825,9 +864,11 @@ def apply_nap_factory_defaults(params) -> None:
   params.put_bool(NAP_TESLA_LIMIT_PRIMARY, True)
   params.put_bool(NAP_SPEED_LIMIT_PREFER_OSM, False)
   params.put_bool(NAP_SPEED_LIMIT_OSM_FALLBACK, True)
+  params.put_bool(EV_MAX_SPEED_UPDATES_MAP, True)  # Max Speed Updates Map Limit: On
   params.put_bool(NAP_SIGN_AUTO_CONFIRM, False)
   params.put_bool(NAP_SIGN_OTHERS, False)
   params.put_bool(NAP_DRIVER_LAT_HANDOFF, True)
+  params.put(EV_LAT_HANDOFF_MODE, LAT_HANDOFF_MODE_DEFAULT)  # Blend
   params.put_bool(NAP_LOW_VIS_BACKOFF, True)
   params.put_bool(NAP_CONE_LINE_HOLD, True)
   params.put_bool(NAP_CONE_LINE_LOG, True)
@@ -845,6 +886,7 @@ def apply_nap_factory_defaults(params) -> None:
   params.put_bool(NAP_HYPERMILE_HILL_CLIMB, True)
   params.put_bool(NAP_ONE_PEDAL_LONG, True)
   params.put_bool(NAP_GAP_LOCK, True)
+  params.put_bool(EV_COOP_BRAKING, True)
   params.remove("EVHypermileSaved")
   params.put_bool(NAP_FORCE_OFFROAD, False)
   params.put_bool("NAPForceOffroadConfirmed", False)

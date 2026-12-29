@@ -1374,3 +1374,8 @@ def install_blinker_lat_pause():
     preap_carstate.update_preap = _update_preap
     _installed = True
   _rewire_tesla_carstate_update()
+  try:
+    from openpilot.selfdrive.nap.coop_braking.coop_braking import rewire_after_blinker_install
+    rewire_after_blinker_install()  # NAP co-op braking wraps this update_preap
+  except ImportError:
+    pass

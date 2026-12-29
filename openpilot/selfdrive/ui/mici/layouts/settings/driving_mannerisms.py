@@ -25,6 +25,9 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   NAP_SCREEN_MUTING,
   NAP_MODEL_SPEED,
   NAP_DRIVER_LAT_HANDOFF,
+  EV_LAT_HANDOFF_MODE,
+  LAT_HANDOFF_MODE_DEFAULT,
+  LAT_HANDOFF_MODE_LABELS,
   NAP_LOW_VIS_BACKOFF,
   NAP_FOLLOW_DISTANCE_CITY,
   NAP_FOLLOW_DISTANCE_HWY,
@@ -32,6 +35,7 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   NAP_HYPERMILE_HILL_CLIMB,
   NAP_HYPERMILE_STEP_DOWN,
   NAP_GAP_LOCK,
+  EV_COOP_BRAKING,
   NAP_ONE_PEDAL_LONG,
 )
 from openpilot.selfdrive.ui.layouts.settings.nap_lateral import (
@@ -89,6 +93,9 @@ class SpeedFollowingLayoutMici(NavScroller):
     one_pedal = BigParamControl("one-pedal long", NAP_ONE_PEDAL_LONG, toggle_callback=on_one_pedal)
     one_pedal.set_value("On default — gas pause stays until SET")
 
+    coop_braking = BigParamControl("co-op braking", EV_COOP_BRAKING, toggle_callback=on_save)
+    coop_braking.set_value("On default — brake while slowing pauses, release resumes")
+
     gap_lock = BigParamControl("gap lock", NAP_GAP_LOCK, toggle_callback=on_save)
     gap_lock.set_value("On default — 2 s engage hold keeps radar meters")
 
@@ -106,13 +113,14 @@ class SpeedFollowingLayoutMici(NavScroller):
     hill_climb.set_value("On — grade hold on climbs; light crest ease")
     hill_climb.set_visible(lambda: self._params.get_bool(NAP_HYPERMILE))
 
-    self._toggles = (adaptive_accel, one_pedal, gap_lock, model_speed, hypermile, step_down, hill_climb)
+    self._toggles = (adaptive_accel, one_pedal, coop_braking, gap_lock, model_speed, hypermile, step_down, hill_climb)
     self._scroller.add_widgets([
       self._accel,
       adaptive_accel,
       self._follow_distance_city,
       self._follow_distance_hwy,
       one_pedal,
+      coop_braking,
       gap_lock,
       model_speed,
       hypermile,
@@ -142,6 +150,15 @@ class SteeringLayoutMici(NavScroller):
     lat_handoff = BigParamControl("soft lateral handoff", NAP_DRIVER_LAT_HANDOFF, toggle_callback=on_save)
     lat_handoff.set_value("On — free-wheel yield; Off if false-yield")
 
+    lat_handoff_mode = BigMultiValueParamToggle(
+      "handoff style",
+      EV_LAT_HANDOFF_MODE,
+      values=list(range(len(LAT_HANDOFF_MODE_LABELS))),
+      labels=[s.lower() for s in LAT_HANDOFF_MODE_LABELS],
+      default_value=LAT_HANDOFF_MODE_DEFAULT,
+      toggle_callback=on_save,
+    )
+
     low_vis = BigParamControl("low visibility back-off", NAP_LOW_VIS_BACKOFF, toggle_callback=on_save)
     low_vis.set_value("On — ease lateral and show Low visibility")
 
@@ -157,7 +174,7 @@ class SteeringLayoutMici(NavScroller):
     self._rb_cap20 = rb_cap20 = BigParamControl("roundabout 20 mph cap", NAP_ROUNDABOUT_CAP20, toggle_callback=on_save)
     rb_cap20.set_value("On — 4.0 m/s² on the ring, ≤ 21 mph")
 
-    self._toggles = (lat_handoff, low_vis, cone_hold, roundabout, rb_template, rb_cap20)
+    self._toggles = (lat_handoff, lat_handoff_mode, low_vis, cone_hold, roundabout, rb_template, rb_cap20)
     self._scroller.add_widgets(list(self._toggles))
 
   def show_event(self):

@@ -137,10 +137,20 @@ BACKED_UP_OPENPILOT_KEYS: tuple[str, ...] = (
   "IsMetric",
 )
 
+# Settings introduced on EV* keys directly (no NAP* predecessor).
+EV_ONLY_KEYS: tuple[str, ...] = (
+  "EVCoopBraking",
+  "EVLatHandoffMode",
+  "EVMaxSpeedUpdatesMap",
+  "EVDriverProfilesEnabled",
+)
+
 ALL_BACKED_UP_KEYS: tuple[str, ...] = (
   tuple(NAP_TO_EV_KEY_MAP.values())
   + SHARED_HARDWARE_NAP_KEYS
   + BACKED_UP_OPENPILOT_KEYS
+  # EV-only settings that never had a NAP* name.
+  + EV_ONLY_KEYS
 )
 
 # Learned map files copied once from /data/media/0/nap/ -> /data/media/0/ev/.
@@ -172,7 +182,7 @@ _BOOL_KEYS = frozenset({
   "EVTeslaLimitEnable", "EVTeslaLimitPrimary", "EVSignAutoConfirm",
   "EVSpeedSignAutoConfirm", "EVSpeedSignConstructionTemp",
   "EVSpeedSignAutoConfirmNight", "EVSpeedLimitPreferOsm",
-  "EVSpeedLimitOsmFallback",
+  "EVSpeedLimitOsmFallback", "EVMaxSpeedUpdatesMap",
   # Shared hardware bools
   "NAPPedalEnabled", "NAPPedalCalibDone",
   "NAPRadarEnabled", "NAPRadarBehindNosecone", "NAPRadarHud",
@@ -180,6 +190,7 @@ _BOOL_KEYS = frozenset({
   "NAPForcePreAP", "NAPiBoosterEnabled",
   # Stock openpilot bools
   "DisengageOnAccelerator", "IsMetric",
+  "EVDriverProfilesEnabled",
 })
 
 _INT_KEYS = frozenset({
@@ -188,6 +199,7 @@ _INT_KEYS = frozenset({
   "EVMapSpeedMode", "EVMapSpeedOffsetMph", "EVMapSpeedLookahead",
   "EVSpeedSignAutoConfirmWindowMph",
   "EVWiperSpeed", "EVWiperSensitivity", "EVHighLowBeam", "EVQuietChimesLevel",
+  "EVLatHandoffMode",
   # Shared hardware ints
   "NAPPedalCanBus", "NAPPedalProfile", "NAPRadarEpasType", "NAPRadarPosition",
   # Stock openpilot ints

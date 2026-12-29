@@ -24,6 +24,7 @@ from openpilot.selfdrive.controls.lib.lane_change_target import (
 )
 from openpilot.selfdrive.controls.lib.lane_change_turn import is_lane_change_turn
 from openpilot.selfdrive.controls.lib.stalk_tip_turn import StalkTipTurn
+from openpilot.selfdrive.nap.blinker_turn_desire.blinker_turn_desire import BlinkerTurnDesire
 
 LaneChangeState = log.LaneChangeState
 LaneChangeDirection = log.LaneChangeDirection
@@ -123,6 +124,8 @@ class DesireHelper:
     # Stalk tip vs turn. Independent of lane-change state so a held lever
     # is not re-read as a new tip after a reset.
     self._tip_turn = StalkTipTurn()
+    # Latched blinker -> Desire.turnLeft / turnRight (tips stay ALC).
+    self._blinker_turn = BlinkerTurnDesire()
     self._suppress_next_tip = False
     # Set by modeld from NAPRoundaboutLatched (roundabout ring assist latched): a tip is not a lane change on a ring.
     self.suppress_tips = False
@@ -266,7 +269,7 @@ class DesireHelper:
       self._best_progress = self.target.progress
       self._stall_s = 0.0
 
-  def update(self, carstate, lateral_active, lane_change_prob, model=None, engaged=None):
+  def update(self, carstate, lateral_active, lane_change_prob, model=None, engaged=None, stop_dist_m=None):
     """``model`` is this frame's modelV2 (laneLines / laneLineProbs).
 
     With a model, a tipped lane change locks a target on start and runs
@@ -555,3 +558,11 @@ class DesireHelper:
         self.keep_pulse_timer = 0.0
       elif self.desire in (log.Desire.keepLeft, log.Desire.keepRight):
         self.desire = log.Desire.none
+
+    # Latched blinker turn: ask the model for a turn in the blinker direction.
+    # Never overrides a lane-change desire.
+    turn_desire = self._blinker_turn.update(
+      carstate, engaged=engaged, lane_change_state=self.lane_change_state, dt=DT_MDL, model=model,
+      stop_dist_m=stop_dist_m)
+    if turn_desire != log.Desire.none and self.desire == log.Desire.none:
+      self.desire = turn_desire

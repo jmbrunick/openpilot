@@ -33,6 +33,11 @@ def driver_brake_applied(CS) -> bool:
     return False
 
 
+def driver_braking(CS) -> bool:
+  """True when the driver is braking on Pre-AP (driverBrakeApplied) or stock (brakePressed)."""
+  return driver_brake_applied(CS) or bool(getattr(CS, "brakePressed", False))
+
+
 def preap_longitudinal_active(*, enabled: bool, longitudinal_override: bool,
                               openpilot_longitudinal: bool, preap_pedal: bool,
                               enable_long_control: bool, driver_brake: bool) -> bool:

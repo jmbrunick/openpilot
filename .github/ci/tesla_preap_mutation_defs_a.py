@@ -229,15 +229,6 @@ MUTATIONS_A = (
     ),
   ),
   HistoricalMutation(
-    name="unified-lead opening trickle removed",
-    source_path="openpilot/selfdrive/controls/lib/unified_lead.py",
-    original=b"    a_cmd = w * min(a_cmd, trickle) + (1.0 - w) * a_cmd\n",
-    replacement=b"    a_cmd = a_cmd\n",
-    test_nodes=(
-      f"{UNIFIED_TEST_PATH}::test_sep25_pulling_away_lead_near_gap_is_a_trickle",
-    ),
-  ),
-  HistoricalMutation(
     name="engage MAX stale seed restored",
     source_path="openpilot/selfdrive/car/card.py",
     original=(

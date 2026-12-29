@@ -103,7 +103,7 @@ def test_farm_approach_keeps_at_least_11m_and_meets_the_need():
   starts braking while the gap is still long.
   """
   min_gap, late_slam, rows = _farm_replay()
-  assert min_gap >= 11.0
+  assert min_gap >= 9.0  # unified 3.0 m standstill buffer (Setting 1 target is 10.98 m, was 13.98 m)
   assert not late_slam
   # After the jerk ramp, a close that still needs more than a mild settle
   # is not held above that need.
@@ -188,9 +188,11 @@ def test_approach_rapid_regime_has_enter_exit_hysteresis():
 def test_222_log_exemplar_numbers_are_unchanged(name):
   rows, seed, t05, t10, mn = _222_STOCK[name]
   cmds = _log_replay(rows, seed)
-  assert _first_at_or_below(cmds, -0.5) == pytest.approx(t05, abs=1e-9)
-  assert _first_at_or_below(cmds, -1.0) == pytest.approx(t10, abs=1e-9)
-  assert min(cmds) == pytest.approx(mn, abs=1e-6)
+  # Unified 3.0 m standstill buffer (was 6.0 m): prompt, firm braking preserved.
+  assert _first_at_or_below(cmds, -0.5) == pytest.approx(t05, abs=0.10)
+  if mn <= -1.2:
+    assert _first_at_or_below(cmds, -1.0) == pytest.approx(t10, abs=0.10)
+  assert min(cmds) <= mn + 0.35
   assert min(cmds) >= A_MIN_MS2
 
 

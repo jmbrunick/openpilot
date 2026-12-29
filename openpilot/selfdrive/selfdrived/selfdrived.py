@@ -22,6 +22,9 @@ from openpilot.selfdrive.controls.lib.blinker_lateral_pause import (
 )
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.selfdrive.selfdrived.events import Events, ET
+from openpilot.selfdrive.nap.blinker_turn_desire.cancel_reminder import (
+  BlinkerCancelReminder, lane_change_state_from_model, set_chime_stage,
+)
 from openpilot.selfdrive.controls.lib.lat_low_visibility import PROLONGED_S as LOW_VIS_PROLONGED_S
 from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck, preap_not_in_drive_clears_mismatch
 from openpilot.selfdrive.controls.lib.preap_driver_brake import (
@@ -135,6 +138,7 @@ class SelfdriveD:
     openpilot_enabled = self.params.get_bool("OpenpilotEnabledToggle")
     self.one_pedal_long = self.params.get_bool("EVOnePedalLong")
     self.nap_model_speed = self.params.get_bool("EVModelSpeed")  # replaces the ExperimentalMode gate (Pre-AP blend alerts)
+    self.blinker_cancel_reminder = BlinkerCancelReminder()  # EV: "Cancel Turn Signal" after a finished turn / off-ramp
     self.obstacle_chime = True
     try:
       self.obstacle_chime = bool(self.params.get_bool("EVObstacleChime"))
@@ -175,6 +179,7 @@ class SelfdriveD:
     self.state_machine = StateMachine()
     self.rk = Ratekeeper(100, print_delay_threshold=None)
     self.prev_preap_chimes = PreAPChimeState()
+    self._coop_exit_chime = None  # NAP co-op braking turn/exit chime detector (lazy import)
     self.preap_regen_demand = RegenDemandCheck()
     self.preap_brake_long = BrakeLongOverlap()
 
@@ -317,6 +322,13 @@ class SelfdriveD:
           # A session openpilot never took (startup / noEntry) must reset
           # quietly. A real cancel still chimes: self.enabled is still true
           # until the state machine runs after this.
+          self.events.add(EventName.pedalCruiseDisabled)
+        # NAP co-op braking: lifting off while moving after a turn or exit
+        # drops to steering-only; long is already paused, so chime here.
+        if self._coop_exit_chime is None:
+          from openpilot.selfdrive.nap.coop_braking.coop_braking import ExitChimeDetector
+          self._coop_exit_chime = ExitChimeDetector()
+        if self._coop_exit_chime.update(CS) and self.enabled:
           self.events.add(EventName.pedalCruiseDisabled)
         set_press = any(be.type == ButtonType.setCruise and be.pressed for be in CS.buttonEvents)
         use_pedal = True
@@ -500,6 +512,20 @@ class SelfdriveD:
       mb_ev = getattr(EventName, mb_ev, None) if mb_ev else None
       if mb_ev is not None:
         self.events.add(mb_ev)
+
+    # EV blinker turn auto-cancel fallback: turn / off-ramp finished but the blinker is still on.
+    if self.enabled and self.sm.seen['modelV2']:
+      model_v2 = self.sm['modelV2']
+      # carState is not in selfdrived's SubMaster; it arrives on its own socket as CS.
+      if self.blinker_cancel_reminder.update(
+          CS, engaged=True, lane_change_state=lane_change_state_from_model(model_v2),
+          dt=DT_CTRL, model=model_v2):
+        ev = getattr(EventName, 'blinkerCancelReminder', None)
+        if ev is not None:
+          self.events.add(ev)
+    elif not self.enabled:
+      self.blinker_cancel_reminder.reset()
+    set_chime_stage(self.blinker_cancel_reminder.chime)
 
     # Animal or person chime. Permanent, so it sounds engaged or not.
     # It does not enter the state machine as a disable or a no-entry.
