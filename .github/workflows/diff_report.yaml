@@ -4,65 +4,194 @@ on:
   pull_request_target:
     types: [opened, synchronize, reopened]
 
+# A newer push to the same PR replaces an older comment run that is still waiting.
+concurrency:
+  group: diff-report-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   comment:
     name: comment
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 45
     permissions:
       contents: read
       pull-requests: write
       actions: read
+      checks: read
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
       SHA: ${{ github.event.pull_request.head.sha }}
     steps:
-    - uses: actions/checkout@v7
-      with:
-        path: openpilot-base
-        sparse-checkout: openpilot/tools/lib/pr_comment.py
-        sparse-checkout-cone-mode: false
-    - name: Mark the checks as running on this commit
-      continue-on-error: true
-      run: python3 openpilot-base/openpilot/tools/lib/pr_comment.py --pr ${{ github.event.number }}
-    - name: Wait for process replay
+    # No checkout: this job only reads replay result files as data and never runs PR code.
+    - name: Wait for the process replay shards
       id: wait
-      continue-on-error: true
-      uses: lewagon/wait-on-check-action@1d57e2c51a58d812d2765e036a028b6bdb5a6154
-      with:
-        ref: ${{ github.event.pull_request.head.sha }}
-        check-name: process replay
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-        allowed-conclusions: success,failure
-        wait-interval: 20
-    - name: Get tests run ID
-      if: steps.wait.outcome == 'success'
+      run: |
+        set -euo pipefail
+        deadline=$((SECONDS + 35 * 60))
+        while true; do
+          states=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" --paginate \
+            --jq '.check_runs[] | select(.name | startswith("process replay (")) | .status' | sort | uniq -c | tr '\n' ' ' || true)
+          total=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" --paginate \
+            --jq '[.check_runs[] | select(.name | startswith("process replay ("))] | length' || echo 0)
+          pending=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" --paginate \
+            --jq '[.check_runs[] | select(.name | startswith("process replay (")) | select(.status != "completed")] | length' || echo 0)
+          echo "shard checks: $total, not finished: $pending ($states)"
+          if [ "$total" -gt 0 ] && [ "$pending" -eq 0 ]; then
+            echo "done=true" >> "$GITHUB_OUTPUT"
+            break
+          fi
+          if [ "$SECONDS" -ge "$deadline" ]; then
+            echo "done=false" >> "$GITHUB_OUTPUT"
+            break
+          fi
+          sleep 30
+        done
+
+    - name: Find the tests run for this commit
       id: tests-run
       run: |
-        run_id=$(gh api \
-          "repos/${{ github.repository }}/actions/workflows/tests.yaml/runs?event=pull_request&head_sha=${{ github.event.pull_request.head.sha }}&per_page=1" \
-          --jq '.workflow_runs[0].id // empty')
-        if [ -z "$run_id" ]; then
-          echo "No tests.yaml run found for ${{ github.event.pull_request.head.sha }}" >&2
-          exit 1
-        fi
+        set -euo pipefail
+        run_id=$(gh api "repos/$REPO/actions/workflows/tests.yaml/runs?event=pull_request&head_sha=$SHA&per_page=10" \
+          --jq '[.workflow_runs[] | select(.status == "completed")] | sort_by(.run_started_at) | last | .id // empty')
         echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
-    - name: Download diff
-      if: steps.wait.outcome == 'success'
-      continue-on-error: true
-      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-      with:
-        github-token: ${{ secrets.GITHUB_TOKEN }}
-        repository: ${{ github.repository }}
-        run-id: ${{ steps.tests-run.outputs.run-id }}
-        name: diff_report_${{ github.event.number }}
-        path: .
-    - name: Comment on PR
-      if: steps.wait.outcome == 'success'
+        echo "tests run: ${run_id:-none}"
+
+    - name: Download the process replay shard results
+      env:
+        RUN_ID: ${{ steps.tests-run.outputs.run-id }}
       run: |
-        if [ -f diff_report.json ]; then
-          jq --arg sha "$SHA" '.sha = $sha' diff_report.json > section.json
-        else
-          jq -n --arg sha "$SHA" '{key: "process_replay", title: "Process replay", status: "error", summary: "no report, see the process replay logs", $sha}' > section.json
+        set -euo pipefail
+        mkdir -p shards
+        if [ -z "$RUN_ID" ]; then
+          echo "No completed tests run for $SHA"
+          exit 0
         fi
-        python3 openpilot-base/openpilot/tools/lib/pr_comment.py --pr ${{ github.event.number }} section.json
+        gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100" \
+          --jq '.artifacts[] | select(.expired | not) | select(.name | startswith("process_replay_")) | [.id, .name] | @tsv' > artifacts.tsv
+        cat artifacts.tsv
+        while IFS=$'\t' read -r id name; do
+          [ -n "$id" ] || continue
+          shard=${name#process_replay_}
+          mkdir -p "shards/$shard"
+          gh api "repos/$REPO/actions/artifacts/$id/zip" > "shards/$shard.zip"
+          unzip -o -q "shards/$shard.zip" -d "shards/$shard"
+        done < artifacts.tsv
+        find shards -name results.json -print
+
+    - name: Build the summary
+      env:
+        WAIT_DONE: ${{ steps.wait.outputs.done }}
+        RUN_ID: ${{ steps.tests-run.outputs.run-id }}
+      run: |
+        python3 - <<'PY'
+        import glob
+        import json
+        import os
+
+        marker = "<!-- process-replay-diff-report -->"
+        sha = os.environ["SHA"]
+        repo = os.environ["REPO"]
+        run_id = os.environ.get("RUN_ID", "")
+        wait_done = os.environ.get("WAIT_DONE", "") == "true"
+        expected_shards = ["card", "controlsd", "lagd", "other"]
+
+        def clean(text, limit=1500):
+            text = (text or "").replace("\r", "")
+            if len(text) > limit:
+                text = text[:limit] + "\n... (shortened, see the process replay logs)"
+            return text.replace("```", "'''")
+
+        shards = {}
+        for path in sorted(glob.glob("shards/*/results.json") + glob.glob("shards/*/**/results.json", recursive=True)):
+            parts = path.split(os.sep)
+            shard = parts[1]
+            if shard in shards:
+                continue
+            try:
+                with open(path) as f:
+                    shards[shard] = json.load(f)
+            except Exception as exc:  # unreadable artifact is reported, not executed
+                shards[shard] = {"_error": str(exc)}
+
+        lines = [marker, "## Process replay differences", "", f"for {sha[:7]}", ""]
+        if run_id:
+            lines += [f"[tests run](https://github.com/{repo}/actions/runs/{run_id})", ""]
+
+        if not shards:
+            lines += ["No process replay results were found for this commit."]
+            if not wait_done:
+                lines += ["", "The replay checks had not all finished before this report stopped waiting."]
+        else:
+            totals = {"pass": 0, "diff": 0, "error": 0, "incomplete": 0}
+            rows = []
+            problems = []
+            for shard in expected_shards + sorted(s for s in shards if s not in expected_shards):
+                doc = shards.get(shard)
+                if doc is None:
+                    rows.append(f"| {shard} | missing | | | | |")
+                    continue
+                if "_error" in doc:
+                    rows.append(f"| {shard} | unreadable | | | | |")
+                    continue
+                counts = doc.get("status_counts") or {}
+                vals = {k: int(counts.get(k, 0) or 0) for k in totals}
+                for k in totals:
+                    totals[k] += vals[k]
+                rows.append(f"| {shard} | {vals['pass']} | {vals['diff']} | {vals['error']} | {vals['incomplete']} | {doc.get('ref_commit', '')[:7]} |")
+                for res in doc.get("results") or []:
+                    if res.get("status") != "pass":
+                        problems.append((shard, res.get("task_id", "?"), res.get("status", "?"), res.get("diff_or_traceback", "")))
+                for tid in doc.get("incomplete_task_ids") or []:
+                    problems.append((shard, tid, "incomplete", ""))
+
+            missing = [s for s in expected_shards if s not in shards]
+            if totals["diff"] or totals["error"] or totals["incomplete"] or missing:
+                headline = f"{totals['diff']} differed, {totals['error']} errored, {totals['incomplete']} incomplete, {totals['pass']} matched"
+                if missing:
+                    headline += f"; missing shard results: {', '.join(missing)}"
+            else:
+                headline = f"No differences. All {totals['pass']} replay checks matched the reference."
+            lines += [headline, ""]
+            lines += ["| Shard | Matched | Differed | Errored | Incomplete | Reference |", "|---|---|---|---|---|---|"]
+            lines += rows
+
+            if problems:
+                lines += ["", "<details open><summary>Replay checks that did not match</summary>", ""]
+                for shard, tid, status, detail in problems[:40]:
+                    lines.append(f"- `{tid}` ({shard}): **{status}**")
+                    if detail and status == "error":
+                        last = [l for l in detail.strip().splitlines() if l.strip()]
+                        if last:
+                            lines.append("  - " + clean(last[-1], 300).strip())
+                    elif detail:
+                        lines += ["", "  ```", *["  " + l for l in clean(detail).splitlines()], "  ```", ""]
+                if len(problems) > 40:
+                    lines.append(f"- ... and {len(problems) - 40} more, see the process replay logs")
+                lines += ["", "</details>"]
+
+        body = "\n".join(lines) + "\n"
+        if len(body) > 60000:
+            body = body[:60000] + "\n\nReport shortened, see the process replay logs.\n"
+        with open("comment.md", "w") as f:
+            f.write(body)
+        print(body)
+        PY
+
+    - name: Post or update the PR comment
+      run: |
+        set -euo pipefail
+        current=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+        if [ "$current" != "$SHA" ]; then
+          echo "PR head moved to $current, leaving the comment to the newer run"
+          exit 0
+        fi
+        existing=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" --paginate \
+          --jq '.[] | select(.body | startswith("<!-- process-replay-diff-report -->")) | .id' | head -n 1)
+        if [ -n "$existing" ]; then
+          gh api -X PATCH "repos/$REPO/issues/comments/$existing" -F body=@comment.md --jq .html_url
+        else
+          gh api -X POST "repos/$REPO/issues/$PR/comments" -F body=@comment.md --jq .html_url
+        fi
