@@ -272,8 +272,8 @@ class SharedMapReader:
       return []
     return crossings_ahead(con, lat, lon, bearing_deg, horizon_m=horizon_m, lateral_m=lateral_m)
 
-  def lookup_speed(self, lat: float, lon: float, bearing_deg: float, speed_ms: float = 0.0):
-    return self.osm_db.lookup(lat, lon, bearing_deg, speed_ms=speed_ms)
+  def lookup_speed(self, lat: float, lon: float, bearing_deg: float):
+    return self.osm_db.lookup(lat, lon, bearing_deg)
 
   def cache_stats(self) -> dict[str, int]:
     return {
