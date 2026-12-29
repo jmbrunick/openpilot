@@ -56,6 +56,7 @@ VERSION = 1
 # row: [way_id, bin, mph, osm_mph, passes, first_wall, last_wall, drive, active, drives]
 W, B, MPH, OSM, N, FIRST, LAST, DRIVE, ACTIVE, DRIVES = range(10)
 UNIT = 10   # optional 11th item: 1 = mph column holds km/h (rows learned while IsMetric)
+POS = 11    # optional 12th item: position, heading and section boundaries (tesla_learned_anchor.py)
 
 
 def learned_path() -> str:
@@ -85,9 +86,18 @@ class TeslaLearned:
     self.loaded = False
     self.n_active = 0
     self._corrupt_unrecoverable = False
+    self.anchors = None
+    self._positions: list = []
+
+  def bind_map(self, db) -> None:
+    """Backfill old rows from the loaded map and re-anchor rows whose road changed."""
+    if self.anchors is None:
+      from openpilot.selfdrive.mapd.tesla_learned_anchor import LearnedAnchors
+      self.anchors = LearnedAnchors(self)
+    self.anchors.bind(db)
 
   # ---- persistence ----
-  def load(self) -> None:
+  def load(self, db=None) -> None:
     self.loaded = True
     d, source = durable_load_json(
       self.path,
@@ -99,16 +109,23 @@ class TeslaLearned:
       return
     self._corrupt_unrecoverable = False
     if d is None:
+      if db is not None:
+        self.bind_map(db)
       return
     rows = d.get("rows", [])
     out = {}
     for r in rows:
       try:
         unit = int(r[UNIT]) if len(r) > UNIT else 0
+        extra = r[POS] if len(r) > POS else None
         r = [int(r[W]), int(r[B]), int(r[MPH]), int(r[OSM]), int(r[N]), int(r[FIRST]), int(r[LAST]),
              r[DRIVE], int(r[ACTIVE]), int(r[DRIVES])]
         if unit == 1:
           r.append(1)
+        if extra is not None:
+          from openpilot.selfdrive.mapd.tesla_learned_anchor import UNAVAILABLE, set_position, valid_position
+          if valid_position(extra) or extra == UNAVAILABLE:
+            set_position(r, list(extra) if isinstance(extra, (list, tuple)) else extra)
       except (TypeError, ValueError, IndexError):
         continue
       kph_row = len(r) > UNIT and int(r[UNIT]) == 1   # learned in km/h (IsMetric)
@@ -116,6 +133,9 @@ class TeslaLearned:
         out[(r[W], r[B])] = r
     self.rows = out
     self._recount()
+    self.anchors = None
+    if db is not None:
+      self.bind_map(db)
     try:
       from openpilot.selfdrive.ev.map_personal.sync import mirror_learned
       mirror_learned(self.path)
@@ -147,7 +167,11 @@ class TeslaLearned:
     """Active learned limit at s along way_id (m/s), else None."""
     if s is None or not self.rows:
       return None
-    r = self.rows.get((int(way_id), bin_of(s)))
+    if self.anchors is not None and self.anchors.displaced:
+      k = self.anchors.choose(int(way_id), float(s), active_only=True)
+      r = self.rows.get(k) if k is not None else None
+    else:
+      r = self.rows.get((int(way_id), bin_of(s)))
     if r is None or not r[ACTIVE]:
       return None
     if len(r) > UNIT and int(r[UNIT]) == 1:
@@ -162,24 +186,37 @@ class TeslaLearned:
 
   # ---- learning ----
   def observe(self, way_id: int | None, s: float | None, tesla_mph: int, osm_mph: int, speed_ms: float,
-              wall: float, metric: bool = False) -> list | None:
+              wall: float, metric: bool = False, position=None) -> list | None:
     """One mapd tick. tesla_mph = live debounced base (0 when not valid).
     Returns a row that just became ACTIVE (for a review note), else None."""
-    key = (int(way_id), bin_of(s)) if way_id and s is not None else None
+    raw_key = (int(way_id), bin_of(s)) if way_id and s is not None else None
+    key = raw_key
+    collision = False
+    if raw_key is not None and self.anchors is not None and self.anchors.displaced:
+      mapped = self.anchors.choose(int(way_id), float(s))
+      if mapped is not None:
+        key = mapped
+      elif raw_key in self.anchors.displaced:
+        collision = True
     promoted = None
     self._metric = bool(metric)   # tesla_mph / osm_mph are km/h in km/h mode
-    if key != self._cur:
+    if key != self._cur or collision != getattr(self, "_cur_collision", False):
       promoted = self._commit()
       self._cur, self._counts = key, collections.Counter()
+      self._cur_collision = collision
+      self._positions = []
     if key is not None and tesla_mph > 0 and osm_mph > 0 and speed_ms >= MIN_SPEED_MS:
       self._counts[int(tesla_mph)] += 1
       self._osm, self._cur_wall = int(osm_mph), float(wall)
+      if position is not None:
+        self._positions.append((int(tesla_mph), position, int(way_id), float(s)))
     return promoted
 
   def flush(self) -> list | None:
     """Commit the open section (end of drive / tests)."""
     p = self._commit()
     self._cur, self._counts = None, collections.Counter()
+    self._positions = []
     return p
 
   def _commit(self) -> list | None:
@@ -189,18 +226,59 @@ class TeslaLearned:
     v, c = self._counts.most_common(1)[0]
     if total < MIN_TICKS or c < MAJORITY * total:
       return None
+    meta = None
+    samples = [p for p in self._positions if p[0] == v]
+    if samples:
+      from openpilot.selfdrive.mapd.tesla_learned_anchor import make_position
+      sample = min(samples, key=lambda p: abs((p[3] - bin_of(p[3]) * BIN_M) - BIN_M / 2.0))
+      _, pos, way_id, s = sample
+      lat, lon, bearing = pos
+      db = self.anchors.db if self.anchors is not None else None
+      meta = make_position(db, way_id, s, lat, lon, bearing)
+    collision = getattr(self, "_cur_collision", False)
+    if collision:
+      return self._commit_section(self._cur, v, self._osm, self._cur_wall, metric=getattr(self, "_metric", False),
+                                  position=meta, collision=True)
+    if meta is not None:
+      return self.commit_section(self._cur, v, self._osm, self._cur_wall, metric=getattr(self, "_metric", False),
+                                 position=meta)
     return self.commit_section(self._cur, v, self._osm, self._cur_wall, metric=getattr(self, "_metric", False))
 
+  def _anchor_update(self, key) -> None:
+    if self.anchors is not None:
+      self.anchors.update(key)
+
   def commit_section(self, key: tuple[int, int], mph: int, osm_mph: int, wall: float,
-                     metric: bool = False) -> list | None:
+                     metric: bool = False, position=None) -> list | None:
+    return self._commit_section(key, mph, osm_mph, wall, metric=metric, position=position)
+
+  def _commit_section(self, key: tuple[int, int], mph: int, osm_mph: int, wall: float,
+                      metric: bool = False, position=None, collision: bool = False) -> list | None:
+    from openpilot.selfdrive.mapd.tesla_learned_anchor import position as saved_position, set_position
     r = self.rows.get(key)
+    displaced = self.anchors is not None and key in self.anchors.displaced
+    # The key belongs to a row that moved elsewhere: free it before learning a different section here.
+    if collision and r is not None:
+      if mph == osm_mph:
+        return None
+      if r is not None and not self.anchors.free_key(key):
+        return None    # never overwrite a stored learned row that could not be moved
+      r = None
+      displaced = False
+
+    previous_position = saved_position(r)
+    keep_position = previous_position if displaced and previous_position is not None else None
+    unit_changed = False
     if r is not None and (len(r) > UNIT and int(r[UNIT]) == 1) != bool(metric):
       del self.rows[key]          # learned in the other units: start over in the current ones
       self.rows_changed_units = True
+      self._anchor_update(key)
+      unit_changed = True
       r = None
     if mph == osm_mph:
       if r is not None:
         del self.rows[key]        # Tesla agrees with OSM again: retire
+        self._anchor_update(key)
         self.dirty = True
         self._recount()
       return None
@@ -208,10 +286,18 @@ class TeslaLearned:
       self.rows[key] = [key[0], key[1], int(mph), int(osm_mph), 1, int(wall), int(wall), self.drive, 0, 1]
       if metric:
         self.rows[key].append(1)
+      new_position = keep_position if keep_position is not None else position
+      if new_position is not None:
+        set_position(self.rows[key], list(new_position))
       self.dirty = True
       self._cap()
       self._recount()
+      if position is not None or new_position is not None or unit_changed or (self.anchors is not None and key in self.anchors.displaced):
+        self._anchor_update(key)
       return None
+    if saved_position(r) is None and position is not None:
+      set_position(r, list(position))
+      self._anchor_update(key)
     new_drive = r[DRIVE] != self.drive
     if new_drive or wall - r[LAST] > PASS_GAP_S:
       r[N] += 1
