@@ -17,7 +17,6 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   EV_MAX_SPEED_UPDATES_MAP,
   NAP_SPEED_LIMIT_PREFER_OSM,
   NAP_SPEED_SIGN_AUTO_CONFIRM,
-  NAP_SPEED_SIGN_AUTO_CONFIRM_NIGHT,
   NAP_SPEED_SIGN_CONSTRUCTION_TEMP,
   NAP_SPEED_SIGN_LOG,
   NAP_TESLA_LIMIT_PRIMARY,
@@ -64,7 +63,6 @@ class SpeedLimitsSignsLayoutMici(NavScroller):
 
     speed_sign_reader = BigParamControl("speed sign reader", NAP_SPEED_SIGN_LOG, toggle_callback=on_save)
     auto_confirm = BigParamControl("auto-confirm speed signs", NAP_SPEED_SIGN_AUTO_CONFIRM, toggle_callback=on_save)
-    auto_confirm_night = BigParamControl("auto-confirm at night", NAP_SPEED_SIGN_AUTO_CONFIRM_NIGHT, toggle_callback=on_save)
     construction_temp = BigParamControl("construction sign temp limit", NAP_SPEED_SIGN_CONSTRUCTION_TEMP, toggle_callback=on_save)
     tesla_limit_first = BigParamControl("tesla map limit first", NAP_TESLA_LIMIT_PRIMARY, toggle_callback=on_save)
     prefer_osm = BigParamControl("speed limit source: osm", NAP_SPEED_LIMIT_PREFER_OSM, toggle_callback=on_save)
@@ -97,7 +95,7 @@ class SpeedLimitsSignsLayoutMici(NavScroller):
     install_weights_btn.set_enabled(ui_state.is_offroad)
 
     self._toggles = (
-      speed_sign_reader, auto_confirm, auto_confirm_night, construction_temp,
+      speed_sign_reader, auto_confirm, construction_temp,
       tesla_limit_first, prefer_osm, osm_fallback, max_speed_map, sign_others,
     )
     self._scroller.add_widgets([
@@ -106,7 +104,6 @@ class SpeedLimitsSignsLayoutMici(NavScroller):
       map_lookahead,
       speed_sign_reader,
       auto_confirm,
-      auto_confirm_night,
       construction_temp,
       tesla_limit_first,
       prefer_osm,

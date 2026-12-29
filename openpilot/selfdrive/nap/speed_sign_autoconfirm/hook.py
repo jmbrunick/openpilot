@@ -166,10 +166,8 @@ class SpeedSignAutoConfirm:
       self.construction_temp = bool(params.get_bool(PARAM_CONSTR))
     except Exception:
       self.construction_temp = False
-    try:
-      self.allow_night = bool(params.get_bool(PARAM_NIGHT))
-    except Exception:
-      self.allow_night = False
+    # ev-release: night auto-confirm stays locked off even if the param was set on ev-alpha.
+    self.allow_night = False
     hi = _float_param(params, PARAM_HIGH, tiers.T_HIGH)
     lo = _float_param(params, PARAM_LOW, tiers.T_LOW)
     self.t_high, self.t_low = (hi, lo) if lo <= hi else (tiers.T_HIGH, tiers.T_LOW)
