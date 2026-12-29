@@ -40,6 +40,7 @@ def test_tombstoned_override_is_not_put_back(tmp_path):
   o = SpeedOverrides(p)
   e = o.consume({"mph": 55, "seq": 1.0, "way_id": 111, "heading": 90.0, "lat": 45.1, "lon": -95.1}, None, 90.0, 0.0)
   sync.flush()
+  assert e is not None
   key = override_key(111, e["lat"], e["lon"], e["heading"], 55)
   store = PersonalMapStore(str(tmp_path / "map_user.sqlite"))
   store.delete_speed_override(key)
