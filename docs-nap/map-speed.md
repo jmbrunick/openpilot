@@ -174,17 +174,17 @@ Download US Maps still uses the GitHub Release + `maps-index.json`. Bump those w
 1. Build a new US sqlite and zst on a PC (same `build_osm_speed_limits.py` flow as above).
 2. Attach `speed_limits_us.sqlite.zst` to a **new** GitHub Release on `jmbrunick/openpilot` (e.g. `osm-us-speed-limits-v3`). Do not replace the in-git JSON with the 204MB zst.
 3. SHA-256 the **zst** (`sha256sum speed_limits_us.sqlite.zst`).
-4. Bump `selfdrive/mapd/maps-index.json`:
+4. Bump `openpilot/selfdrive/mapd/maps-index.json`:
    - `revision` — integer or dotted semver, must be **greater** than the previous value (current first-install is `"4"`)
    - `asset_url` — Release download URL for the new zst
    - `asset_name` — usually `speed_limits_us.sqlite.zst`
    - `sha256` — hex digest of the zst
    - `bytes` — zst size (optional)
    - `notes` — optional
-5. Keep first-install constants in `selfdrive/mapd/maps_manifest.py` in sync when you intend a new clone/flash to get this pack (`RELEASE_TAG`, `ASSET_SHA256`, `RELEASE_REVISION`, sizes).
-6. Merge the JSON (and manifest) to `nap-dev`. Download US Maps fetches:
+5. Keep first-install constants in `openpilot/selfdrive/mapd/maps_manifest.py` in sync when you intend a new clone/flash to get this pack (`RELEASE_TAG`, `ASSET_SHA256`, `RELEASE_REVISION`, sizes).
+6. Merge the JSON (and manifest) to `ev-release`. Download US Maps fetches:
 
-   `https://raw.githubusercontent.com/jmbrunick/openpilot/nap-dev/selfdrive/mapd/maps-index.json`
+   `https://raw.githubusercontent.com/jmbrunick/openpilot/ev-release/openpilot/selfdrive/mapd/maps-index.json`
 
 ## Settings → NAP → Map Speed Limit
 
