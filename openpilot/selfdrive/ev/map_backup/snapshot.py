@@ -45,7 +45,7 @@ def default_snapshot_dir() -> str:
   if env:
     return env
   try:
-    from openpilot.system.hardware.hw import Paths
+    from openpilot.common.hardware.hw import Paths
     return os.path.join(Paths.log_root(), "boot")
   except Exception:
     if os.path.isdir("/data/media/0/realdata"):

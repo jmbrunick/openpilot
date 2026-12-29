@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import logging
 import os
@@ -62,6 +63,7 @@ def test_snapshot_write_dedup_prune_and_recovery(tmp_path):
     snapshot_loader=lambda: load_latest_snapshot_file("map_speed_overrides.json", snap_dir=str(snap_dir), ev_dir=str(ev_dir)),
   )
   assert src == "snapshot"
+  assert data is not None
   assert data["overrides"][0]["mph"] == 55
 
 
@@ -122,24 +124,23 @@ def test_pull_script_verify_prune_and_restore(tmp_path):
   with open(snap_path) as f:
     bundle = json.load(f)
 
-  # Import pull_map_backup helpers
+  # Load pull_map_backup helpers via importlib
   script_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../../scripts/nap"))
-  sys.path.insert(0, script_dir)
-  try:
-    import pull_map_backup
-    for day in ("2026-12-27", "2026-12-28", "2026-12-29"):
-      b = dict(bundle, date=day)
-      pull_map_backup.verify_and_write_backup(b, str(backup_root), keep=2)
-    assert not (backup_root / "2026-12-27").exists()
-    assert (backup_root / "2026-12-29" / "map_speed_overrides.json").is_file()
+  spec = importlib.util.spec_from_file_location("pull_map_backup", os.path.join(script_dir, "pull_map_backup.py"))
+  assert spec is not None and spec.loader is not None
+  pull_map_backup = importlib.util.module_from_spec(spec)
+  spec.loader.exec_module(pull_map_backup)
+  for day in ("2026-12-27", "2026-12-28", "2026-12-29"):
+    b = dict(bundle, date=day)
+    pull_map_backup.verify_and_write_backup(b, str(backup_root), keep=2)
+  assert not (backup_root / "2026-12-27").exists()
+  assert (backup_root / "2026-12-29" / "map_speed_overrides.json").is_file()
 
-    rc = pull_map_backup.main(["--backup-dir", str(backup_root), "--restore", "latest", "--target-dir", str(restore_dir)])
-    assert rc == 0
-    with open(restore_dir / "map_speed_overrides.json") as f:
-      restored = json.load(f)
-    assert restored["overrides"][0]["mph"] == 40
-  finally:
-    sys.path.remove(script_dir)
+  rc = pull_map_backup.main(["--backup-dir", str(backup_root), "--restore", "latest", "--target-dir", str(restore_dir)])
+  assert rc == 0
+  with open(restore_dir / "map_speed_overrides.json") as f:
+    restored = json.load(f)
+  assert restored["overrides"][0]["mph"] == 40
 
   # Verify --help documents rolling retention & exit codes
   proc = subprocess.run([sys.executable, os.path.join(script_dir, "pull_map_backup.py"), "--help"], capture_output=True, text=True, check=True)
