@@ -17,6 +17,7 @@ import os
 import time
 
 from openpilot.selfdrive.stoplightd.detect import find_lamps
+from openpilot.selfdrive.ev.stop_light_layer import StoplightMapTrigger
 from openpilot.selfdrive.stoplightd.gate import StoppedInDrive, speed_from_pose
 from openpilot.selfdrive.stoplightd.tracker import REF_WIDTH, StoplightTracker
 
@@ -205,8 +206,10 @@ def _run() -> None:
   # deviceMotion and onroadEvents are far below the msgq reader cap; carState is at it.
   pose_sock = messaging.sub_sock("deviceMotion", conflate=True)
   events_sock = messaging.sub_sock("onroadEvents", conflate=True)
+  stopmap_sock = messaging.sub_sock("stopMapNAP", conflate=True)
   pm = messaging.PubMaster(["stoplightNAP"])
   core = Stoplight()
+  map_trig = StoplightMapTrigger()
   cam = RoadCamera()
   enabled = _bool_param(params, PARAM, True)
   next_param = 0.0
@@ -230,6 +233,15 @@ def _run() -> None:
         core.gate.on_events(start, [str(e.name) for e in events.onroadEvents])
       except Exception:
         pass
+    sm_msg = messaging.recv_one_or_none(stopmap_sock)
+    if sm_msg is not None:
+      try:
+        sm_b = sm_msg.stopMapNAP
+        map_trig.on_stop_map(start, bool(sm_b.signalActive), float(sm_b.signalDistM))
+      except Exception:
+        pass
+    if not core.gate.open and map_trig.pre_armed(start, core.gate.speed, core.gate.drive):
+      core.gate.open = True
     out = core.step(start, enabled, cam.grab)
     if out["gated"] or start >= next_idle_pub:
       try:

@@ -299,6 +299,10 @@ struct StopMapNAP @0xcb9fd56c7057593a {
   seedCount @8 :UInt32;       # seed approaches loaded (the state files around the car)
   learnedCount @9 :UInt16;
   learnedActive @10 :UInt16;
+  signalActive @11 :Bool;     # a mapped traffic signal applies ahead within range
+  signalDistM @12 :Float32;   # m along heading to the signal stop line, -1 none
+  signalFlags @13 :UInt8;     # tile flags for the signal
+  signalLateralM @14 :Float32; # m lateral offset (+ right)
 }
 
 struct CustomReserved11 @0xc2243c65e0340384 {

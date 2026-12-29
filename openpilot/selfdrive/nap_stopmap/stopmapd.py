@@ -19,6 +19,7 @@ import time
 import uuid
 
 from openpilot.selfdrive.nap_stopmap.learn import GPS_ACC_MAX_M, LEAD_NEAR_M, StopLearner, Tick
+from openpilot.selfdrive.ev.stop_light_layer import StopLightMapProvider
 from openpilot.selfdrive.nap_stopmap.store import SRC_NONE, StopMap, lead_reach
 
 RATE_HZ = 5.0
@@ -45,7 +46,7 @@ class LeadGate:
     return int(m.trust) if now - self.t0 >= LEAD_STABLE_S else 0
 
 
-def build_msg(messaging, m, gps_ok: bool, smap: StopMap, age_s: float, v: float, trust: int = 0):
+def build_msg(messaging, m, gps_ok: bool, smap: StopMap, age_s: float, v: float, trust: int = 0, sig=None):
   msg = messaging.new_message("stopMapNAP", valid=True)
   b = msg.stopMapNAP
   b.gpsOk = bool(gps_ok)
@@ -62,6 +63,13 @@ def build_msg(messaging, m, gps_ok: bool, smap: StopMap, age_s: float, v: float,
     b.trust = int(trust)
     b.lateralM = float(m.lateral_m)
     b.bearingDiffDeg = float(m.bearing_diff)
+  if sig is None:
+    b.signalActive, b.signalDistM, b.signalFlags, b.signalLateralM = False, -1.0, 0, 0.0
+  else:
+    b.signalActive = True
+    b.signalDistM = float(max(sig.forward_m - v * age_s, 0.0))
+    b.signalFlags = int(sig.flags)
+    b.signalLateralM = float(sig.lateral_m)
   return msg
 
 
@@ -76,18 +84,20 @@ def _run() -> None:
   sm = messaging.SubMaster([gps_sock, "longitudinalPlan", "stopVerifyNAP", "radarState"])
   pm = messaging.PubMaster(["stopMapNAP"])
   smap = StopMap()
+  sl_provider = StopLightMapProvider()
   learner = StopLearner(smap, uuid.uuid4().hex[:12])
   last_save = time.monotonic()
   gate = LeadGate()
   try:
-    _loop(messaging, gps_sample_from_sm, gps_sock, sm, pm, smap, learner, gate, last_save)
+    _loop(messaging, gps_sample_from_sm, gps_sock, sm, pm, smap, learner, gate, last_save, sl_provider)
   finally:   # the manager stops us offroad: keep what this drive learned
+    sl_provider.close()
     if not smap.learned.refresh() and smap.learned.dirty:
       smap.learned.save()
 
 
 def _loop(messaging, gps_sample_from_sm, gps_sock: str, sm, pm, smap: StopMap, learner: StopLearner, gate: LeadGate,
-          last_save: float) -> None:
+          last_save: float, sl_provider: StopLightMapProvider | None = None) -> None:
   while True:
     start = time.monotonic()
     sm.update(0)
@@ -97,7 +107,8 @@ def _loop(messaging, gps_sample_from_sm, gps_sock: str, sm, pm, smap: StopMap, l
     age = max(0.0, start - sm.recv_time[gps_sock]) if have_gps else 0.0
     v = max(0.0, float(sm[gps_sock].speed)) if have_gps else 0.0
     m = smap.ahead(lat, lon, float(brg), lead_m=lead_reach(v)) if gps_ok else None
-    pm.send("stopMapNAP", build_msg(messaging, m, gps_ok, smap, age, v, gate.update(m, start)))
+    sig_hit = sl_provider.query(lat, lon, float(brg), v).signal if (gps_ok and sl_provider is not None) else None
+    pm.send("stopMapNAP", build_msg(messaging, m, gps_ok, smap, age, v, gate.update(m, start), sig=sig_hit))
 
     try:
       req = int(sm["longitudinalPlan"].napStopVerifyReq)
