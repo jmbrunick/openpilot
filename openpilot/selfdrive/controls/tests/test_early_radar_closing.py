@@ -1,10 +1,11 @@
 """Tests for full-range fast-closing / stationary early radar lead and
 unified path-confidence + vision-corroboration weighting."""
+import itertools
+
 import pytest
 
 from openpilot.selfdrive.controls.lib.early_radar_lead import (
   EARLY_PERSIST_S,
-  EarlyRadarLead,
 )
 from openpilot.selfdrive.controls.lib.lead_approach import (
   lead_close_should_cap,
@@ -85,7 +86,7 @@ def test_unified_response_monotonic_in_closing_speed_and_range():
         )
         for c in close_speeds_mph
       ]
-      for a_slower, a_faster in zip(cmds, cmds[1:]):
+      for a_slower, a_faster in itertools.pairwise(cmds):
         assert a_faster < a_slower or (a_slower <= -3.49 and a_faster <= -3.49), (
           f"non-monotonic in closing speed at d={d}, mp={mp}: {cmds}"
         )
@@ -100,7 +101,7 @@ def test_unified_response_monotonic_in_closing_speed_and_range():
         )
         for d in ranges
       ]
-      for a_far, a_near in zip(cmds, cmds[1:]):
+      for a_far, a_near in itertools.pairwise(cmds):
         assert a_near <= a_far + 1e-9, f"non-monotonic in range at -{c}mph, mp={mp}: {cmds}"
 
 
