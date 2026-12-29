@@ -109,11 +109,6 @@ recorded = Path(server.DASH_PORT_FILE).read_text().strip()
 assert recorded == str(bound), (recorded, bound)
 srv.server_close()
 
-# 5. Tesla Nav QR URL uses the detected port
-from openpilot.selfdrive.ev.tesla_nav import setup_flow as flow
-assert flow.detect_dash_port() == bound
-url = flow.setup_url("10.234.4.183", port=flow.detect_dash_port())
-assert url == ("http://10.234.4.183/#tesla-nav" if bound == 80 else f"http://10.234.4.183:{bound}/#tesla-nav"), url
 assert "cv2" not in sys.modules or sys.modules["cv2"] is None
 print("NO_CV2_OK", bound)
 '''

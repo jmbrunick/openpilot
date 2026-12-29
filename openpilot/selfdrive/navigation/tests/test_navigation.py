@@ -349,12 +349,7 @@ class TestRouteEngine(unittest.TestCase):
   def test_failed_request_clears_route(self):
     self.load_route()
     self.response.raise_for_status.side_effect = requests.HTTPError('test failure')
-    # CI runs unittest, which does not set PYTEST_CURRENT_TEST. The EV open
-    # routing fallback then reuses this stubbed requests.get and keeps a route.
-    # Stub the fallback as unavailable so this test still checks that a failed
-    # request with no fallback route clears the route.
-    with patch('openpilot.selfdrive.ev.tesla_nav.routing_fallback.fetch_osrm_route', return_value=None):
-      self.load_route()
+    self.load_route()
     self.assertIsNone(self.engine.route)
     self.assertEqual(len(self.last_message('navRoute').navRoute.coordinates), 0)
     self.engine.send_instruction()
