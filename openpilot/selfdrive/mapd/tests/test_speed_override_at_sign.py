@@ -129,7 +129,7 @@ def test_same_sign_again_replaces_row(tmp_path):
   r = clarkfield(tmp_path)
   r.yes(1.0, 60, 180.0, 1, sign_u=-24.0)
   r.yes(20.0, 60, 180.0, 2, sign_u=-26.0)            # read earlier, same sign
-  assert len(r.o.entries) == 1
+  assert len([e for e in r.o.entries if e.get("source") != "resume"]) == 1
 
 
 # DeGraff, eastbound US 12 (heading 90): US 12 trunk (60) to x=1000, Atlantic Avenue (30) through

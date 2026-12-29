@@ -36,6 +36,20 @@ MAPD_HZ = 2.0
 RELOAD_PERIOD_S = 15.0
 
 
+def resume_prior(tesla, osm_fallback_on: bool) -> dict:
+  """Learned / live Tesla limit for the opposite-direction resume saved with a confirmed sign."""
+  out = {"learned": None, "tesla_mph": 0, "osm_fallback_on": bool(osm_fallback_on)}
+  if tesla is None:
+    return out
+  try:
+    learned = tesla.learned_store()
+    out["learned"] = learned if learned is not None and learned.has_active() else None
+    out["tesla_mph"] = int(tesla.primary_mph(time.monotonic(), None) or 0)
+  except Exception:
+    pass
+  return out
+
+
 def _db_path(params: Params) -> str:
   try:
     raw = params.get("EVMapSpeedDbPath") or ""
@@ -207,7 +221,8 @@ def main():
       raw_conf = None
     if raw_conf is not None:
       try:
-        added = overrides.consume(raw_conf, match, bearing, now, way_coords=db.way_coords, db=db)
+        added = overrides.consume(raw_conf, match, bearing, now, way_coords=db.way_coords, db=db,
+                          **resume_prior(tesla, osm_fallback_on))
         if raw_conf is not None:
           params.remove(SIGN_CONFIRMED_PARAM)
         if added is not None and str(added.get("source", "")).startswith("sign_auto"):
@@ -233,7 +248,8 @@ def main():
         params.remove(limit_source.PARAM_MANUAL)
         conf = limit_source.manual_confirmed(raw_man, int(match.way_id) if match is not None else None,
                                              lat if gps_ok else None, lon if gps_ok else None, bearing, metric=metric)
-        added = overrides.consume(conf, match, bearing, now, way_coords=db.way_coords, db=db) if conf is not None else None
+        added = overrides.consume(conf, match, bearing, now, way_coords=db.way_coords, db=db,
+                                             **resume_prior(tesla, osm_fallback_on)) if conf is not None else None
         cloudlog.warning("mapd: manual limit %s way=%s heading=%s stored=%s", (conf or {}).get("mph"),
                          (conf or {}).get("way_id"), bearing, added is not None)
       except Exception:
