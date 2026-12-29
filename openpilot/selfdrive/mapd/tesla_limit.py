@@ -44,6 +44,8 @@ import time
 from openpilot.selfdrive.nap import speed_units
 from dataclasses import dataclass
 
+from openpilot.selfdrive.mapd.road_change_fill import RoadChange
+
 ADDR_ROAD_SIGN = 0x238
 ADDR_GPS_SPEED = 0x2F8
 ROAD_SIGN_BASE_MUX = 3
@@ -231,15 +233,21 @@ class TeslaPrimary:
     self.last_road = None
     self.held = False
     self.seen_mph, self.seen_t = 0, None
+    self.road_change = RoadChange()
 
   def reset(self) -> None:
     self.last_mph, self.last_t, self.last_road, self.held = 0, None, None, False
     self.seen_mph, self.seen_t = 0, None
+    self.road_change.reset()
 
-  def update(self, fusion: TeslaLimitFusion, now: float, road=None) -> int:
+  def update(self, fusion: TeslaLimitFusion, now: float, road=None, road_context=None) -> int:
     st = fusion.state(now)
     self.held = False
+    if road_context is not None:
+      self.road_change.released = False
     if st.valid:
+      if road_context is not None:
+        self.road_change.remember(road_context)
       self.last_mph, self.last_t, self.last_road = st.base_mph, now, road
       self.seen_mph, self.seen_t = st.base_mph, now
       return st.base_mph
@@ -252,6 +260,13 @@ class TeslaPrimary:
     # a 1-frame 0 inside a new candidate is not "Tesla has nothing"
     pending = cand if cand > 0 else (self.seen_mph if self.seen_t is not None and now - self.seen_t <= SEEN_GRACE_S else 0)
     since = now - self.last_t
+    # Tesla blank and the car turned onto another road: drop the old road's value now.
+    # A nonzero Tesla value that is still debouncing keeps the existing bridge.
+    new_pending = pending > 0 and pending != self.last_mph
+    if road_context is not None and cand == 0 and not new_pending and self.road_change.turned(road_context, now):
+      self.reset()
+      self.road_change.released = True
+      return 0
     if cand == self.last_mph and since <= self.hold_s:
       # same value back: bridge its re-debounce, also across a map-match
       # road-name flicker (Tesla itself still says this value here)
@@ -518,12 +533,12 @@ class MapdTeslaHook:
     except Exception:
       pass
 
-  def primary_mph(self, now: float, road=None) -> int:
+  def primary_mph(self, now: float, road=None, road_context=None) -> int:
     """Tesla mph for the published limit (0 = use OSM); 0 while EVTeslaLimitPrimary is off."""
     if not self.primary_on:
       self.primary.reset()
       return 0
-    return self.primary.update(self.reader.fusion, now, road)
+    return self.primary.update(self.reader.fusion, now, road, road_context)
 
   def learned_store(self):
     """The Tesla-learned table (loaded once), or None while EVTeslaLimitPrimary is off."""
