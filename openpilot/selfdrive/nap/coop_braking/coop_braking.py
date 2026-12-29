@@ -602,6 +602,7 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
   pedal_long_allowed = bool(_arg(args, kwargs, 4, "pedal_long_allowed", False))
   brake = bool(_arg(args, kwargs, 6, "real_brake_pressed", False))
   enabled = coop_braking_enabled() and use_pedal
+  fr_release = _flashing_red_track(coop, v_ego, brake)  # EVFlashingRed: below 1 mph, then brake released
 
   turn_signal = bool(getattr(self, "_nap_left_blinker", False)) != bool(getattr(self, "_nap_right_blinker", False))
   angle = float(getattr(self, "_nap_meas_angle_deg", 0.0) or 0.0)
@@ -668,6 +669,9 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
       from_stop = v_ego < MOVING_SPEED
       sharp_turn = coop.pause_wheel_deg > EXIT_WHEEL_DEG
       park_hold = from_stop and (map_parking_or_offroad() or coop.stall_pull_in())
+      # Departure rule only applies once the car is at the stop (from_stop);
+      # a rolling release behind a lead keeps the normal lead-follow auto-resume.
+      fr_go = _flashing_red_go(fr_release, v_ego) if v_ego < MOVING_SPEED else ""
 
       if park_hold:
         coop.park_hold = True
@@ -679,21 +683,30 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
           _set_speed(self, set_kph)
 
         sign_hold = from_stop and stop_sign_ahead()
-        red_hold = from_stop and not sign_hold and red_light_ahead()
+        # A flashing red is a stop sign, never a solid-red hold.
+        red_hold = from_stop and not sign_hold and red_light_ahead() and not _flashing_red_now()
         stopped_or_closing = from_stop or coop.lead_blocks(now_ms)
 
-        if sign_hold and not coop.lead_pulling_away():
+        if fr_go == "go":
+          # Stop sign / flashing red: below 1 mph then brake released = go (no stopped lead ahead).
+          _resume_long(self)
+        elif sign_hold and not coop.lead_pulling_away():
           coop.start_sign_hold(set_kph)
         elif red_hold and not coop.lead_pulling_away():
           coop.start_red_hold(set_kph)
         elif stopped_or_closing and not coop.lead_pulling_away():
           coop.start_lead_hold(set_kph)
+        elif fr_go == "wait":
+          pass  # stop sign / flashing red: released before dropping below 1 mph, stay paused
         else:
           # Rolling behind a moving confirmed lead (or confirmed lead already
           # moving off): wait anti-feathering settle before resuming.
           coop.start_resume_settle(now_ms, set_kph)
       # Otherwise (> 20 mph, sharp turn, or no camera-confirmed lead):
-      # stay paused until stalk pull.
+      # stay paused until stalk pull, unless a stop sign / flashing red stop was
+      # completed (below 1 mph) and the brake was then released.
+      elif fr_go == "go" and not park_hold and not sharp_turn and v_ego <= RESUME_MAX_SPEED and _can_resume_long(self, pedal_long_allowed, set_kph):
+        _resume_long(self)
 
   elif coop.park_hold:
     if set_edge or self.enableLongControl or not self.enableJustCC or brake or v_ego >= MOVING_SPEED:
@@ -929,6 +942,63 @@ def uninstall_brake_resume_hook() -> None:
   from opendbc.car.tesla.preap.carcontroller import PreAPLongController
   PreAPLongController.update = _ORIG_CTRL_UPDATE
   _ctrl_hook_installed = False
+
+
+
+# --- EVFlashingRed: stop-sign / flashing-red departure -------------------------
+_fr_params = None
+
+
+def _fr_enabled() -> bool:
+  global _fr_params
+  try:
+    from openpilot.selfdrive.ev.flashing_red import departure as dep
+    if _fr_params is None:
+      from openpilot.common.params import Params
+      _fr_params = Params()
+    return dep.enabled(_fr_params)
+  except Exception:
+    return False
+
+
+def _flashing_red_now() -> bool:
+  try:
+    from openpilot.selfdrive.ev.flashing_red import departure as dep
+    return _fr_enabled() and dep.flashing_confirmed(_fr_params)
+  except Exception:
+    return False
+
+
+def _flashing_red_track(coop, v_ego: float, brake: bool) -> bool:
+  try:
+    from openpilot.selfdrive.ev.flashing_red.departure import StopDeparture
+    tr = getattr(coop, "_fr_departure", None)
+    if tr is None:
+      tr = coop._fr_departure = StopDeparture()
+    return bool(tr.update(v_ego, brake))
+  except Exception:
+    return False
+
+
+def _flashing_red_go(qualified_release: bool, v_ego: float) -> str:
+  """"" (not a stop sign / flashing red, or feature off), "go", or "wait"."""
+  try:
+    if not _fr_enabled():
+      return ""
+    if not (stop_sign_ahead() or _flashing_red_now()):
+      return ""
+    if not qualified_release:
+      return "wait"
+    # A confirmed lead stopped / closing ahead still holds: follow it when it pulls away.
+    lead = lead_snapshot()
+    if lead is not None and bool(lead.get("present")) and float(lead.get("modelProb", 0.0) or 0.0) >= LEAD_CONFIRM_PROB \
+        and float(lead.get("vLead", 0.0)) < LEAD_MOVING_MPS:
+      return "wait"
+    from openpilot.selfdrive.ev.flashing_red import departure as dep
+    dep.publish_departed(_fr_params)
+    return "go"
+  except Exception:
+    return ""
 
 
 def install_coop_braking() -> None:

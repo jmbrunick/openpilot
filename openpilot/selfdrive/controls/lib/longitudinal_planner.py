@@ -710,6 +710,7 @@ class LongitudinalPlanner:
     self.output_a_target = np.clip(output_a_target, accel_clip[0], accel_clip[1])
     self.prev_accel_clip = accel_clip
     self._apply_lead_follow(sm, float(v_ego))
+    self._apply_flashing_red(sm, float(v_ego), reset_state)  # EVFlashingRed (ev/flashing_red)
 
   def _apply_model_blend(self, sm, v_ego: float, a_cmd: float, reset_state: bool, rb_live: bool,
                          a_y_now, a_y_ahead, curve_path=None) -> float:
@@ -755,6 +756,17 @@ class LongitudinalPlanner:
       # Stop requests are also verified by stopverifyd's on-demand camera check.
       answer = self._stop_verify_answer(sm)
       answer.update(self._stop_map_input(sm))
+      try:
+        from openpilot.selfdrive.ev.flashing_red import departure as fr_dep
+        now_fr = time.monotonic()
+        if now_fr >= getattr(self, "_flashing_yellow_next", 0.0):
+          self._flashing_yellow = bool(fr_dep.flashing_yellow_confirmed(self._params, now_fr)
+                                      and fr_dep.enabled(self._params))
+          self._flashing_yellow_next = now_fr + 0.2
+        if getattr(self, "_flashing_yellow", False):
+          answer["flashing_yellow"] = True
+      except Exception:
+        pass
       t_plan = ModelConstants.T_IDXS
       v_plan = list(model.velocity.x)
       if len(v_plan) != len(t_plan):
@@ -1169,6 +1181,40 @@ class LongitudinalPlanner:
     except (TypeError, ValueError, AttributeError):
       return None
     return None
+
+  def _apply_flashing_red(self, sm, v_ego: float, reset_state: bool) -> None:
+    """EVFlashingRed: a confirmed flashing red is driven like a stop sign. Never raises."""
+    try:
+      from openpilot.selfdrive.ev.flashing_red import departure as dep
+      if not hasattr(self, "_flashing_red"):
+        from openpilot.selfdrive.ev.flashing_red.control import FlashingRedStop
+        self._flashing_red = FlashingRedStop()
+        self._flashing_red_on = False
+        self._flashing_red_next = 0.0
+        self._flashing_red_cache = (False, False)
+      now = time.monotonic() if hasattr(time, "monotonic") else 0.0
+      if now >= self._flashing_red_next:
+        self._flashing_red_on = dep.enabled(self._params)
+        self._flashing_red_cache = (dep.flashing_confirmed(self._params), dep.departed(self._params, v_ego))
+        self._flashing_red_next = now + 0.2
+      if not self._flashing_red_on or not self._is_preap:
+        return
+      cs = sm['carState']
+      if reset_state or bool(cs.gasPressed):
+        # Brake pause / gas pause / long off: the co-op rules own the resume.
+        self._flashing_red.reset()
+        return
+      flashing, gone = self._flashing_red_cache
+      if gone:
+        gone = dep.departed(self._params, v_ego)
+      lead = sm['radarState'].leadOne
+      a, hold = self._flashing_red.step(self.dt, v_ego, float(self.output_a_target), flashing, gone,
+                                        lead_present=bool(lead.present))
+      self.output_a_target = float(a)
+      if hold:
+        self.output_should_stop = True
+    except Exception:
+      pass
 
   def _apply_lead_follow(self, sm, v_ego: float) -> None:
     """The one lead-follow controller (Pre-AP).
