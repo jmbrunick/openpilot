@@ -111,6 +111,14 @@ def ensure_schema(con: sqlite3.Connection) -> None:
     );
     CREATE INDEX IF NOT EXISTS idx_tombstones_geo ON tombstones(entity_type, lat, lon);
   """)
+  cols = {r[1] for r in con.execute("PRAGMA table_info(tesla_learned)")}
+  if "section_json" not in cols:
+    try:
+      con.execute("ALTER TABLE tesla_learned ADD COLUMN section_json TEXT")
+    except sqlite3.OperationalError as e:
+      # Another connection may have upgraded the same database at the same time.
+      if "duplicate column name" not in str(e):
+        raise
   con.execute(
     "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
     (str(PERSONAL_SCHEMA_VERSION),),

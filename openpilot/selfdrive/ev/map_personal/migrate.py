@@ -86,6 +86,7 @@ def migrate_json_to_sqlite(
           report.overrides_imported += 1
 
     # 2. tesla_learned_limits.json
+    from openpilot.selfdrive.ev.map_personal.sync import learned_geo
     tl_data = _load_json_safe(os.path.join(src_dir, "tesla_learned_limits.json"))
     if tl_data:
       for r in tl_data.get("rows", []):
@@ -104,6 +105,9 @@ def migrate_json_to_sqlite(
             active=int(r[8]),
             drives=int(r[9]),
             metric=bool(len(r) > 10 and int(r[10]) == 1),
+            lat=learned_geo(r)[0],
+            lon=learned_geo(r)[1],
+            heading=learned_geo(r)[2],
             respect_tombstone=True,
           )
           if ok:
