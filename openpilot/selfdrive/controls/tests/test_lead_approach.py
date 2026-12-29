@@ -91,7 +91,8 @@ def test_lead_close_hold_covers_status_flicker_and_far_bosch():
     True, 220.0, 22.0, 80.0, 22.0, 0.10, 0.05, model_prob=1.0, radar=False,
   )
   assert d_use is None
-  assert not lead_close_should_cap(220.0, model_prob=1.0, radar=True)
+  assert lead_close_should_cap(220.0, model_prob=1.0, radar=True)
+  assert not lead_close_should_cap(220.0, model_prob=1.0, radar=False)
 
 
 def test_guard_follow_actuator_regen_when_planner_near_zero():
