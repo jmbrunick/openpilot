@@ -245,7 +245,7 @@ jobs:
       run: |
         sudo apt-get install -y libva-dev libva-drm2 libdrm-dev
         # NAP test modules import pytest; tools/test_runner.py collects them as modules
-        uv pip install natsort pytest pytest-xdist pillow
+        uv pip install natsort pytest pytest-xdist pillow opencv-python-headless
     - name: Build openpilot
       run: scons -j$(nproc)
     - name: Validate process replay release contracts
@@ -258,6 +258,11 @@ jobs:
       env:
         RAYLIB_BACKEND: headless
       run: tools/op.sh test
+    - name: Run driver-profile tests
+      # tools/test_runner.py is unittest and does not collect pytest-style tests.
+      # These modules failed collection when cv2 was missing; run them with pytest
+      # so they are actually checked once OpenCV is installed.
+      run: pytest -q -n 0 openpilot/selfdrive/ev/driver_profiles/tests
 
   process_replay:
     name: process replay (${{ matrix.shard }})
