@@ -39,6 +39,7 @@ def simulate(*, gap0=6.0, lvl=4, lead=None, T=40.0, max_mph=40.0, launch_on=True
   x_lead, v_lead = gap0, 0.0
   lcs = LongCtrlState.stopping
   rows = []
+  assert lead is not None
   for k in range(int(T / DT)):
     t = k * DT
     a_lead = lead(t, v_lead)
