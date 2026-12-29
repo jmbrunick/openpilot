@@ -41,7 +41,7 @@ class TeslaNavPoller:
     config_path: Path | str | None = None,
     status_path: Path | str | None = None,
     session: Any = None,
-    clock=time.time,
+    clock=time.time,  # noqa: TID251
   ) -> None:
     if params is None:
       from openpilot.common.params import Params

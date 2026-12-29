@@ -43,7 +43,8 @@ def osrm_steps_to_mapbox(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
       banners = []
     if not banners and i + 1 < len(steps):
       nxt = steps[i + 1]
-      m = nxt.get("maneuver") if isinstance(nxt.get("maneuver"), dict) else {}
+      raw_m = nxt.get("maneuver")
+      m = raw_m if isinstance(raw_m, dict) else {}
       m_type = str(m.get("type") or "").strip().lower()
       m_mod = str(m.get("modifier") or "").strip().lower()
       if m_type:

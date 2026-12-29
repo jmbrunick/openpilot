@@ -21,8 +21,6 @@ from openpilot.selfdrive.controls.lib.unified_lead import (
 from openpilot.selfdrive.controls.lib import stop_gap as sg
 from openpilot.selfdrive.controls.lib.preap_lowspeed_pedal import (
   FF_LOWSPEED_SCALE_0,
-  ZERO_TORQUE_RAMP_HI_MPS,
-  ZERO_TORQUE_RAMP_LO_MPS,
   install_preap_lowspeed_pedal_fix,
   lowspeed_positive_ff_scale,
   smooth_zero_torque_di,
@@ -51,7 +49,7 @@ def test_unified_gap_scales_monotonically_across_speeds_and_settings():
     assert gaps[0] == pytest.approx(STOP_DISTANCE_M, abs=1e-6)
     assert gaps[0] == pytest.approx(3.0, abs=1e-6)
     # Strictly increasing and purely linear across the entire 0 -> 100 mph range.
-    for v, g in zip(speeds_ms, gaps):
+    for v, g in zip(speeds_ms, gaps, strict=True):
       assert g == pytest.approx(3.0 + tf * v, abs=1e-6)
     for i in range(len(gaps) - 1):
       assert gaps[i + 1] > gaps[i]

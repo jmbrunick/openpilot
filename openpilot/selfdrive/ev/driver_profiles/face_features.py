@@ -13,7 +13,7 @@ comma 3X runtime). The image ops below reproduce the cv2 results they replace.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TypeGuard, Any
 
 import numpy as np
 
@@ -218,7 +218,7 @@ class UnusableFace:
   lower_occlusion: float = 0.0
 
 
-def is_usable_descriptor(reading: Any) -> bool:
+def is_usable_descriptor(reading: Any) -> TypeGuard[FaceDescriptor]:
   """True only for a real FaceDescriptor (not None, not an UnusableFace)."""
   return isinstance(reading, FaceDescriptor)
 

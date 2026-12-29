@@ -1,5 +1,4 @@
 """Consistent lead-only brake auto-resume and camera-confirmed lead hold tests."""
-import time
 from types import SimpleNamespace
 
 import pytest

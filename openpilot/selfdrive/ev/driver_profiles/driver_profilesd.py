@@ -240,7 +240,7 @@ def main() -> None:
           onroad=onroad,
           v_ego=v_ego,
           face_detected=face_detected,
-          capture_fn=lambda t: grabber.grab_descriptor(ds_msg, t),
+          capture_fn=lambda t, _ds_msg=ds_msg: grabber.grab_descriptor(_ds_msg, t),
           can_frames=can_frames,
         )
         _restore_alpha_saved(store, release_mode, alpha_before, controller.active_profile_id)
@@ -262,7 +262,7 @@ def main() -> None:
           if res.event != "idle":
             cloudlog.info(
               f"driver_profilesd: event={res.event} state={res.session_state} "
-              f"profile={res.active_profile_id} applied={len(res.applied_keys)}"
+              + f"profile={res.active_profile_id} applied={len(res.applied_keys)}"
             )
 
       time.sleep(LOOP_DT_S)

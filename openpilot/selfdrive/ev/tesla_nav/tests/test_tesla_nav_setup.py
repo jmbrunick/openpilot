@@ -132,6 +132,7 @@ def _requested_tab(hash_: str, search: str):
   node = shutil.which("node")
   if node is None:
     pytest.skip("node not installed")
+  assert node is not None
   html = (ROOT / "selfdrive/nap_dash/dashboard.html").read_text()
   fn = re.search(r"function requestedTeslaNavTab\(\) \{.*?\n\}", html, re.S)
   assert fn, "requestedTeslaNavTab missing"

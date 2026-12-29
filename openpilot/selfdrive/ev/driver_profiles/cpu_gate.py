@@ -7,7 +7,7 @@ injectable so unit tests can simulate load without touching /proc.
 from __future__ import annotations
 
 import os
-from typing import Callable
+from collections.abc import Callable
 
 # 1-minute load average per CPU at or below this counts as "plenty of headroom".
 DEFAULT_MAX_LOAD_PER_CPU = 0.70

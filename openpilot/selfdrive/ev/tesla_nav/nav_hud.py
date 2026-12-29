@@ -113,7 +113,7 @@ def nav_icon_rect(
 class NavHudStateReader:
   """Cached, non-blocking reader for the icon state."""
 
-  def __init__(self, params: Any = None, status_path: Path | str | None = None, clock=time.time) -> None:
+  def __init__(self, params: Any = None, status_path: Path | str | None = None, clock=time.time) -> None:  # noqa: TID251
     self._params = params
     self.status_path = Path(status_path) if status_path is not None else STATUS_PATH
     self.clock = clock

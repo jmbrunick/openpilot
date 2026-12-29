@@ -48,7 +48,12 @@ class TestManager(OpenpilotTestCase):
     for k in params.all_keys():
       default_value = params.get_default_value(k)
       if default_value is not None:
-        assert params.get(k) == default_value, (k, params.get(k), default_value)
+        value = params.get(k)
+        # Params.get() returns None for a stored empty string, so an empty
+        # default cannot be read back as "". Treat that as matching the default.
+        if default_value == "" and value is None:
+          continue
+        assert value == default_value, (k, value, default_value)
     assert params.get("OpenpilotEnabledToggle")
     assert params.get("RouteCount") == 0
 

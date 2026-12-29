@@ -442,6 +442,7 @@ def test_turn_speed_controller_kinematic_curve_and_guards():
       valid=True, maneuver_type="turn", maneuver_modifier="right",
       maneuver_distance_m=8.0, v_ego=prev_cap, v_cruise=v_cruise, dt=0.1,
     )
+    assert res.v_cap_ms is not None
     prev_cap = res.v_cap_ms
   assert prev_cap == pytest.approx(V_STANDARD_TURN_MS, abs=0.05)
 

@@ -154,6 +154,8 @@ class RouteEngine:
     """EV: free OSRM route when Mapbox / comma prime is unavailable (ev/tesla_nav/routing_fallback.py)."""
     try:
       from openpilot.selfdrive.ev.tesla_nav.routing_fallback import fetch_osrm_route
+      if self.last_position is None:
+        return None
       steps = fetch_osrm_route(tuple(self.last_position), tuple(destination))
       if steps:
         cloudlog.warning("navd: using EV open routing fallback")

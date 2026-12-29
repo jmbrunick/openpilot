@@ -226,7 +226,8 @@ def test_feature_graduation_unforces_and_unhides(tmp_path: Path):
   # Next parked sync: EVCoopBraking graduated to ev-release.
   m = rs.build_manifest(RELEASE_KEYS_H, RELEASE_NAP_PY, synced_at=9000.0)
   rs.atomic_write_json(rs.manifest_path(tmp_path), m)
-  os.utime(rs.manifest_path(tmp_path), (os.path.getmtime(rs.manifest_path(tmp_path)) + 5,) * 2)
+  mtime = os.path.getmtime(rs.manifest_path(tmp_path)) + 5
+  os.utime(rs.manifest_path(tmp_path), (mtime, mtime))
   rm.update(params, True, STATE_IDENTIFIED, "driver_2")
   assert params.get_bool("EVCoopBraking") is True, "driver's saved preference returns after graduation"
   assert "EVCoopBraking" not in _hidden_param(params).split(",")

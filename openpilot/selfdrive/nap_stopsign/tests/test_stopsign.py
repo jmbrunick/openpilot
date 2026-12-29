@@ -199,7 +199,7 @@ def test_backlit_shadowed_stop_sign_is_found():
 def test_tightened_band_excludes_upper_sky_and_far_left():
   b = SS.band(CAM, VIEW, straight())
   assert b is not None
-  r0, r1, c0, c1 = b
+  r0, r1, c0, _c1 = b
   assert r0 > 0 and c0 > 200 and r1 < H - 400
 
 

@@ -75,7 +75,12 @@ from openpilot.selfdrive.controls.lib.crossing_vehicle import (
   crossing_stop_guard_active,
 )
 from openpilot.selfdrive.controls.lib.lead_leaving import CLEAR_MARGIN_M, EGO_HALF_WIDTH_M, LEAD_HALF_WIDTH_M
-from openpilot.selfdrive.controls.lib.stop_gap import LAUNCH_EASE_MIN_MS2, LaunchGap, LeadDepartureTracker, STOP_GAP_SETTLE_M, StopGap, launch_accel, launch_gap_set_m
+from openpilot.selfdrive.controls.lib.stop_gap import (
+  STOP_GAP_SETTLE_M,
+  LaunchGap,
+  LeadDepartureTracker,
+  StopGap,
+)
 
 # Single unified standstill buffer (matches STOP_GAP_SETTLE_M = 3.0 m) so
 # d_target = STOP_DISTANCE_M + t_follow * v_lead scales smoothly as one pure

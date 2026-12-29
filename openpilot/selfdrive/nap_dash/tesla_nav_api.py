@@ -64,7 +64,7 @@ class TeslaNavError(ValueError):
 
 def _read_toggles(params: Any) -> dict[str, bool]:
   if params is None:
-    return {k: False for k in TOGGLE_KEYS}
+    return dict.fromkeys(TOGGLE_KEYS, False)
   out: dict[str, bool] = {}
   for k in TOGGLE_KEYS:
     try:

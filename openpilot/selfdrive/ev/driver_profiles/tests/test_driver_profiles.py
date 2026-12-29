@@ -27,7 +27,6 @@ from openpilot.selfdrive.ev.driver_profiles.face_features import (
   face_bbox_from_driver_state,
 )
 from openpilot.selfdrive.ev.driver_profiles.params_allowlist import (
-  TRACKED_PROFILE_PARAMS,
   apply_tracked_settings,
   filter_allowed_settings,
   is_allowed_param,
@@ -247,7 +246,9 @@ def test_multi_driver_separation_and_rolling_exemplars(tmp_path: Path):
   assert d_a_sg is not None
   p1.add_exemplar(d_a_sg, max_exemplars=4)
   for i in range(5):
-    p1.add_exemplar(extract_descriptor(img_a, bbox, now=10.0 + i), max_exemplars=4)
+    desc = extract_descriptor(img_a, bbox, now=10.0 + i)
+    assert desc is not None
+    p1.add_exemplar(desc, max_exemplars=4)
   assert len(p1.exemplars) == 4
   assert any(e.eye_occlusion >= 0.5 for e in p1.exemplars), "should retain sunglasses exemplar for diversity"
 
