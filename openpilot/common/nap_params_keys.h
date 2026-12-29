@@ -228,6 +228,15 @@
     // Learn missing stop signs & stoplights during unmapped 10->5 mph slows
     // (starts in record-only pending mode). Default On on ev-alpha.
     {"EVLearnStopsEnabled", {PERSISTENT, BOOL, "1"}},
+    // Flashing red beacon (upper / lower flashing red) treated as a stop sign:
+    // red, no red, red again at a steady blink, no green / yellow. At a stop sign
+    // or flashing red, dropping below 1 mph and then releasing the brake lets the
+    // car go. Default On on ev-alpha.
+    {"EVFlashingRed", {PERSISTENT, BOOL, "1"}},
+    // stoplightd -> card / plannerd: {"flashing": bool, "t": monotonic}
+    {"EVFlashingRedState", {CLEAR_ON_MANAGER_START, JSON}},
+    // card -> plannerd: {"t": monotonic} of a qualified brake release at a stop sign / flashing red
+    {"EVFlashingRedDeparted", {CLEAR_ON_MANAGER_START, JSON}},
     // Settings → NAP → Driving Mannerisms → Quiet Chimes. Default On.
     // Everyday chimes and prompts play at the EVQuietChimesLevel preset of
     // the usual (ambient-scaled) volume, with a small floor so they stay audible. Take Control
