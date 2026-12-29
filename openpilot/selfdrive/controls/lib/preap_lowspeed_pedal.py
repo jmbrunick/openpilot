@@ -143,6 +143,11 @@ LAUNCH_CAP_GAP_MIN_M = 2.5
 LAUNCH_CAP_GAP_MAX_M = 45.0
 LAUNCH_CAP_RISE_TAU_S = 0.05
 LAUNCH_CAP_FALL_TAU_S = 0.35
+# Standstill launch ceiling: a boost entered at or below this ego speed is a
+# from-standstill launch and stays allowed while the gap opens; rolling boosts
+# require d >= gap_set so we never lift the accel cap while inside the gap.
+LAUNCH_CAP_STANDSTILL_V_MAX = 1.0
+LAUNCH_CAP_GAP_FADE_M = 1.0
 
 
 def _interp_launch_cap(v_ego: float) -> float:
@@ -164,10 +169,12 @@ class PreAPLaunchCapBoost:
 
   def __init__(self) -> None:
     self.active = False
+    self.from_standstill = False
     self.w = 0.0
 
   def reset(self) -> None:
     self.active = False
+    self.from_standstill = False
     self.w = 0.0
 
   def apply(self, pid_accel_limits: tuple[float, float], *, dt: float,
@@ -194,23 +201,33 @@ class PreAPLaunchCapBoost:
       return a_min, base_a_max
 
     entered = False
+    at_standstill = v_e <= LAUNCH_CAP_STANDSTILL_V_MAX
+    outside_gap = d >= gap_set
     if not self.active:
       if (confirmed and in_range and v_e < LAUNCH_CAP_ENTER_V_EGO_MAX
-          and dv >= LAUNCH_CAP_ENTER_DV_MIN):
+          and dv >= LAUNCH_CAP_ENTER_DV_MIN and (at_standstill or outside_gap)):
         self.active = True
+        self.from_standstill = at_standstill
         entered = True
     else:
       if not confirmed or not in_range or v_e >= LAUNCH_CAP_EXIT_V_EGO_MAX:
         self.active = False
+        self.from_standstill = False
 
     if self.active:
       # Taper smoothly as speed approaches exit and as ego catches lead speed inside gap_set.
       v_fade = 1.0 if v_e <= 9.0 else max(0.0, (LAUNCH_CAP_EXIT_V_EGO_MAX - v_e) / (LAUNCH_CAP_EXIT_V_EGO_MAX - 9.0))
+      if self.from_standstill:
+        gap_fade = 1.0
+      elif d >= gap_set:
+        gap_fade = 1.0
+      else:
+        gap_fade = max(0.0, min(1.0, (d - (gap_set - LAUNCH_CAP_GAP_FADE_M)) / max(LAUNCH_CAP_GAP_FADE_M, 1e-3)))
       if d > gap_set or dv >= LAUNCH_CAP_ENTER_DV_MIN:
         catch_fade = 1.0
       else:
         catch_fade = max(0.0, min(1.0, dv / max(LAUNCH_CAP_ENTER_DV_MIN, 1e-3)))
-      target_w = v_fade * catch_fade
+      target_w = v_fade * gap_fade * catch_fade
     else:
       target_w = 0.0
 

@@ -113,6 +113,19 @@ K_A_MILD = 0.75
 K_A_FIRM = 1.10
 K_A_FIRM_A0_MS2 = 0.30
 K_A_FIRM_BAND_MS2 = 0.50
+# Inside the set gap (slack < 0), positive a_lead feedforward scales down
+# smoothly with how far inside the gap we are so ego accelerates less than
+# a pulling-away lead and opens the gap first. As slack -> 0 it blends back
+# to full weight to match speed and hold the gap. When the lead is already
+# pulling away much faster (e.g. from-standstill launch, large positive
+# v_err), retain a partial feedforward (< 1) so ego accelerates smoothly
+# with the lead while the gap still grows.
+K_A_INSIDE_MIN = 0.0
+K_A_INSIDE_SPAN_MIN_M = 2.5
+K_A_INSIDE_SPAN_FRAC = 0.55
+K_A_INSIDE_PULL_LO_MS = 0.9
+K_A_INSIDE_PULL_HI_MS = 2.2
+K_A_INSIDE_PULL_MAX = 0.65
 # Far, slow closes coast: the closing gain fades with time-to-gap.
 K_V_FAR_TTG_LO_S = 12.0
 K_V_FAR_TTG_HI_S = 30.0
@@ -204,6 +217,7 @@ HW_FLOOR_S = 0.90
 HW_FLOOR_MARGIN_S = 0.02
 HW_FLOOR_BAND_S = 0.10
 HW_FLOOR_A = 0.69
+HW_FLOOR_V_LO = 1.5
 HW_FLOOR_MIN_V = 5.0
 # Slow closes only. A fast close is the kinematic bound's job.
 HW_FLOOR_CLOSE_FADE_LO_MS = 2.0
@@ -389,6 +403,29 @@ def _k_a_brake_scale(a_lead: float) -> float:
   return K_A_MILD + (K_A_FIRM - K_A_MILD) * t
 
 
+def _k_a_inside_scale(slack: float, v_err: float, gap_set: float) -> float:
+  """Continuous [0, 1] scale on positive a_lead feedforward inside the set gap.
+
+  1.0 at and outside the set gap (slack >= 0). Deep inside the gap with small
+  opening speed, drops smoothly to K_A_INSIDE_MIN so ego lets the gap open
+  first; as slack approaches 0, blends smoothly back to 1.0 to match speed
+  and hold the gap. During a fast pull-away (from-standstill launch, large
+  positive v_err), retains a partial feedforward so launch stays responsive
+  while ego still accelerates slower than the lead.
+  """
+  if float(slack) >= 0.0:
+    return 1.0
+  movable = max(0.0, float(gap_set) - STOP_DISTANCE_M)
+  span = max(K_A_INSIDE_SPAN_MIN_M, K_A_INSIDE_SPAN_FRAC * movable)
+  depth = _smooth01(-float(slack) / span)
+  base = 1.0 - (1.0 - K_A_INSIDE_MIN) * depth
+  pull_w = _smooth01(
+    (float(v_err) - K_A_INSIDE_PULL_LO_MS)
+    / max(1e-3, K_A_INSIDE_PULL_HI_MS - K_A_INSIDE_PULL_LO_MS))
+  floor = K_A_INSIDE_PULL_MAX * pull_w
+  return base + (1.0 - base) * floor
+
+
 def rapid_path_offset_m(y_rel: float, curvature: float, gap: float,
                         path_lat: float | None = None) -> float:
   """Lateral distance from the predicted path, in meters.
@@ -558,18 +595,26 @@ def headway_floor_s(v_ego: float, gap_set: float) -> float:
 
 
 def _headway_floor_pull(gap: float, v_ego: float, v_close: float, gap_set: float) -> float:
-  """Gentle extra pull once headway is under the floor while still closing."""
+  """Gentle extra pull once headway is under the floor while still closing.
+
+  Full strength at and above HW_FLOOR_MIN_V (5 m/s); below that, fades
+  smoothly with speed down to HW_FLOOR_V_LO (1.5 m/s) and gates to active
+  closing so town-speed pull-aways and standstill stops stay smooth.
+  """
   v_e = float(v_ego)
-  if v_e < HW_FLOOR_MIN_V:
+  if v_e <= HW_FLOOR_V_LO:
     return 0.0
+  speed_w = _smooth01((v_e - HW_FLOOR_V_LO) / max(1e-3, HW_FLOOR_MIN_V - HW_FLOOR_V_LO))
   hw = float(gap) / v_e
   w = _smooth01((headway_floor_s(v_e, gap_set) - hw) / HW_FLOOR_BAND_S)
   if w <= 0.0:
     return 0.0
   closing_w = _smooth01((float(v_close) + 0.3) / 0.8)
+  if speed_w < 1.0:
+    closing_w *= speed_w + (1.0 - speed_w) * _smooth01(float(v_close) / 0.25)
   closing_w *= 1.0 - _smooth01((float(v_close) - HW_FLOOR_CLOSE_FADE_LO_MS)
                                / (HW_FLOOR_CLOSE_FADE_HI_MS - HW_FLOOR_CLOSE_FADE_LO_MS))
-  return -HW_FLOOR_A * w * closing_w
+  return -HW_FLOOR_A * speed_w * w * closing_w
 
 
 def _depart_fade(y_rel: float, curvature: float, gap: float,
@@ -784,6 +829,8 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
     side = _smooth01((v_err + 0.3) / 0.6)
     k_v = (1.0 - side) * k_v_close + side * k_v_open
   k_a = _k_a(slack) * _k_a_brake_scale(a_l)
+  if a_l > 0.0 and not locked:
+    k_a *= _k_a_inside_scale(slack, v_err, gap_set)
   glide = _glide(slack, v_err, a_l)
   glide_keep = GLIDE_KEEP + (GLIDE_KEEP_INSIDE - GLIDE_KEEP) * _smooth01(-slack / GLIDE_GAP_M)
   keep = 1.0 - glide_keep * glide
@@ -1045,6 +1092,7 @@ class UnifiedLeadController:
     self._cross = CrossingFollow()
     self._stop_gap = StopGap()
     self.stop_gap_w = 0.0
+    self._takeoff_ease = False
     self._launch = LaunchGap()
     self.launch_w = 0.0
     if not keep_departure or getattr(self, "_depart", None) is None:
@@ -1230,10 +1278,16 @@ class UnifiedLeadController:
     # Gentle takeoff ease-in while a confirmed lead is actively pulling away from a close stop:
     # avoids sitting at ~0 m/s^2 while gap is still inside the 3 m settle buffer; strictly gated
     # to pulling-away (v_lead > v_ego, a_lead >= -0.05) so closing/approaching is never affected.
-    if (departing and bool(stop_gap_on) and gap_set_override_m is None
-        and float(v_ego) < 1.0 and float(v_lead) > float(v_ego)
-        and float(a_lead) >= -0.05 and float(gap) >= STOP_GAP_SETTLE_M - 0.5):
-      a_ease = min(0.65, max(0.50, 0.7 * (float(v_lead) - float(v_ego)) + max(0.0, float(a_lead))))
+    ease_ok = (departing and bool(stop_gap_on) and gap_set_override_m is None
+               and float(v_lead) > float(v_ego) and float(a_lead) >= -0.05
+               and float(gap) >= STOP_GAP_SETTLE_M - 0.5)
+    if ease_ok and float(v_ego) < 1.0:
+      self._takeoff_ease = True
+    elif not ease_ok or float(v_ego) >= 2.0:
+      self._takeoff_ease = False
+    if self._takeoff_ease:
+      ease_w = 1.0 - _smooth01(float(v_ego) - 1.0)
+      a_ease = min(0.65, max(0.50, 0.7 * (float(v_lead) - float(v_ego)) + max(0.0, float(a_lead)))) * ease_w
       desired = max(float(desired), a_ease)
     self.stop_gap_w = float(self._stop_gap.w)
     # Unified equation owns launch through highway (no competing LaunchGap

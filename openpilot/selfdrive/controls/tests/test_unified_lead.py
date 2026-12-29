@@ -1314,7 +1314,38 @@ def test_floor_pull_skips_a_lead_pulling_away_and_low_speed():
   gap = 0.6 * v
   assert _headway_floor_pull(gap, v, 1.0, gs) < -0.3
   assert _headway_floor_pull(gap, v, -0.5, gs) == pytest.approx(0.0, abs=1e-9)
-  assert _headway_floor_pull(0.6 * 4.0, 4.0, 1.0, gap_set_m(4.0, 0.7)) == 0.0
+  # Standstill / creep (<= 1.5 m/s) stays off; town speeds (1.5..5 m/s) scale
+  # smoothly while closing and stay off when pulling away.
+  assert _headway_floor_pull(0.6 * 1.5, 1.5, 1.0, gap_set_m(1.5, 1.9)) == 0.0
+  p_town_close = _headway_floor_pull(0.6 * 4.0, 4.0, 0.5, gap_set_m(4.0, 1.9))
+  p_town_slower = _headway_floor_pull(0.6 * 2.5, 2.5, 0.5, gap_set_m(2.5, 1.9))
+  assert p_town_close < p_town_slower < 0.0
+  assert _headway_floor_pull(0.6 * 4.0, 4.0, 0.0, gap_set_m(4.0, 1.9)) > p_town_close
+  assert _headway_floor_pull(0.6 * 4.0, 4.0, -0.5, gap_set_m(4.0, 1.9)) == pytest.approx(0.0, abs=1e-9)
+
+
+def test_inside_gap_positive_alead_feedforward_scales_smoothly():
+  # Deep inside the set gap with lead accelerating gently (7:19 truck shape):
+  # positive a_lead feedforward scales down to ~0 so command stays near trickle.
+  t_follow = 1.9
+  v_e, v_l, a_l = 1.92, 2.69, 0.81
+  gs = gap_set_m(v_l, t_follow)
+  a_deep = unified_follow_desired(4.12, v_e, v_l, a_l, t_follow)
+  a_mid = unified_follow_desired(gs - 1.2, v_e, v_l, a_l, t_follow)
+  a_edge = unified_follow_desired(gs, v_e, v_l, a_l, t_follow)
+  assert a_deep < 0.12
+  assert a_deep < a_mid < a_edge
+  # Continuous across slack = 0 (no step change at gap_set).
+  prev = None
+  for i in range(120):
+    g = 3.5 + i * 0.05
+    a = unified_follow_desired(g, v_e, v_l, a_l, t_follow)
+    if prev is not None:
+      assert abs(a - prev) < 0.04
+    prev = a
+  # Braking lead (a_l < 0) inside the gap is NOT scaled down.
+  a_brake_deep = unified_follow_desired(4.12, 3.0, 2.5, -0.8, t_follow)
+  assert a_brake_deep < -0.5
 
 
 def test_floor_pull_is_continuous_in_gap():

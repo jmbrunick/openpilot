@@ -402,10 +402,15 @@ def test_closing_or_approaching_lead_never_gets_boost_or_relaxed_gap():
   from openpilot.selfdrive.controls.lib.stop_gap import LeadDepartureTracker
   from openpilot.selfdrive.controls.lib.unified_lead import UnifiedLeadController
 
-  # 1. PreAPLaunchCapBoost: strictly off whenever closing (v_lead <= v_ego), even right after an active boost.
+  # 1. PreAPLaunchCapBoost: rolling inside gap_set must NOT boost; strictly off whenever closing.
+  b_in = PreAPLaunchCapBoost()
+  # Rolling at 2.0 m/s inside gap_set (10.6 m) behind a pulling-away lead: no boost.
+  assert b_in.apply((-1.5, 0.60), dt=0.01, long_active=True, should_stop=False, fcw=False,
+                    v_ego=2.0, a_target=0.5, t_follow=1.9, lead_present=True, lead_v=4.0, lead_d=8.0, lead_model_prob=1.0) == (-1.5, 0.60)
+  # Rolling outside gap_set (d=12.0 >= 10.6) engages boost, then closing drops it immediately.
   b = PreAPLaunchCapBoost()
   _, boosted = b.apply((-1.5, 0.60), dt=0.01, long_active=True, should_stop=False, fcw=False,
-                       v_ego=2.0, a_target=1.2, t_follow=1.9, lead_present=True, lead_v=4.0, lead_d=8.0, lead_model_prob=1.0)
+                       v_ego=2.0, a_target=1.2, t_follow=1.9, lead_present=True, lead_v=4.0, lead_d=12.0, lead_model_prob=1.0)
   assert boosted > 0.90
   # Lead slows to ego speed or slower (closing): boost drops to base_a_max immediately.
   assert b.apply((-1.5, 0.60), dt=0.01, long_active=True, should_stop=False, fcw=False,
