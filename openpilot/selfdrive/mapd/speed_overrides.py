@@ -554,6 +554,7 @@ class SpeedOverrides:
     self.pending: dict | None = None
     self.pending_t = 0.0
     self._corrupt_unrecoverable = False
+    self._anchor = None
     self.load()
 
   def load(self) -> None:
@@ -579,7 +580,13 @@ class SpeedOverrides:
     self.rows = [e for e in data.get("overrides", []) if isinstance(e, dict)]
     self.entries = [e for e in self.rows if is_current(e)]
     self.legacy = [e for e in self.rows if is_legacy(e)]
+    self._rev = getattr(self, "_rev", 0) + 1
     self._mtime = m if source == "primary" else None
+    try:
+      from openpilot.selfdrive.ev.map_personal.sync import mirror_overrides
+      mirror_overrides(self.path)
+    except Exception:
+      pass
 
   def save(self) -> None:
     if self._corrupt_unrecoverable and not self.rows:
@@ -593,18 +600,35 @@ class SpeedOverrides:
     if durable_write_json(self.path, {"version": ENTRY_VERSION, "overrides": rows}, compact=True):
       self._corrupt_unrecoverable = False
       self._mtime = os.path.getmtime(self.path)
+      try:
+        from openpilot.selfdrive.ev.map_personal.sync import mirror_overrides
+        mirror_overrides(self.path)
+      except Exception:
+        pass
+
+  def applied_entries(self, db=None) -> list[dict]:
+    """Rows to match against the current map: rows whose stored way ids an OSM update renumbered
+    are re-anchored by saved position + heading (position_anchor.py); ambiguous ones are left out."""
+    if db is None:
+      return self.entries
+    if getattr(self, "_anchor", None) is None:
+      from openpilot.selfdrive.mapd.position_anchor import ReanchorCache
+      self._anchor = ReanchorCache()
+    import sys
+    return self._anchor.entries_for(sys.modules[__name__], self.entries, db)
 
   def find(self, way_id: int, bearing: float | None, lat: float | None = None, lon: float | None = None,
-           coords=None) -> dict | None:
+           coords=None, db=None) -> dict | None:
     """Row that sets the limit at this point. Sign chains first: the nearest chain behind the point
     (same-direction preferred over opposite-direction both=True chains; directional both=False chains
     match their own direction only; ties: newest). Else the newest non-chain row covering it."""
-    normal = [e for e in self.entries if not is_resume(e)]
+    entries = self.applied_entries(db)
+    normal = [e for e in entries if not is_resume(e)]
     hit, pos = self._find_in(normal, way_id, bearing, lat, lon, coords)
     if hit is not None or bearing is None:
       return hit
     # Opposite-direction resume rows rank below every confirmed sign and user override.
-    resumes = [e for e in self.entries if is_resume(e)
+    resumes = [e for e in entries if is_resume(e)
                and heading_delta(e.get("heading", 0.0), bearing) <= HEADING_MATCH_DEG]
     if not resumes:
       return None
@@ -666,20 +690,23 @@ class SpeedOverrides:
   def _append(self, e: dict) -> None:
     self.entries.append(e)
     self.rows.append(e)
+    self._rev = getattr(self, "_rev", 0) + 1
 
   def _drop(self, gone) -> None:
     ids = {id(e) for e in gone}
+    self._rev = getattr(self, "_rev", 0) + 1
     if ids:
       self.entries = [e for e in self.entries if id(e) not in ids]
       self.rows = [e for e in self.rows if id(e) not in ids]
 
   def clear(self, way_id: int, bearing: float | None, lat: float | None = None, lon: float | None = None,
-            coords=None) -> list[dict]:
+            coords=None, db=None) -> list[dict]:
     """Remove the applied rows (sign chains included) covering this point. Legacy rows stay."""
     self.load()
     pos = along_way(lat, lon, coords) or (None, None)
     gone = []
-    for e in self.entries:
+    applied = self.applied_entries(db)
+    for e in applied:
       if e.get("chain"):
         if chain_dist(e, way_id, pos[0]) is not None and (
             e.get("both", True) or bearing is None
@@ -699,18 +726,21 @@ class SpeedOverrides:
     for g in list(gone):
       if is_resume(g) or g.get("lat") is None:
         continue
-      for e in self.entries:
+      for e in applied:
         if is_resume(e) and e not in gone and e.get("lat") is not None and \
            _near((e["lat"], e["lon"]), (g["lat"], g["lon"]), SAME_SIGN_M):
           gone.append(e)
+    # Re-anchored copies stand in for the stored rows: remove the stored rows.
+    cleared = [e.get("_orig", e) for e in cleared]
+    gone = [e.get("_orig", e) for e in gone]
     if gone:
       self._drop(gone)
       self.save()
     return cleared
 
   def limit_ms(self, way_id: int, bearing: float | None, lat: float | None = None, lon: float | None = None,
-               coords=None) -> float | None:
-    e = self.find(way_id, bearing, lat, lon, coords)
+               coords=None, db=None) -> float | None:
+    e = self.find(way_id, bearing, lat, lon, coords, db=db)
     return None if e is None else speed_units.record_ms(e)
 
   def span(self, heading: float, conf: dict, coords) -> tuple[float | None, int]:
