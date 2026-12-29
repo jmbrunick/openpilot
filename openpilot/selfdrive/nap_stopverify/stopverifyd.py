@@ -16,6 +16,7 @@ import os
 import time
 
 from openpilot.selfdrive.nap_stopverify import pathregion as PR
+from openpilot.selfdrive.ev.stop_light_layer import MAP_STALE_S, effective_verify_req
 from openpilot.selfdrive.nap_stopverify.verify import IDLE_POLL_S, RATE_HZ, CameraVerifier
 
 PLAN_STALE_S = 0.5
@@ -65,6 +66,7 @@ def _run() -> None:
   plan_sock = messaging.sub_sock("longitudinalPlan", conflate=True)
   model_sock = messaging.sub_sock("modelV2", conflate=True)
   sign_sock = messaging.sub_sock("otherSignsNAP", conflate=True)
+  stopmap_sock = messaging.sub_sock("stopMapNAP", conflate=True)
   pm = messaging.PubMaster(["stopVerifyNAP"])
   core = CameraVerifier()
   cam = RoadCamera()
@@ -73,6 +75,7 @@ def _run() -> None:
   req, req_t = 0, -1e9
   path, path_t = None, -1e9
   sign, sign_t = None, -1e9
+  map_stop_active, map_stop_dist, map_sig_active, map_sig_dist, map_t = False, -1.0, False, -1.0, -1e9
   was_active = False
 
   while True:
@@ -84,7 +87,24 @@ def _run() -> None:
         req_t = start
       except Exception:
         req = 0
-    cur_req = req if (start - req_t) <= PLAN_STALE_S else 0
+    sm_msg = messaging.recv_one_or_none(stopmap_sock)
+    if sm_msg is not None:
+      try:
+        sm_b = sm_msg.stopMapNAP
+        map_stop_active, map_stop_dist = bool(sm_b.active), float(sm_b.distM)
+        map_sig_active, map_sig_dist = bool(sm_b.signalActive), float(sm_b.signalDistM)
+        map_t = start
+      except Exception:
+        pass
+    plan_req = req if (start - req_t) <= PLAN_STALE_S else 0
+    cur_req = effective_verify_req(
+      plan_req,
+      stop_active=map_stop_active,
+      stop_dist_m=map_stop_dist,
+      signal_active=map_sig_active,
+      signal_dist_m=map_sig_dist,
+      map_fresh=(start - map_t) <= MAP_STALE_S,
+    )
     if cur_req == 0:
       if was_active:
         try:
