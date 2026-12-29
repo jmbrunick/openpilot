@@ -160,6 +160,49 @@ class PersonalMapStore:
     self.record_tombstone("speed_override", entry_key, lat=row[0], lon=row[1], heading=row[2], reason=reason)
     return True
 
+  def speed_override_rows(self) -> list[dict[str, Any]]:
+    """Every stored override row exactly as written to map_speed_overrides.json (raw_json),
+    in stored order, so the live sign rules can be applied unchanged."""
+    rows = self._con.execute(
+      "SELECT raw_json, way_id, lat, lon, heading, mph, source FROM speed_overrides ORDER BY updated_at, id"
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    for raw_json, way_id, lat, lon, heading, mph, source in rows:
+      try:
+        e = json.loads(raw_json)
+      except (TypeError, ValueError):
+        continue
+      if not isinstance(e, dict):
+        continue
+      e = dict(e)
+      # Fill keying fields from the columns when the raw row lacks them.
+      for k, v in (("way_id", way_id), ("lat", lat), ("lon", lon), ("heading", heading), ("mph", mph)):
+        if e.get(k) is None and v is not None:
+          e[k] = v
+      if "heading" not in e and e.get("bearing") is not None:
+        e["heading"] = e["bearing"]
+      e.setdefault("source", source)
+      out.append(e)
+    return out
+
+  def speed_overrides_view(self, db=None):
+    """A SpeedOverrides holding these rows, using the live matching code (no file I/O)."""
+    from openpilot.selfdrive.mapd.speed_overrides import SpeedOverrides, is_current, is_legacy
+    so = SpeedOverrides.__new__(SpeedOverrides)
+    so.path = ""
+    rows = self.speed_override_rows()
+    so.rows = rows
+    so.entries = [e for e in rows if is_current(e)]
+    so.legacy = [e for e in rows if is_legacy(e)]
+    so._mtime = None
+    so.last_seq = None
+    so.pending = None
+    so.pending_t = 0.0
+    so._corrupt_unrecoverable = False
+    if db is not None:
+      so.fix_starts(db)
+    return so
+
   def find_speed_override(
     self,
     way_id: int | None,
@@ -167,35 +210,25 @@ class PersonalMapStore:
     lon: float,
     heading: float,
     *,
+    coords=None,
+    db=None,
     spatial_radius_m: float = SPATIAL_MATCH_M,
   ) -> dict[str, Any] | None:
-    """Match by way_id first, then fall back to (lat, lon, heading) so overrides survive OSM updates."""
-    if way_id is not None:
-      rows = self._con.execute(
-        "SELECT heading, mph, metric, raw_json FROM speed_overrides WHERE way_id=? ORDER BY updated_at DESC",
-        (int(way_id),),
-      ).fetchall()
-      for h, mph, metric, raw_json in rows:
-        if angle_diff(h, heading) <= SPATIAL_HEADING_DEG:
-          return {"mph": mph, "metric": bool(metric), "match": "way_id", "raw": json.loads(raw_json)}
-
-    dlat, dlon = _deg_pad(lat, spatial_radius_m)
-    rows = self._con.execute(
-      """SELECT lat, lon, heading, mph, metric, raw_json FROM speed_overrides
-         WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? ORDER BY updated_at DESC""",
-      (lat - dlat, lat + dlat, lon - dlon, lon + dlon),
-    ).fetchall()
-    best = None
-    best_d = spatial_radius_m
-    for rlat, rlon, h, mph, metric, raw_json in rows:
-      if angle_diff(h, heading) > SPATIAL_HEADING_DEG:
-        continue
-      f, r = local_xy(lat, lon, heading, rlat, rlon)
-      d = math.hypot(f, r)
-      if d <= best_d:
-        best_d = d
-        best = {"mph": mph, "metric": bool(metric), "match": "spatial", "dist_m": d, "raw": json.loads(raw_json)}
-    return best
+    """Same result as mapd/speed_overrides.py SpeedOverrides.find on the same rows:
+    both-direction sign sections from the sign onward, never behind the sign, chains,
+    directional stalk rows, and resume rows ranked below signs and overrides."""
+    del spatial_radius_m
+    if way_id is None:
+      return None
+    if coords is None and db is not None and hasattr(db, "way_coords"):
+      coords = db.way_coords(int(way_id))
+    so = self.speed_overrides_view(db)
+    e = so.find(int(way_id), heading, lat, lon, coords)
+    if e is None:
+      return None
+    from openpilot.selfdrive.nap import speed_units
+    return {"mph": int(e["mph"]), "metric": bool(speed_units.record_is_kph(e)),
+            "match": "sign_rules", "source": e.get("source"), "raw": e}
 
   # ---- tesla learned ----
   def upsert_tesla_learned(

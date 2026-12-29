@@ -7,12 +7,15 @@ also be requested on demand via Athena.
 """
 from __future__ import annotations
 
+import base64
 import datetime
 import hashlib
 import json
 import logging
 import os
 import re
+import sqlite3
+import tempfile
 from typing import Any
 
 from openpilot.selfdrive.ev.map_backup.durable import durable_load_json, durable_write_json
@@ -29,6 +32,8 @@ USER_MAP_FILES: tuple[str, ...] = (
   "tesla_learned_limits.json",
   "stop_signs_learned.json",
 )
+
+USER_MAP_DB = "map_user.sqlite"   # personal map layer (#498): copied with SQLite's backup API
 
 
 def default_ev_dir() -> str:
@@ -92,6 +97,53 @@ def _prune_old_snapshots(snap_dir: str, keep_local: int) -> None:
         pass
 
 
+def sqlite_consistent_copy_bytes(path: str) -> bytes | None:
+  """Consistent copy of a SQLite database (WAL included) via the backup API, as bytes."""
+  if not os.path.isfile(path):
+    return None
+  tmp_dir = tempfile.mkdtemp(prefix="ev_map_user_")
+  dst_path = os.path.join(tmp_dir, USER_MAP_DB)
+  src = dst = None
+  try:
+    src = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5.0)
+    dst = sqlite3.connect(dst_path)
+    src.backup(dst)
+    dst.close()
+    dst = None
+    src.close()
+    src = None
+    with open(dst_path, "rb") as f:
+      raw = f.read()
+    if not raw.startswith(b"SQLite format 3\x00"):
+      return None
+    chk = sqlite3.connect(dst_path)
+    try:
+      if chk.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+        return None
+    finally:
+      chk.close()
+    return raw
+  except (sqlite3.Error, OSError) as e:
+    log.warning("map_backup: could not copy %s: %s", path, e)
+    return None
+  finally:
+    for c in (src, dst):
+      try:
+        if c is not None:
+          c.close()
+      except sqlite3.Error:
+        pass
+    for name in os.listdir(tmp_dir):
+      try:
+        os.unlink(os.path.join(tmp_dir, name))
+      except OSError:
+        pass
+    try:
+      os.rmdir(tmp_dir)
+    except OSError:
+      pass
+
+
 def write_map_snapshot(
   *,
   ev_dir: str | None = None,
@@ -123,6 +175,16 @@ def write_map_snapshot(
       "bytes": len(canonical),
       "source": source,
       "data": data,
+    }
+
+  db_raw = sqlite_consistent_copy_bytes(os.path.join(src_dir, USER_MAP_DB))
+  if db_raw is not None:
+    files_map[USER_MAP_DB] = {
+      "sha256": _sha256_bytes(db_raw),
+      "bytes": len(db_raw),
+      "source": "sqlite_backup",
+      "encoding": "base64",
+      "data": base64.b64encode(db_raw).decode("ascii"),
     }
 
   if not files_map:
