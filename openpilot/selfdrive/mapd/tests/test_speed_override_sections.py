@@ -121,7 +121,7 @@ def test_newer_sign_ends_previous_and_upstream_reconfirm_keeps_downstream(tmp_pa
   assert limit(o, db, 3500) == 30          # newer upstream YES did not erase or override it
   yes(o, db, 3000, 35, 90.0, 3)            # re-confirm same sign replaces it
   assert limit(o, db, 3500) == 35
-  assert sum(1 for e in o.entries if e.get("chain")) == 2
+  assert sum(1 for e in o.entries if e.get("chain") and e.get("source") != "resume") == 2
 
 
 def test_25_to_30_stops_at_35(tmp_path):

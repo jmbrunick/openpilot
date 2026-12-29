@@ -104,6 +104,10 @@ SAME_SIGN_M = 40.0     # a YES this close (same direction) replaces that sign's 
 CARRY_M = 150.0        # a sign this close to a map limit change carries past it (once)
 SIGN_AHEAD_MAX_M = 150.0   # sanity cap on how far ahead of the read point the sign can be
 STRAIGHT_DEG = 30.0    # straight-through continuation at a way end (name change at the sign)
+RESUME_SOURCE = "resume"   # opposite-direction resume of the limit in effect before a confirmed sign
+RESUME_PROBE_M = 5.0       # the prior limit is read this far behind the sign
+SHORT_RESUME_M = 91.44     # 100 yd: short-segment filter (short_segment.py)
+SHORT_RESUME_JUMP_MPH = 15.0
 
 
 def overrides_path() -> str:
@@ -497,6 +501,48 @@ def is_current(e) -> bool:
   return _row_ok(e) and not is_legacy(e)
 
 
+def is_resume(e) -> bool:
+  return isinstance(e, dict) and e.get("source") == RESUME_SOURCE
+
+
+def _is_sign_row(e) -> bool:
+  src = str(e.get("source", ""))
+  return src == "sign_yes" or src.startswith("sign_auto")
+
+
+def _chain_len(chain) -> float:
+  return max((max(float(sp[3]), float(sp[4])) for sp in chain or ()), default=0.0)
+
+
+def _chain_start(chain):
+  """(way_id, s) of a chain's start (distance 0, the sign end)."""
+  if not chain:
+    return None
+  sp = min(chain, key=lambda p: min(float(p[3]), float(p[4])))
+  return int(sp[0]), float(sp[1] if float(sp[3]) <= float(sp[4]) else sp[2])
+
+
+def _way_estimated(db, way_id: int) -> bool:
+  """True when the OSM limit on this way is a road-type / state default, not posted."""
+  con = getattr(db, "_con", None)
+  if con is None:
+    return False
+  try:
+    row = con.execute("SELECT estimated FROM ways WHERE way_id = ?", (int(way_id),)).fetchone()
+  except Exception:
+    return False
+  if row is None:
+    return False
+  try:
+    return bool(row["estimated"])
+  except (IndexError, KeyError, TypeError):
+    return bool(row[0])
+
+
+def _mph_of(e) -> int:
+  return int(round(speed_units.record_ms(e) / MPH_TO_MS))
+
+
 class SpeedOverrides:
   def __init__(self, path: str | None = None) -> None:
     self.path = path or overrides_path()
@@ -553,14 +599,28 @@ class SpeedOverrides:
     """Row that sets the limit at this point. Sign chains first: the nearest chain behind the point
     (same-direction preferred over opposite-direction both=True chains; directional both=False chains
     match their own direction only; ties: newest). Else the newest non-chain row covering it."""
-    pos = None
-    if any(e.get("chain") for e in self.entries):
+    normal = [e for e in self.entries if not is_resume(e)]
+    hit, pos = self._find_in(normal, way_id, bearing, lat, lon, coords)
+    if hit is not None or bearing is None:
+      return hit
+    # Opposite-direction resume rows rank below every confirmed sign and user override.
+    resumes = [e for e in self.entries if is_resume(e)
+               and heading_delta(e.get("heading", 0.0), bearing) <= HEADING_MATCH_DEG]
+    if not resumes:
+      return None
+    if pos is None:
       pos = along_way(lat, lon, coords) or (None, None)
-      best_c = chain_at(self.entries, way_id, pos[0], bearing=bearing)
+    return chain_at(resumes, way_id, pos[0], bearing=bearing)
+
+  def _find_in(self, entries, way_id, bearing, lat, lon, coords):
+    pos = None
+    if any(e.get("chain") for e in entries):
+      pos = along_way(lat, lon, coords) or (None, None)
+      best_c = chain_at(entries, way_id, pos[0], bearing=bearing)
       if best_c is not None:
-        return best_c
+        return best_c, pos
     best = None
-    for e in self.entries:
+    for e in entries:
       if e.get("chain"):
         continue
       if int(e["way_id"]) != int(way_id):
@@ -575,7 +635,7 @@ class SpeedOverrides:
           best = e
       elif bearing is not None and heading_delta(e["heading"], bearing) <= HEADING_MATCH_DEG:
         best = e  # newest wins (appended last)
-    return best
+    return best, pos
 
   def fix_starts(self, db) -> list[dict]:
     """Rows written before the sign was located (no sign_at, no read_lat) start at the read point,
@@ -634,10 +694,19 @@ class SpeedOverrides:
           gone.append(e)
       elif bearing is not None and heading_delta(e["heading"], bearing) <= HEADING_MATCH_DEG:
         gone.append(e)
+    # Resume rows saved for a cleared sign go with it (not reported as cleared rows).
+    cleared = list(gone)
+    for g in list(gone):
+      if is_resume(g) or g.get("lat") is None:
+        continue
+      for e in self.entries:
+        if is_resume(e) and e not in gone and e.get("lat") is not None and \
+           _near((e["lat"], e["lon"]), (g["lat"], g["lon"]), SAME_SIGN_M):
+          gone.append(e)
     if gone:
       self._drop(gone)
       self.save()
-    return gone
+    return cleared
 
   def limit_ms(self, way_id: int, bearing: float | None, lat: float | None = None, lon: float | None = None,
                coords=None) -> float | None:
@@ -786,7 +855,194 @@ class SpeedOverrides:
         return False
     return False
 
-  def consume(self, raw_param, match, bearing: float | None, mono_now: float, way_coords=None, db=None) -> dict | None:
+  # ---- opposite-direction resume (Dec 29 2026) ----
+  def _behind_point(self, sign_row: dict, db):
+    """(way_id, s, coords, chain) a few meters behind the sign, on the stretch the car just drove."""
+    if not sign_row.get("chain") or db is None:
+      return None
+    coords = db.way_coords(int(sign_row["way_id"])) if hasattr(db, "way_coords") else None
+    if not coords:
+      return None
+    d = int(sign_row.get("dir", 1))
+    chain = build_chain(int(sign_row["way_id"]), float(sign_row["from_s"]), -d, coords, db, carry_m=-1.0)
+    if not chain or _chain_len(chain) < 1.0:
+      return None
+    probe = min(RESUME_PROBE_M, _chain_len(chain) / 2.0)
+    # walk the backward chain to `probe` meters from the sign
+    for sp in sorted(chain, key=lambda p: min(float(p[3]), float(p[4]))):
+      a0, a1 = float(sp[3]), float(sp[4])
+      if min(a0, a1) - 0.05 <= probe <= max(a0, a1) + 0.05:
+        f = 0.0 if abs(a1 - a0) < 1e-6 else (probe - a0) / (a1 - a0)
+        s_at = float(sp[1]) + f * (float(sp[2]) - float(sp[1]))
+        c = db.way_coords(int(sp[0]))
+        return int(sp[0]), s_at, c, chain
+    return None
+
+  def prior_limit(self, sign_row: dict, db, learned=None, tesla_mph: int = 0,
+                  osm_fallback_on: bool = True) -> tuple[int | None, str | None]:
+    """Limit in effect just before the sign: confirmed/override row, else learned Tesla, else live
+    Tesla, else posted OSM. Never a Temp limit, a state-default estimate, or the driver's MAX."""
+    bp = self._behind_point(sign_row, db)
+    if bp is None:
+      return None, None
+    way_id, s_at, coords, _chain = bp
+    lat, lon = _point_at(coords, s_at)
+    heading = float(sign_row.get("heading", 0.0))
+    e = self.find(way_id, heading, lat, lon, coords)
+    if e is not None:
+      return _mph_of(e), "override"
+    osm_mph, osm_posted = 0, False
+    info = db.way_info(way_id) if hasattr(db, "way_info") else None
+    if info is not None and info.get("maxspeed_ms"):
+      osm_mph = int(round(float(info["maxspeed_ms"]) / MPH_TO_MS))
+      osm_posted = not _way_estimated(db, way_id)
+    learned_mph = 0
+    if learned is not None:
+      try:
+        lm = learned.limit_ms(way_id, s_at)
+        learned_mph = int(round(float(lm) / MPH_TO_MS)) if lm else 0
+      except Exception:
+        learned_mph = 0
+    tesla = learned_mph or int(tesla_mph or 0)
+    if tesla > 0:
+      # EVSpeedLimitOsmFallback: a Tesla value far from the posted OSM limit yields to OSM.
+      if osm_fallback_on and osm_posted and abs(tesla - osm_mph) > 20:
+        return osm_mph, "osm"
+      return tesla, "tesla_learned" if learned_mph else "tesla"
+    if osm_posted and osm_mph > 0:
+      return osm_mph, "osm"
+    return None, None
+
+  def add_resume(self, sign_row: dict, db, learned=None, tesla_mph: int = 0,
+                 osm_fallback_on: bool = True, now: float | None = None) -> dict | None:
+    """After a confirmed sign, save the prior limit for the OPPOSITE travel direction on the
+    stretch the car just drove, starting at the sign. Driving 65 past a confirmed 55 sign:
+    55 ahead both ways; traffic the other way, once past the sign, gets 65."""
+    if not _is_sign_row(sign_row) or not sign_row.get("chain"):
+      return None
+    prior, prior_src = self.prior_limit(sign_row, db, learned, tesla_mph, osm_fallback_on)
+    if prior is None or prior == _mph_of(sign_row):
+      return None
+    bp = self._behind_point(sign_row, db)
+    if bp is None:
+      return None
+    chain = [list(sp) for sp in bp[3]]
+    opp = (float(sign_row.get("heading", 0.0)) + 180.0) % 360.0
+
+    # Stop at the previous limit change behind the sign: another confirmed sign / override whose
+    # section starts on this stretch, or where the limit in effect differs from the prior limit.
+    cuts = []
+    for e in self.entries:
+      if e is sign_row or is_resume(e) or not e.get("chain"):
+        continue
+      st = _chain_start(e["chain"])
+      if st is None:
+        continue
+      dd = chain_dist({"chain": chain}, st[0], st[1])
+      if dd is not None and dd > 1.0:
+        cuts.append(dd)
+    total = _chain_len(chain)
+    x = 10.0
+    while x < total:
+      hit = None
+      for sp in chain:
+        a0, a1 = float(sp[3]), float(sp[4])
+        if min(a0, a1) - 0.05 <= x <= max(a0, a1) + 0.05:
+          f = 0.0 if abs(a1 - a0) < 1e-6 else (x - a0) / (a1 - a0)
+          hit = (int(sp[0]), float(sp[1]) + f * (float(sp[2]) - float(sp[1])))
+          break
+      if hit is not None:
+        c = db.way_coords(hit[0])
+        if c:
+          lat, lon = _point_at(c, hit[1])
+          row = self.find(hit[0], float(sign_row.get("heading", 0.0)), lat, lon, c)
+          if row is not None and row is not sign_row:
+            val = _mph_of(row)
+          else:
+            info = db.way_info(hit[0])
+            val = int(round(float(info["maxspeed_ms"]) / MPH_TO_MS)) if info and info.get("maxspeed_ms") else None
+            if learned is not None:
+              try:
+                lm = learned.limit_ms(hit[0], hit[1])
+                if lm:
+                  val = int(round(float(lm) / MPH_TO_MS))
+              except Exception:
+                pass
+          if val is not None and val != prior and not (row is None and _way_estimated(db, hit[0])):
+            cuts.append(x)
+            break
+      x += 10.0
+    if cuts:
+      chain = trim_chain(chain, 0.0)
+      cut = min(cuts)
+      trimmed = []
+      for sp in chain:
+        a0, a1 = float(sp[3]), float(sp[4])
+        if min(a0, a1) >= cut - 0.05:
+          continue
+        if max(a0, a1) > cut:
+          f = (cut - a0) / (a1 - a0)
+          sc = float(sp[1]) + f * (float(sp[2]) - float(sp[1]))
+          if a0 < a1:
+            sp = [sp[0], sp[1], sc, a0, cut]
+          else:
+            sp = [sp[0], sc, sp[2], cut, a1]
+        trimmed.append(sp)
+      chain = trimmed
+    length = _chain_len(chain)
+    if length < 1.0:
+      return None
+    # Short-segment filter: under 100 yd with a jump over 15 mph is not saved.
+    if length < SHORT_RESUME_M and abs(prior - _mph_of(sign_row)) > SHORT_RESUME_JUMP_MPH:
+      return None
+
+    rounded = [[sp[0]] + [round(float(v), 1) for v in sp[1:]] for sp in chain]
+    # A newer resume for the same sign replaces the older one.
+    self._drop([e for e in self.entries if is_resume(e) and e.get("lat") is not None
+                and sign_row.get("lat") is not None
+                and _near((e["lat"], e["lon"]), (sign_row["lat"], sign_row["lon"]), SAME_SIGN_M)
+                and heading_delta(e.get("heading", 0.0), opp) <= HEADING_MATCH_DEG])
+    start = _chain_start(rounded)
+    e = {"v": ENTRY_VERSION, "way_id": int(sign_row["way_id"]), "heading": round(opp, 1), "mph": int(prior),
+         "both": False, "from_s": sign_row.get("from_s"), "dir": -int(sign_row.get("dir", 1)),
+         "chain": rounded, "lat": sign_row.get("lat"), "lon": sign_row.get("lon"),
+         "road": sign_row.get("road", ""), "t": round(time.time() if now is None else now, 1),  # noqa: TID251
+         "source": RESUME_SOURCE, "sign_at": "resume", "prior_source": prior_src,
+         "resume_of": _mph_of(sign_row)}
+    if start is not None:
+      e["way_id"] = start[0]
+    self._append(e)
+    self.save()
+    return e
+
+  def drop_resumes_replaced_by(self, row: dict) -> list[dict]:
+    """A later confirmed sign or user override replaces resume rows on the stretch it covers,
+    in the direction(s) it applies to."""
+    if is_resume(row) or not row.get("chain"):
+      return []
+    gone = []
+    for e in self.entries:
+      if not is_resume(e):
+        continue
+      if not row.get("both", True) and heading_delta(e.get("heading", 0.0), row.get("heading", 0.0)) > HEADING_MATCH_DEG:
+        continue
+      overlap = False
+      for sp in e.get("chain") or ():
+        for s in (float(sp[1]), float(sp[2]), (float(sp[1]) + float(sp[2])) / 2.0):
+          if chain_dist(row, int(sp[0]), s) is not None:
+            overlap = True
+            break
+        if overlap:
+          break
+      if overlap:
+        gone.append(e)
+    if gone:
+      self._drop(gone)
+      self.save()
+    return gone
+
+  def consume(self, raw_param, match, bearing: float | None, mono_now: float, way_coords=None, db=None,
+              learned=None, tesla_mph: int = 0, osm_fallback_on: bool = True) -> dict | None:
     """Turn a new YES (by seq) into an override on its read-time way (never the tap-time match).
 
     Returns the stored entry when one was written this call.
@@ -804,9 +1060,26 @@ class SpeedOverrides:
           if not (coords and conf.get("lat") is not None) and \
              self.same_as_current(int(conf["way_id"]), float(hdg), conf["mph"], match, conf, coords):
             return None   # legacy whole-way row only; a sign section is always written
-          return self.add(int(conf["way_id"]), float(hdg), conf, coords=coords, db=db)
+          added = self.add(int(conf["way_id"]), float(hdg), conf, coords=coords, db=db)
+          if added is not None:
+            self.after_write(added, db, learned=learned, tesla_mph=tesla_mph, osm_fallback_on=osm_fallback_on)
+          return added
         return None
     return None   # no read-time way: store nothing (tap-time matching made the legacy rows)
+
+
+  def after_write(self, added: dict, db, learned=None, tesla_mph: int = 0, osm_fallback_on: bool = True) -> None:
+    """Bookkeeping after a row is stored: later signs/overrides replace resume rows they cover,
+    and a confirmed sign saves the opposite-direction resume of the prior limit."""
+    try:
+      if is_resume(added):
+        return
+      self.drop_resumes_replaced_by(added)
+      if _is_sign_row(added):
+        self.add_resume(added, db, learned=learned, tesla_mph=tesla_mph, osm_fallback_on=osm_fallback_on)
+    except Exception:
+      import logging
+      logging.getLogger(__name__).exception("speed override resume bookkeeping failed")
 
 
 def request_override(mph: int, rec: dict | None, seq: float, params=None,

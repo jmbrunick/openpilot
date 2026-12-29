@@ -83,9 +83,13 @@ class UnifiedMapReader:
     tesla_live_val: float | None = None,
     osm_val: float | None = None,
     metric: bool = False,
+    coords=None,
+    db=None,
   ) -> UnifiedSpeedMatch | None:
-    """Resolve speed limit across personal + live Tesla + OSM with unchanged priority."""
-    ov = self.personal.find_speed_override(way_id, lat, lon, heading)
+    """Resolve speed limit across personal + live Tesla + OSM with unchanged priority.
+    Personal overrides follow the live sign rules (speed_overrides.py); pass the matched
+    way's coords (or the map db) so sign sections and the never-behind-the-sign cut apply."""
+    ov = self.personal.find_speed_override(way_id, lat, lon, heading, coords=coords, db=db)
     if ov is not None:
       return UnifiedSpeedMatch(float(ov["mph"]), bool(ov["metric"]), "override", ov["match"])
 

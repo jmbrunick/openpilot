@@ -25,6 +25,8 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import base64
+import sqlite3
 import datetime
 import hashlib
 import json
@@ -52,6 +54,28 @@ EXIT_NO_SNAPSHOT = 3
 
 DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SNAP_NAME_RE = re.compile(r"ev_map_backup_(\d{4}-\d{2}-\d{2})\.json(?:\.zst)?$")
+SQLITE_FILES = ("map_user.sqlite",)
+
+
+def _sqlite_ok(raw: bytes) -> bool:
+  if not raw.startswith(b"SQLite format 3\x00"):
+    return False
+  fd, tmp = tempfile.mkstemp(suffix=".sqlite")
+  try:
+    with os.fdopen(fd, "wb") as f:
+      f.write(raw)
+    con = sqlite3.connect(tmp)
+    try:
+      return con.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+    finally:
+      con.close()
+  except sqlite3.Error:
+    return False
+  finally:
+    try:
+      os.unlink(tmp)
+    except OSError:
+      pass
 
 
 def _sha256_bytes(raw: bytes) -> str:
@@ -128,9 +152,16 @@ def verify_and_write_backup(bundle: dict[str, Any], backup_dir: str, keep: int) 
     if "/" in name or "\\" in name or name in (".", ".."):
       raise ValueError(f"Unsafe filename in bundle: {name!r}")
     data = entry.get("data")
-    if not isinstance(data, dict):
-      raise ValueError(f"Invalid data for {name}")
-    canonical = json.dumps(data, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    if name in SQLITE_FILES or entry.get("encoding") == "base64":
+      if not isinstance(data, str):
+        raise ValueError(f"Invalid data for {name}")
+      canonical = base64.b64decode(data, validate=True)
+      if not _sqlite_ok(canonical):
+        raise ValueError(f"{name} in snapshot is not a valid SQLite database")
+    else:
+      if not isinstance(data, dict):
+        raise ValueError(f"Invalid data for {name}")
+      canonical = json.dumps(data, separators=(",", ":"), sort_keys=True).encode("utf-8")
     expected_sha = entry.get("sha256")
     actual_sha = _sha256_bytes(canonical)
     if expected_sha and actual_sha != expected_sha:
@@ -353,6 +384,10 @@ def restore_backup(args: argparse.Namespace) -> int:
         df.flush()
         os.fsync(df.fileno())
       os.replace(tmp, dst)
+      if name in SQLITE_FILES:
+        for side in (dst + "-wal", dst + "-shm"):
+          if os.path.exists(side):
+            os.unlink(side)
     print(f"Restored {len(verified)} map files from {src_dir} -> {args.target_dir}")
     return EXIT_OK
 
@@ -368,7 +403,8 @@ def restore_backup(args: argparse.Namespace) -> int:
         "sync",
         f"mv -f {remote_tmp} {remote_dst}",
         "sync",
-      ])
+      ] + ([f"rm -f {remote_dst}-wal {remote_dst}-shm"] if name in SQLITE_FILES else []))
+
       subprocess.run(["ssh", args.ssh, cmd], check=True)
     print(f"Restored {len(verified)} map files from {src_dir} -> {args.ssh}:{remote_dir}")
     return EXIT_OK
