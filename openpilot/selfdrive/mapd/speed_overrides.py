@@ -87,6 +87,7 @@ import os
 import re
 import time
 
+from openpilot.selfdrive.ev.map_backup import durable_load_json, durable_write_json, load_latest_snapshot_file, log_trim
 from openpilot.selfdrive.nap import speed_units
 
 PARAM = "NAPSpeedSignConfirmed"
@@ -506,6 +507,7 @@ class SpeedOverrides:
     self.last_seq: float | None = None
     self.pending: dict | None = None
     self.pending_t = 0.0
+    self._corrupt_unrecoverable = False
     self.load()
 
   def load(self) -> None:
@@ -513,28 +515,38 @@ class SpeedOverrides:
       m = os.path.getmtime(self.path)
       if m == self._mtime:
         return
-      with open(self.path) as f:
-        data = json.load(f)
-      self.rows = [e for e in data.get("overrides", []) if isinstance(e, dict)]
-      self.entries = [e for e in self.rows if is_current(e)]
-      self.legacy = [e for e in self.rows if is_legacy(e)]
-      self._mtime = m
-    except (OSError, ValueError):
-      if not os.path.exists(self.path):
-        self.rows, self.entries, self.legacy = [], [], []
-        self._mtime = None
+    except OSError:
+      m = None
+    data, source = durable_load_json(
+      self.path,
+      validator=lambda d: isinstance(d, dict) and isinstance(d.get("overrides", []), list),
+      snapshot_loader=lambda: load_latest_snapshot_file(FILENAME, ev_dir=os.path.dirname(self.path) or None),
+    )
+    if source == "corrupt":
+      self._corrupt_unrecoverable = True
+      return
+    self._corrupt_unrecoverable = False
+    if data is None:
+      self.rows, self.entries, self.legacy = [], [], []
+      self._mtime = None
+      return
+    self.rows = [e for e in data.get("overrides", []) if isinstance(e, dict)]
+    self.entries = [e for e in self.rows if is_current(e)]
+    self.legacy = [e for e in self.rows if is_legacy(e)]
+    self._mtime = m if source == "primary" else None
 
   def save(self) -> None:
-    os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-    tmp = self.path + ".tmp"
-    with open(tmp, "w") as f:
-      # Legacy and unknown rows ride along untouched; only applied rows are trimmed.
-      keep = {id(e) for e in self.entries[-MAX_ENTRIES:]}
-      cur = {id(e) for e in self.entries}
-      rows = [e for e in self.rows if id(e) not in cur or id(e) in keep]
-      json.dump({"version": ENTRY_VERSION, "overrides": rows}, f, separators=(",", ":"))
-    os.replace(tmp, self.path)
-    self._mtime = os.path.getmtime(self.path)
+    if self._corrupt_unrecoverable and not self.rows:
+      return
+    # Legacy and unknown rows ride along untouched; only applied rows are trimmed.
+    if len(self.entries) > MAX_ENTRIES:
+      log_trim("speed_overrides", len(self.entries) - MAX_ENTRIES, MAX_ENTRIES, MAX_ENTRIES)
+    keep = {id(e) for e in self.entries[-MAX_ENTRIES:]}
+    cur = {id(e) for e in self.entries}
+    rows = [e for e in self.rows if id(e) not in cur or id(e) in keep]
+    if durable_write_json(self.path, {"version": ENTRY_VERSION, "overrides": rows}, compact=True):
+      self._corrupt_unrecoverable = False
+      self._mtime = os.path.getmtime(self.path)
 
   def find(self, way_id: int, bearing: float | None, lat: float | None = None, lon: float | None = None,
            coords=None) -> dict | None:
