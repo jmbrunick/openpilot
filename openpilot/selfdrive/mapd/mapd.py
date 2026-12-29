@@ -334,7 +334,8 @@ def main():
       tesla_mph, learned_ms = 0, None
       if tesla is not None:
         try:
-          tesla_mph = tesla.primary_mph(now, (match.road_name, str(match.highway or "").replace("_link", "")))
+          tesla_mph = tesla.primary_mph(now, (match.road_name, str(match.highway or "").replace("_link", "")),
+                                        road_context=(match, lat, lon, bearing, db))
           learned = tesla.learned_store()
           if learned is not None:
             aw = along_way(lat, lon, match.coords or db.way_coords(int(match.way_id)))
@@ -368,6 +369,9 @@ def main():
                                           match.coords or db.way_coords(int(match.way_id)), lat, lon, bearing,
                                           learned=learned_fn)
         raw_cur_ms = float(cur_ms)
+        if tesla is not None and tesla.primary.road_change.released:
+          short_hold.reset()    # turned onto a new road: its saved value or map limit applies now
+          tesla.primary.road_change.released = False
         cur_ms = short_hold.update(raw_cur_ms, cur_src, odo_m, prof, prof_walked, now=now)
         skey = (round(raw_cur_ms, 1), round(float(cur_ms), 1)) if short_hold.held else None
         if skey is not None and skey != last_short_log:
