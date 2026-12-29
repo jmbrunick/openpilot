@@ -153,6 +153,11 @@ class LearnedStore:
       self._corrupt_unrecoverable = False
       self.dirty = False
       self.mtime = self._file_mtime()
+      try:
+        from openpilot.selfdrive.ev.map_personal.sync import mirror_stops
+        mirror_stops(self.path)
+      except Exception:
+        pass
       return True
     return False
 

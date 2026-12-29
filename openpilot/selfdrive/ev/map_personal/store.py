@@ -223,7 +223,7 @@ class PersonalMapStore:
     if coords is None and db is not None and hasattr(db, "way_coords"):
       coords = db.way_coords(int(way_id))
     so = self.speed_overrides_view(db)
-    e = so.find(int(way_id), heading, lat, lon, coords)
+    e = so.find(int(way_id), heading, lat, lon, coords, db=db)
     if e is None:
       return None
     from openpilot.selfdrive.nap import speed_units
