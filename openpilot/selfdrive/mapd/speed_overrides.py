@@ -1237,7 +1237,8 @@ def route_ahead(db, way_id: int, coords, lat: float, lon: float, bearing: float,
 
 def effective_next(entries, db, way_id: int, coords, lat: float, lon: float, bearing: float | None,
                    cur_ms: float, cur_is_sign: bool, osm_next: tuple[float, float] | None,
-                   lead_m: float = 0.0, learned=None) -> tuple[float, float] | None:
+                   lead_m: float = 0.0, learned=None,
+                   origin: list | None = None) -> tuple[float, float] | None:
   """(next effective limit m/s, distance m) ahead, or None when it does not change.
 
   osm_next is mapd's OSM next (limit, distance) or None. lead_m is the GNSS-lag
@@ -1248,24 +1249,38 @@ def effective_next(entries, db, way_id: int, coords, lat: float, lon: float, bea
   point ahead: confirmed sign section > learned section > OSM. A learned value
   is an event like a sign section (start / end / change); it never masks a
   confirmed section. cur_ms / cur_is_sign describe the sign or OSM value here,
-  never the live Tesla value (Tesla has no lookahead)."""
+  never the live Tesla value (Tesla has no lookahead).
+
+  origin (Dec 29 2026): optional list; when given it is cleared and gets the
+  source of the returned next limit, "sign" / "learned" when that change is a
+  confirmed section or an active learned section starting (or changing) ahead,
+  "osm" when it is a plain OSM change (also when a section ahead ends and OSM
+  takes over). Left empty when nothing is returned."""
+  if origin is not None:
+    origin.clear()
+
+  def _ret(val, kind):
+    if origin is not None and val is not None:
+      origin.append(kind)
+    return val
+
   has_chain = any(e.get("chain") for e in entries)
   if bearing is None or (not has_chain and learned is None):
-    return osm_next
+    return _ret(osm_next, "osm")
   chain_ways = {int(sp[0]) for e in entries for sp in (e.get("chain") or ())}
   pieces = route_ahead(db, way_id, coords, lat, lon, float(bearing), chain_ways=chain_ways)
   if not pieces:
-    return osm_next
+    return _ret(osm_next, "osm")
 
   def at(w, s, osm_ms):
     e = chain_at(entries, int(w["way_id"]), s, bearing=bearing) if has_chain else None
     if e is not None:
-      return speed_units.record_ms(e), True
+      return speed_units.record_ms(e), True, "sign"
     if learned is not None:
       lm = learned(int(w["way_id"]), s)
       if lm is not None:
-        return float(lm), True
-    return osm_ms, False
+        return float(lm), True, "learned"
+    return osm_ms, False, "osm"
 
   prev_ms, prev_sign = float(cur_ms), bool(cur_is_sign)
   if not prev_sign:   # compare OSM to OSM (the published value may be a rural-default hold)
@@ -1280,18 +1295,22 @@ def effective_next(entries, db, way_id: int, coords, lat: float, lon: float, bea
     n = int(abs(s_to - s_from) // NEXT_STEP_M)
     for k in range(n + 1):
       s = s_from + d * k * NEXT_STEP_M
-      ms, masked = at(w, s, osm_ms)
+      ms, masked, kind = at(w, s, osm_ms)
       dist = dist0 + k * NEXT_STEP_M
       walked = dist
       if abs(ms - prev_ms) <= 0.3:
         prev_sign = masked
         continue
-      if masked or prev_sign:
-        return ms, max(0.0, dist - NEXT_STEP_M / 2 - lead_m)
+      if masked:
+        # a confirmed / learned section starts or changes here
+        return _ret((ms, max(0.0, dist - NEXT_STEP_M / 2 - lead_m)), kind)
+      if prev_sign:
+        # the section here ends and OSM takes over: an OSM value ahead
+        return _ret((ms, max(0.0, dist - NEXT_STEP_M / 2 - lead_m)), "osm")
       # plain OSM -> OSM change, not masked: keep mapd's OSM next
-      return osm_next   # (None when mapd's stub filter dropped it)
+      return _ret(osm_next, "osm")   # (None when mapd's stub filter dropped it)
   # No change on the known road. Beyond it no section applies; use OSM next only
   # past the walked part and only if it differs from the effective limit.
   if osm_next is not None and osm_next[1] + lead_m >= walked - 1.0 and abs(osm_next[0] - prev_ms) > 0.3:
-    return osm_next
+    return _ret(osm_next, "osm")
   return None

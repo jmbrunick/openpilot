@@ -26,7 +26,7 @@ from openpilot.selfdrive.mapd.speed_overrides import CLEAR_PARAM as SIGN_CLEAR_P
 from openpilot.selfdrive.mapd.roundabout_map import PARAM_RING, RingCache, roundabout_comfort_speed_ms
 from openpilot.selfdrive.mapd.roundabout_status import RingDataWatch, map_msg_valid
 from openpilot.selfdrive.mapd.tesla_limit import (
-  PARAM_ENABLE as TESLA_PARAM, PARAM_PRIMARY as TESLA_PRIMARY_PARAM, MapdTeslaHook, SignHold, next_for_published,
+  PARAM_ENABLE as TESLA_PARAM, PARAM_PRIMARY as TESLA_PRIMARY_PARAM, MapdTeslaHook, SignHold, next_for_priority,
 )
 from openpilot.selfdrive.mapd import temp_limit
 from openpilot.selfdrive.mapd import limit_source
@@ -392,25 +392,31 @@ def main():
       # Next limit follows the effective limit ahead: confirmed sections >
       # active Tesla-learned sections > OSM. Live Tesla has no lookahead, so
       # this is walked from the sign / learned / OSM value, never the live
-      # Tesla one (a Tesla-vs-OSM mismatch here is not a change ahead); then a
-      # next equal to the published value is dropped.
+      # Tesla one; next_for_priority below then drops a lower plain-OSM change
+      # while a sign / Tesla / learned value is the current limit, and a next
+      # equal to the published value.
       osm_next = ((float(match.next_speed_limit_ms), float(match.next_distance_m))
                   if float(match.next_speed_limit_ms) > 0 else None)
       walk_ms = float(sign_ms if sign_ms is not None else lim_ms)
+      next_origin: list = []
       try:
         nxt = effective_next(overrides.applied_entries(db), db, int(match.way_id),
                              match.coords or db.way_coords(int(match.way_id)), lat, lon, bearing,
                              walk_ms, sign_ms is not None, osm_next, osm_sign_lead_m(v_ego_ms),
-                             learned=learned.limit_ms if learned is not None and learned.has_active() else None)
+                             learned=learned.limit_ms if learned is not None and learned.has_active() else None,
+                             origin=next_origin)
       except Exception:
         cloudlog.exception("mapd: effective next limit failed")
         nxt = osm_next
+        next_origin = ["osm"]
       try:
         nxt = short_filter_next(float(d.speedLimit), nxt, prof, prof_walked)
       except Exception:
         cloudlog.exception("mapd: short segment next failed")
-      if cur_src in ("tesla", "tesla_learned") or (sign_ms is None and hold_ms is not None):
-        nxt = next_for_published(nxt, float(d.speedLimit))
+      # Lookahead follows the current-limit priority: while a sign, live Tesla
+      # or a learned section sets the limit, a lower plain-OSM change ahead is
+      # not published (Dec 29 MAX wander). OSM as the source keeps its lookahead.
+      nxt = next_for_priority(nxt, float(d.speedLimit), d.source, next_origin[0] if next_origin else None)
       # Temp beats everything above (sign sections, Tesla, OSM) until it ends.
       try:
         temp_ms = temp.tick(match, match.coords or db.way_coords(int(match.way_id)), lat, lon, bearing,
