@@ -222,6 +222,15 @@
     // road camera only). The HUD also flags the red. Default On. Does not
     // brake, steer, or change engagement. Off stops the camera reads.
     {"EVStoplightChime", {PERSISTENT, BOOL, "1"}},
+    // Flashing red beacon (upper / lower flashing red) treated as a stop sign:
+    // red, no red, red again at a steady blink, no green / yellow. At a stop sign
+    // or flashing red, dropping below 1 mph and then releasing the brake lets the
+    // car go. Default On.
+    {"EVFlashingRed", {PERSISTENT, BOOL, "1"}},
+    // stoplightd -> card / plannerd: {"flashing": bool, "t": monotonic}
+    {"EVFlashingRedState", {CLEAR_ON_MANAGER_START, JSON}},
+    // card -> plannerd: {"t": monotonic} of a qualified brake release at a stop sign / flashing red
+    {"EVFlashingRedDeparted", {CLEAR_ON_MANAGER_START, JSON}},
     // Settings → NAP → Driving Mannerisms → Quiet Chimes. Default On.
     // Everyday chimes and prompts play at the EVQuietChimesLevel preset of
     // the usual (ambient-scaled) volume, with a small floor so they stay audible. Take Control

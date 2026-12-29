@@ -5,7 +5,7 @@ import pytest
 
 from opendbc.car.tesla.values import CruiseButtons
 from openpilot.selfdrive.nap.coop_braking import coop_braking as cb
-from openpilot.selfdrive.nap.coop_braking.tests.test_coop_braking import _install, set_lead  # noqa: F401
+from openpilot.selfdrive.nap.coop_braking.tests.test_coop_braking import Sim, _install, set_lead  # noqa: F401
 from openpilot.selfdrive.nap.coop_braking.tests.test_coop_braking_red_light import stopped_coop_pause
 
 
@@ -25,12 +25,22 @@ def camera_sign(*, sign=True, active=True, age=0.0):
   cb._stopverify.update(seen=True, active=active, sign=sign, t=time.monotonic() - age)
 
 
-def test_stopped_at_mapped_stop_sign_without_lead_stays_paused():
+def test_stopped_at_mapped_stop_sign_without_lead_goes_on_brake_release():
+  # Dec 29 2026: at a stop sign, below 1 mph and then the brake released means go.
   s = stopped_coop_pause(with_lead=False)
   mapped(8.0)
   s.step(40, brake=False)
-  assert not s.eng.enableLongControl and s.eng.cruiseEnabled
+  assert s.eng.enableLongControl
   assert not s.coop.sign_hold
+
+
+def test_stop_sign_release_before_below_1mph_stays_paused():
+  s = Sim(set_mph=35.0, v_mph=15.0)
+  s.step(100, brake=True, v_mph=4.0)
+  assert s.coop.paused
+  mapped(8.0)
+  s.step(40, brake=False, v_mph=4.0)
+  assert not s.eng.enableLongControl and s.eng.cruiseEnabled
 
 
 def test_stopped_at_stop_sign_behind_confirmed_lead_holds_until_pullaway():

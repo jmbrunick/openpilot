@@ -183,6 +183,7 @@ class BlendInputs:
   ans_stop_sign: bool = False
   ans_sign_dist: float = -1.0    # m, camera stop sign distance, -1 none
   map_lead: bool = False         # the mapped stop is trusted to start the regen approach before the model's intent
+  flashing_yellow: bool = False  # confirmed flashing yellow beacon: ignore it
 
 
 @dataclass
@@ -308,6 +309,10 @@ class ModelSpeedBlend:
     # Decel the stop profile would need, counting its aim short of the line and the jerk-limited ramp in.
     d_eff = d_line - STOP_SHORT_M - v * RAMP_LAG_S
     a_need = v * v / (2.0 * max(d_eff, 1.0)) if math.isfinite(d_line) else 0.0
+    if x.flashing_yellow or self.v_why == "flashing_yellow":
+      from openpilot.selfdrive.ev.flashing_red.yellow import verify_flashing_yellow
+      if verify_flashing_yellow(self, x, a_need, node_ok):
+        return
     if self.v_state == VERIFY_LIGHT:
       if fresh and int(x.ans_light) == LIGHT_GREEN and v > STOP_INTENT_MIN_V:
         self.v_state, self.v_why = VERIFY_REJECTED, "turned_green"
@@ -373,7 +378,8 @@ class ModelSpeedBlend:
 
   def _map_lead_target(self, x: BlendInputs, v: float, nd: float | None, intent: bool) -> float | None:
     usable = (bool(x.map_lead) and x.node_kind == NODE_STOP and nd is not None and math.isfinite(nd)
-              and not (self.stopping or self.stopped) and self.v_state != VERIFY_REJECTED)
+              and not (self.stopping or self.stopped) and
+              (self.v_state != VERIFY_REJECTED or self.v_why == "flashing_yellow"))
     d_line = (nd - STOPLINE_M) if (usable and nd is not None) else math.nan
     no_intent_close = d_line < v * MAP_LEAD_GIVEUP_S and not intent
     if not usable or not (0.0 <= d_line <= MAP_LEAD_RANGE_M) or no_intent_close:
@@ -506,8 +512,28 @@ class ModelSpeedBlend:
     if ml is not None and (target is None or ml < target):
       target, why, jerk = ml, "map_approach", JERK_REGEN
 
+    ignored_yellow = False
+    if x.flashing_yellow or self.v_why == "flashing_yellow":
+      from openpilot.selfdrive.ev.flashing_red.yellow import clear_stop, ignore_yellow
+      ignored_yellow = ignore_yellow(self, x)
+      if ignored_yellow:
+        clear_stop(self)
+        should_stop = False
+        indication = IND_NONE
+        target, why = None, "rejected"
+        if x.curve or x.limit_drop:
+          target = self._floored(max(self.af, A_CORR), v, lim - PREPARE_FLOOR_MPH * MPH)
+          why = "curve" if x.curve else "limit_drop"
+          if target is not None:
+            target = min(float(target), 0.0)
+        if ml is not None and (target is None or ml < target):
+          target, why, jerk = ml, "map_approach", JERK_REGEN
+
     a_cmd = float(x.a_cmd)
-    if target is not None:
+    if ignored_yellow and target is None:
+      self.ceiling = None
+      state = STATE_IDLE
+    elif target is not None:
       self.ceiling = self._ramp(target, a_cmd, jerk, dt)
       state = STATE_ON
     elif self.ceiling is not None:
