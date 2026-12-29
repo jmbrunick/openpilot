@@ -225,6 +225,9 @@
     // road camera only). The HUD also flags the red. Default On. Does not
     // brake, steer, or change engagement. Off stops the camera reads.
     {"EVStoplightChime", {PERSISTENT, BOOL, "1"}},
+    // Learn missing stop signs & stoplights during unmapped 10->5 mph slows
+    // (starts in record-only pending mode). Default On on ev-alpha.
+    {"EVLearnStopsEnabled", {PERSISTENT, BOOL, "1"}},
     // Settings → NAP → Driving Mannerisms → Quiet Chimes. Default On.
     // Everyday chimes and prompts play at the EVQuietChimesLevel preset of
     // the usual (ambient-scaled) volume, with a small floor so they stay audible. Take Control
