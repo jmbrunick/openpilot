@@ -884,6 +884,21 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
   gate_w = KIN_GATE_MS + _kin_gate_widen(slack, a_pd, a_bound)
   gate = _smooth01(v_close / gate_w) if v_close > 0.0 else 0.0
   limited = min(a_pd_cmd, a_bound_cmd)
+  if a_pd_cmd > 0.0 and a_l > 0.0 and not locked:
+    # Matching an accelerating lead from outside the set gap: the follow
+    # command is positive, and with room to spare the kinematic bound is ~0.
+    # Handing that positive command to the bound as soon as ego closed at
+    # ~0.4 m/s collapsed it to ~0; the car coasted, fell behind the lead,
+    # and the command jumped back (Dec 29 16:02, 16:09, 16:10 CST surge).
+    # Here the gate only takes over in proportion to how much of a real
+    # brake the bound is, weighted by how clearly the lead is accelerating
+    # and faded in over the first 3 m outside the set gap. A lead that is
+    # not accelerating keeps the coast-to-zero slow close, inside the set
+    # gap nothing changes, and a bound that is a real brake still wins.
+    real_brake = 1.0 - _smooth01((a_bound_cmd - KIN_GATE_WIDEN_A_BOUND_LO) / KIN_GATE_WIDEN_A_BOUND_RAMP)
+    lead_accel_w = _smooth01(a_l / 0.3)
+    outside_w = _smooth01(slack / 3.0)
+    gate = gate * (1.0 - lead_accel_w * (1.0 - real_brake) * outside_w)
   a_cmd = ((1.0 - gate) * a_pd_cmd) + (gate * limited)
   if a_cmd > 0.0 and a_pd_far < a_pd_cmd:
     # Far catch-up is the planned approach, not a push: a positive command
