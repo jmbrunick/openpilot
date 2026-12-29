@@ -407,7 +407,9 @@ def test_planner_and_ui_wire_city_hwy_follow():
   mici = (root / "selfdrive/ui/mici/layouts/settings/driving_mannerisms.py").read_text()
   keys = params_keys_text(root)
   content = (root / "selfdrive/ui/layouts/settings/nap_content.py").read_text()
-  nap_params = (root.parent / "opendbc_repo/opendbc/car/tesla/preap/nap_params.py").read_text()
+  import opendbc
+  opendbc_preap = Path(opendbc.__file__).resolve().parent / "car/tesla/preap"
+  nap_params = (opendbc_preap / "nap_params.py").read_text()
   assert "FollowDistanceBlend" in planner
   assert "v_cruise=follow_max_ms" in planner
   assert "EVFollowDistanceCity" in keys
