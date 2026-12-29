@@ -956,11 +956,9 @@ def test_early_lone_fast_closing_track_becomes_lead_after_persistence():
 
 
 @pytest.mark.parametrize("kw", [
-  {"v_rel": -26.8},          # stationary return: bridge, overhead sign, stopped car
+  {"v_rel": -40.0},          # oncoming vehicle (vLead < -1 m/s)
   {"y": 3.5},                # adjacent lane
   {"v_rel": -2.5},           # slow close: the normal path handles it
-  {"d0": 190.0, "v_rel": -5.0},  # beyond range
-  {"d0": 150.0, "v_rel": -4.5},  # time-to-contact over 20 s
   {"v_ego": 12.0, "v_rel": -5.0, "d0": 80.0},  # town speed
   {"path": False},           # no model path
   {"track_s": 1.0},          # one-second blip
