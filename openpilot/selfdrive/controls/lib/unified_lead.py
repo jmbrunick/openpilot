@@ -258,6 +258,27 @@ OVERSPEED_MAX_MS2 = 1.20  # soft saturation
 # Filters. One 50 ms blip moves a_lead by ~1/4 of the spike.
 TAU_V_S = 0.20
 TAU_A_S = 0.15
+# Calm steady-follow a_lead filter: during matched cruising behind a steady
+# lead, blend toward a slower a_lead trend so radar Doppler ripple does not
+# reverse between gas and regen. Fades out smoothly on real braking, launch,
+# or speed mismatch.
+TAU_A_SLOW_S = 0.95
+STEADY_A_SLOW_MAX = 0.85
+STEADY_A_LO_MS2 = 0.20
+STEADY_A_BAND_MS2 = 0.16
+STEADY_V_LO_MS = 0.45
+STEADY_V_BAND_MS = 0.45
+STEADY_GAP_SLACK_LO_M = 10.0
+STEADY_GAP_SLACK_BAND_M = 10.0
+# Recent positive a_lead envelope (decays over POS_A_DECAY_TAU_S): when a
+# steady lead's radar aLeadK oscillates positive and negative, mild dips
+# immediately after positive ripple do not trigger full brake-onset
+# anticipation. Real hard braking (-a_lead >= ANTIC_HARD_BYPASS_LO) bypasses.
+POS_A_DECAY_TAU_S = 3.5
+POS_A_DAMP_LO_MS2 = 0.05
+POS_A_DAMP_BAND_MS2 = 0.09
+ANTIC_HARD_BYPASS_LO_MS2 = 0.65
+ANTIC_HARD_BYPASS_BAND_MS2 = 0.35
 
 # Slow-close comfort lives on the follow inputs, not a post-planner clamp.
 # Closing speed and gap are low-passed. The old 6 m/s "rapid" line is a
@@ -1154,6 +1175,8 @@ class UnifiedLeadController:
   def reset(self, *, keep_departure: bool = False) -> None:
     self._v_f: float | None = None
     self._a_f: float | None = None
+    self._a_slow: float | None = None
+    self._pos_a = 0.0
     self._lead_jerk = 0.0
     self._prev: float | None = None
     self._lead_id = None
@@ -1256,6 +1279,8 @@ class UnifiedLeadController:
           self._a_f = float(a_lead)
         else:
           self._a_f = 0.0
+        self._a_slow = self._a_f
+        self._pos_a = max(0.0, self._a_f)
         self._lead_jerk = 0.0
         self._rapid_y = None
         self._approach.reset()
@@ -1288,8 +1313,32 @@ class UnifiedLeadController:
     self._v_f = _filt(self._v_f, float(v_lead), frame_dt, TAU_V_S)
     a_prev = self._a_f
     self._a_f = _filt(self._a_f, float(a_lead), frame_dt, TAU_A_S)
-    jerk_raw = (self._a_f - a_prev) / frame_dt if a_prev is not None else 0.0
+    self._a_slow = _filt(self._a_slow, float(a_lead), frame_dt, TAU_A_SLOW_S)
+    # Track recent positive a_lead envelope: fast rise, slow decay.
+    pos_now = max(0.0, float(self._a_f))
+    if pos_now >= self._pos_a:
+      self._pos_a = pos_now
+    else:
+      self._pos_a *= math.exp(-frame_dt / POS_A_DECAY_TAU_S)
+    # Only differentiate the braking portion of a_lead for onset jerk so
+    # easing down from positive accel (+0.3 -> 0) is not read as brake onset.
+    if a_prev is not None:
+      jerk_raw = (min(0.0, float(self._a_f)) - min(0.0, float(a_prev))) / frame_dt
+    else:
+      jerk_raw = 0.0
     self._lead_jerk = _filt(self._lead_jerk, jerk_raw, frame_dt, LEAD_JERK_TAU_S)
+    # Calm steady-follow a_lead blend: use the slower trend during matched
+    # cruising with small ripple; hand back 100% to fast a_f on real braking,
+    # acceleration, speed mismatch, or low-speed launch.
+    a_mag = max(abs(float(self._a_f)), abs(float(self._a_slow)))
+    w_man_a = _smooth01((a_mag - STEADY_A_LO_MS2) / STEADY_A_BAND_MS2)
+    w_man_v = _smooth01((abs(float(self._v_f) - float(v_ego)) - STEADY_V_LO_MS) / STEADY_V_BAND_MS)
+    gap_slack = max(0.0, float(gap) - gap_set_m(self._v_f, t_follow))
+    w_far_gap = _smooth01((gap_slack - STEADY_GAP_SLACK_LO_M) / STEADY_GAP_SLACK_BAND_M)
+    w_low_v = 1.0 - _smooth01((float(v_ego) - 2.0) / 4.0)
+    w_fast = 1.0 - (1.0 - w_man_a) * (1.0 - w_man_v) * (1.0 - w_far_gap) * (1.0 - w_low_v)
+    slow_w = 0.0 if gap_set_override_m is not None else STEADY_A_SLOW_MAX * (1.0 - w_fast)
+    a_law = (1.0 - slow_w) * float(self._a_f) + slow_w * float(self._a_slow)
     # While a pulling-away cut-in is still new, a mild aLeadK is not a
     # brake we should copy. A hard brake (<= −1.5) is used immediately.
     ignore_alead = (
@@ -1300,7 +1349,10 @@ class UnifiedLeadController:
     if ignore_alead:
       a_eff = 0.0
     else:
-      a_eff = self._a_f - lead_decel_anticipation(self._a_f, self._lead_jerk, gap, v_ego)
+      w_osc = _smooth01((self._pos_a - POS_A_DAMP_LO_MS2) / POS_A_DAMP_BAND_MS2)
+      w_hard = _smooth01((-float(self._a_f) - ANTIC_HARD_BYPASS_LO_MS2) / ANTIC_HARD_BYPASS_BAND_MS2)
+      w_antic = 1.0 - w_osc * (1.0 - w_hard)
+      a_eff = a_law - lead_decel_anticipation(self._a_f, self._lead_jerk, gap, v_ego) * w_antic
     self.last_v_lead = float(self._v_f)
     self.last_a_lead = float(self._a_f)
     self.last_a_lead_eff = float(a_eff)
