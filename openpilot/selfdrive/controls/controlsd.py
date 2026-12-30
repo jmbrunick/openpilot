@@ -464,7 +464,8 @@ class Controls:
     self._nap_stalk_seq = stalk_seq
     # EV steer blend: in Blend mode the release/yield never starts (the blend
     # below handles driver pushes instead). Release mode is unchanged.
-    self.steer_blend.check_escape(CS, engaged=bool(CC.enabled))
+    self.steer_blend.check_escape(CS, engaged=bool(CC.enabled),
+                                 blinker_turn=bool(self.blinker_lat_hold.turn_active))
     steer_blend_on = self.steer_blend.suppress_release()
     self._lat_handoff = self.lat_handoff.update(
       engaged=bool(CC.enabled),
@@ -500,7 +501,8 @@ class Controls:
       self._lat_handoff = self.lat_handoff._identity()
     self.steer_blend.note_handoff(
       engaged=bool(CC.enabled), yielded=bool(self._lat_handoff.yielded),
-      authority=float(self._lat_handoff.authority))
+      authority=float(self._lat_handoff.authority),
+      blinker_turn=bool(self.blinker_lat_hold.turn_active))
     self._low_vis = self._update_low_visibility(bool(CC.enabled))
     CC.latActive = lat_active_after_handoff(
       lat_would_be_active, self._lat_handoff.yielded)
@@ -666,7 +668,7 @@ class Controls:
         lat_authority=float(self._lat_handoff.authority),
         lat_handoff_paused=bool(self._lat_handoff.ui_paused),
         rest_bias=float(self.lat_handoff.rest_bias), angle_control=True,
-        blinker=bool(CS.leftBlinker or CS.rightBlinker or self.blinker_lat_hold.turn_active))
+        blinker=bool(self.blinker_lat_hold.turn_active))
     # Latch what this cycle will tell panda (0x561) for the next hands edge.
     self._cmd_angle_prev = float(actuators.steeringAngleDeg)
     self._under_prev = abs(float(actuators.curvature) - float(self.curvature)) > UNDERTRACK_CURVATURE

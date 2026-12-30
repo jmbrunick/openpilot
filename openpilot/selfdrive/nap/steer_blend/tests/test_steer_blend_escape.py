@@ -190,3 +190,91 @@ def test_deliberate_sustained_takeover_in_turn_still_escapes():
   recs = r.run(80, theta=lambda i: -85.0 - 0.8 * i, tau=-3.0)
   assert any(x["escape"] for x in recs)
   assert recs[-1]["yielded"]
+
+
+class TurnRig(Rig):
+  """Rig with the driver-turn blinker latch wired like controlsd after the
+  blinker-turn hotfix: turn_active goes to check_escape / note_handoff, and
+  only turn_active (not raw lamps) is passed to apply as blinker."""
+
+  def step(self, theta, tau, *, engaged=True, blinker_paused=False, v_ego=15.0, hands_on=None,
+           blinker_turn=False):
+    if hands_on is None:
+      hands_on = 1 if abs(tau) >= 0.3 else 0
+    self.hook.check_escape(SimpleNamespace(steeringTorque=tau, steeringAngleDeg=theta), engaged=engaged,
+                           blinker_turn=blinker_turn)
+    blend_on = self.hook.suppress_release()
+    out = self.lh.update(engaged=engaged, lat_would_be_active=engaged, steering_torque=tau,
+                         steering_rate_deg=0.0, blinker_paused=blinker_paused or blinker_turn,
+                         hands_on_level=hands_on, v_ego=v_ego, steering_angle_deg=theta,
+                         steering_pressed=abs(tau) >= 1.0)
+    if self.hook.escape_entered():
+      self.lh.force_yield()
+      out = self.lh.output()
+    elif blend_on:
+      self.lh.reset()
+      out = self.lh._identity()
+    self.hook.note_handoff(engaged=engaged, yielded=out.yielded, authority=out.authority,
+                           blinker_turn=blinker_turn)
+    lat_active = engaged and not out.yielded
+    cmd = self.hook.apply(self.theta_op, SimpleNamespace(steeringTorque=tau, steeringAngleDeg=theta, vEgo=v_ego),
+                          engaged=engaged, lat_active=lat_active, lat_authority=out.authority,
+                          lat_handoff_paused=out.ui_paused, blinker=blinker_turn)
+    rec = {"theta": theta, "tau": tau, "cmd": cmd, "yielded": out.yielded, "authority": out.authority,
+           "escape": self.hook.escape, "blend": self.hook.blend.mode, "lat_active": lat_active}
+    self.log.append(rec)
+    return rec
+
+  def run(self, n, theta, tau, **kw):
+    return [self.step(theta(i) if callable(theta) else theta,
+                      tau(i) if callable(tau) else tau, **kw) for i in range(n)]
+
+
+def test_driver_blinker_turn_hands_off_keeps_steering():
+  # Blinker turn latched, nobody pushing: openpilot keeps the wheel.
+  r = TurnRig()
+  recs = r.run(300, theta=5.0, tau=0.1, blinker_turn=True, v_ego=8.0)
+  assert not any(x["yielded"] for x in recs)
+  assert all(x["lat_active"] and x["authority"] >= 1.0 for x in recs)
+
+
+def test_driver_blinker_turn_push_frees_wheel_through_release():
+  # Low-speed blinker turn, driver pushes against openpilot: Release yields.
+  r = TurnRig()
+  r.run(100, theta=0.0, tau=0.0, blinker_turn=True, v_ego=6.0)
+  recs = r.run(60, theta=lambda i: -0.5 * i, tau=-2.5, blinker_turn=True, v_ego=6.0)
+  assert any(x["yielded"] for x in recs)
+  first = next(i for i, x in enumerate(recs) if x["yielded"])
+  assert first <= 20  # within ~0.2 s of the push
+  # stays released while the turn blinker is latched, even after the lamps go dark
+  held = r.run(300, theta=-120.0, tau=-2.0, blinker_turn=True, v_ego=6.0)
+  assert all(x["yielded"] for x in held)
+
+
+def test_driver_blinker_turn_release_holds_until_authority_back():
+  r = TurnRig()
+  r.run(60, theta=lambda i: -0.5 * i, tau=-2.5, blinker_turn=True, v_ego=12.0)
+  assert r.log[-1]["yielded"]
+  # turn blinker clears, driver lets go, wheel straight: Release bleeds authority back
+  back = r.run(1500, theta=0.0, tau=0.0, blinker_turn=False, v_ego=15.0)
+  assert back[-1]["authority"] >= 1.0 and not back[-1]["yielded"]
+  assert not r.hook.escape
+  auth = [x["authority"] for x in back]
+  assert max(abs(b - a) for a, b in itertools.pairwise(auth)) < 0.1
+  # blend is available again afterwards
+  nxt = r.run(300, theta=5.0, tau=1.2)
+  assert any(x["blend"] == "blend" for x in nxt)
+
+
+def test_raw_blinker_lamp_without_turn_latch_keeps_blend():
+  # ALC / tip lamps: turn_active is false, so Blend still follows the wheel.
+  h = SteerBlendHook(P(mode=1), True, DT)
+  h.suppress_release()
+  out = 0.0
+  for _ in range(80):
+    h.check_escape(SimpleNamespace(steeringTorque=1.3, steeringAngleDeg=4.0, vEgo=20.0), engaged=True,
+                   blinker_turn=False)
+    out = h.apply(0.0, SimpleNamespace(steeringTorque=1.3, steeringAngleDeg=4.0, vEgo=20.0),
+                  engaged=True, lat_active=True, lat_authority=1.0, lat_handoff_paused=False, blinker=False)
+  assert h.blend.active and out > 0.1
+  assert h.suppress_release()  # Release stays suppressed outside a driver turn, as before
