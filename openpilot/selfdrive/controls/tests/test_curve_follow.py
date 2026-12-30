@@ -339,9 +339,13 @@ def test_active_roundabout_funnel_fades_the_term_out():
 def test_low_speed_rules():
   bend_near = [(14.0, 40.0, 1.0 / 15.0)]
   bend_far = [(40.0, 40.0, 1.0 / 15.0)]
-  # Below 5 m/s: exactly FREE.
+  # Below 5 m/s the curve ceiling itself stays FREE. A blinkered launch into a
+  # tight turn is held by the launch ceiling instead: limited accel, no braking.
   cf = CurveFollow()
-  assert all(_step(cf, 4.0, 0.0, bend_near, blinker=True) == FREE_A_MS2 for _ in range(20))
+  out = [_step(cf, 4.0, 0.0, bend_near, blinker=True) for _ in range(20)]
+  assert all(0.0 <= a < FREE_A_MS2 for a in out)
+  cf = CurveFollow()
+  assert all(_step(cf, 4.0, 0.0, bend_near) == FREE_A_MS2 for _ in range(20))
   # 6 m/s, no blinker: no anticipation at an intersection.
   cf = CurveFollow()
   assert all(_step(cf, 6.0, 0.0, bend_near) == FREE_A_MS2 for _ in range(20))
