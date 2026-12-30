@@ -40,7 +40,7 @@ def _run_lifecycle(phase, params):
     bodies = [n.body for n in ast.walk(functions["manager_thread"]) if isinstance(n, ast.If) and ast.unparse(n.test) == "not started and started_prev"]
     assert len(bodies) == 1
 
-  statements = []
+  statements: list[ast.stmt] = []
   for body in bodies:
     for stmt in body:
       if isinstance(stmt, ast.ImportFrom) and stmt.module == "openpilot.selfdrive.ev.map_backup.worker":
