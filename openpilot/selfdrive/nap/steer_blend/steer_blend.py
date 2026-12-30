@@ -15,7 +15,7 @@ Speed gradient & dynamic entry (derived from 9-drive, 1.0M-sample 100 Hz analysi
   lag_behind = max(0, -(theta - cmd_ref) * sign(des_rate_f)) when |des_rate_f| >= 5
   tau_dyn    = min(1.10, 0.045 * lag_behind + 0.014 * |des_rate_f|)
   tau_on(v)  = 0.55 + (0.25 + tau_dyn) * shape(v)  (70 ms hold + 0.015 Nm*s impulse)
-  Straight/steady low-speed entry stays light (0.60 -> 0.80 Nm); the floor rises
+  Straight/steady low-speed entry stays light (0.55 -> 0.80 Nm); the floor rises
   dynamically only during openpilot's own fast low-speed turn-ins to ride over
   EPAS lag and torsion-bar ringing. Re-entry from return requires the same 70 ms
   persistence buffer. The speed gradient also schedules the hold deadband
@@ -29,13 +29,12 @@ Hands-off exit & return:
   rack lag.
 
 Escape into Release:
-  - Non-blinker: sustained deliberate push (>= 1.50 -> 2.00 Nm for 0.15 s) past
+  - Outside driver blinker turns: sustained deliberate push (>= 1.50 -> 2.00 Nm for 0.15 s) past
     the speed-scheduled offset cap (blend offset >= 80% of cap, wheel past cap)
     hands off to Release until authority bleeds back to 1.0.
-  - Low-speed latched driver blinker turn (blinker_lat_hold.turn_active, < 25 mph):
-    sustained deliberate push (>= 1.50 -> 2.00 Nm for 0.15 s) with >= 6 deg
-    off-path error in the push direction and wheel not being pulled by the rack
-    hands off to Release, keeping the #473 guards against fast turn-in spikes.
+  - Latched driver blinker turn (blinker_lat_hold.turn_active, at any speed):
+    Release (lat_handoff) owns driver pushes and frees the wheel on its normal
+    Release entry. Lane-change blinkers keep Blend.
 
 Applied in controlsd on actuators.steeringAngleDeg, upstream of the Pre-AP
 carcontroller (ring cap / apply_steer_angle_limits_vm), so EPAS angle-rate
@@ -85,13 +84,10 @@ OFFSET_MAX_HIGHWAY_DEG = 15.0
 OFFSET_MAX_LOW_DEG = 50.0
 ESCAPE_DELTA_FRAC = 0.80  # 12 deg at highway (matches #473)
 
-# Past-cap / low-speed blinker-turn escape guards (#473)
+# Past-cap escape guards (#473)
 ESCAPE_TAU_HIGHWAY_NM = 1.50
 ESCAPE_TAU_LOW_NM = 2.00
 ESCAPE_HOLD_S = 0.15
-BLINKER_ESCAPE_MAX_V_MPH = 25.0
-BLINKER_ESCAPE_MIN_ERR_DEG = 6.0
-BLINKER_ESCAPE_RACK_PULL_RATE_S = -10.0
 
 # Hands-off exit & gentle return from any offset
 RETURN_NEAR_FRAC = 0.25
@@ -457,7 +453,7 @@ class SteerBlendHook:
   def suppress_release(self) -> bool:
     """True when Blend is selected: controlsd keeps lat_yield from yielding.
 
-    False while an escape (past-cap or low-speed blinker turn) is running, so
+    False while an escape (past-cap or driver blinker turn) is running, so
     lat_handoff (Release) owns the yield and the smooth bleed-in.
     """
     self._read_params()
@@ -465,14 +461,24 @@ class SteerBlendHook:
 
   def check_escape(self, CS, *, engaged: bool, dt: float | None = None,
                    blinker_turn: bool = False) -> None:
-    """Start of the controlsd cycle: trip escape once a deliberate driver push
-    past the cap (or during a low-speed latched driver blinker turn) is
-    sustained for ESCAPE_HOLD_S."""
+    """Start of the controlsd cycle: trip the escape once a deliberate driver
+    push past the cap has been sustained for ESCAPE_HOLD_S.
+
+    blinker_turn: the latched driver-turn blinker (BlinkerLateralHold.turn_active,
+    not ALC). While it is set, Release (lat_handoff) owns driver pushes instead
+    of Blend, without forcing a yield: the wheel is only freed if the driver
+    pushes hard enough for the normal Release entry."""
     self._read_params()
     step_dt = self.blend.dt if dt is None else float(dt)
+    if self.blend_selected and engaged and bool(blinker_turn):
+      self.escape = True
+      self._escape_hold_s = 0.0
+      self.blend.reset()
+      self._theta_op_prev = None
+      return
     if (self.blend_selected and engaged and not self.escape
         and self._theta_op_prev is not None
-        and self._should_escape(self._theta_op_prev, CS, blinker_turn=blinker_turn)):
+        and self._should_escape(self._theta_op_prev, CS)):
       self._escape_hold_s += step_dt
       if self._escape_hold_s >= ESCAPE_HOLD_S - 1e-9:
         self.escape = True
@@ -489,17 +495,21 @@ class SteerBlendHook:
     self._escape_enter = False
     return e and self.blend_selected
 
-  def note_handoff(self, *, engaged: bool, yielded: bool, authority: float) -> None:
+  def note_handoff(self, *, engaged: bool, yielded: bool, authority: float,
+                   blinker_turn: bool = False) -> None:
     """End the escape once lat_handoff is back at full authority."""
     if not self.escape:
       return
     if not self.blend_selected or not engaged:
       self.escape = False
       return
+    if bool(blinker_turn):
+      # Driver-turn blinker still latched: Release keeps owning the wheel.
+      return
     if not yielded and float(authority) >= 1.0 - 1e-6:
       self.escape = False
 
-  def _should_escape(self, theta_op: float, CS, *, blinker_turn: bool = False) -> bool:
+  def _should_escape(self, theta_op: float, CS) -> bool:
     b = self.blend
     if b.mode != "blend" or b.push_sign == 0.0:
       return False
@@ -514,15 +524,6 @@ class SteerBlendHook:
     if not math.isfinite(theta):
       return False
     err = theta - theta_op
-    if blinker_turn:
-      # Guarded low-speed driver blinker-turn escape: require < 25 mph, >= 6 deg
-      # off-path in push direction, and wheel not being pulled by OP's rack.
-      v_mph = max(0.0, v) / MPH_TO_MS
-      return (
-        v_mph < BLINKER_ESCAPE_MAX_V_MPH
-        and err * b.push_sign >= BLINKER_ESCAPE_MIN_ERR_DEG
-        and b.rate_f * b.push_sign >= BLINKER_ESCAPE_RACK_PULL_RATE_S
-      )
     cap = speed_sched(OFFSET_MAX_HIGHWAY_DEG, OFFSET_MAX_LOW_DEG, v)
     if b.delta * b.push_sign < ESCAPE_DELTA_FRAC * cap - 1e-6:
       return False
@@ -530,7 +531,8 @@ class SteerBlendHook:
 
   def apply(self, theta_op: float, CS, *, engaged: bool, lat_active: bool,
             lat_authority: float, lat_handoff_paused: bool, rest_bias: float = 0.0,
-            angle_control: bool = True, dt: float | None = None) -> float:
+            angle_control: bool = True, dt: float | None = None,
+            blinker: bool = False) -> float:
     if not self.blend_selected or not angle_control:
       if self.blend.active:
         self.blend.reset()
@@ -541,7 +543,7 @@ class SteerBlendHook:
       self._theta_op_prev = None
       return float(theta_op)
     allowed = (bool(engaged) and bool(lat_active) and float(lat_authority) >= 1.0 - 1e-6
-               and not bool(lat_handoff_paused))
+               and not bool(lat_handoff_paused) and not bool(blinker))
     try:
       v_ego = float(getattr(CS, "vEgo", DEFAULT_V_EGO))
     except (TypeError, ValueError):
