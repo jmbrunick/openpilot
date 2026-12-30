@@ -103,7 +103,7 @@ def main():
   last_path = db.path
 
   overrides = SpeedOverrides()
-  # Oct 26: posted segments under 100 yd with a > 15 mph jump are written out (short_segment.py).
+  # Dec 30: speed zones under 100 yd are written out, whatever the jump (short_segment.py).
   short_hold = ShortSegmentHold()
   fresh_yes = FreshYes()   # Nov 1: a Yes is published once past its sign, never written out
   odo_m, odo_t = 0.0, None
