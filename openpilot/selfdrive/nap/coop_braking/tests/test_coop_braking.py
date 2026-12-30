@@ -189,17 +189,18 @@ def test_hold_at_stop_over_20s_does_not_cancel():
   assert s.eng.enableLongControl
 
 
-def test_stopped_with_blinker_drops_set_speed_to_5mph():
+def test_stopped_with_blinker_keeps_set_speed():
+  # The old 5 mph blinker launch cap is gone: set speed stays as the driver set it.
   s = Sim(set_mph=35.0, v_mph=15.0)
   set_lead(v_lead=0.0, v_rel=0.0, d_rel=4.0, model_prob=0.95)
   s.step(200, brake=True, v_mph=0.0)
   s.step(10, brake=True, left=True)
-  assert s.set_mph() == pytest.approx(5.0)
+  assert s.set_mph() == pytest.approx(35.0)
   s.step(1, brake=False)
   set_lead(v_lead=1.0, v_rel=1.0, d_rel=4.6, model_prob=0.95)
   s.step(25, brake=False)
   assert s.eng.enableLongControl
-  assert s.set_mph() == pytest.approx(5.0)
+  assert s.set_mph() == pytest.approx(35.0)
 
 
 def test_stalk_pull_while_paused_ends_pause():

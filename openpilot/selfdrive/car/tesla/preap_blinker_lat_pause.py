@@ -83,6 +83,11 @@ PEDAL_DI_PRESSED_STOCK = 2.0
 # Tesla lift regen.
 ONE_PEDAL_GAS_FIRM_DI = 4.0
 ONE_PEDAL_GAS_CONFIRM_FRAMES = 5
+# Engage / SET while the foot is on the gas: the grace ends only once the
+# pedal has read off for this many control frames, so a one-frame interceptor
+# dip in the middle of the same press does not turn the rest of that press
+# into a from-rest takeover.
+ARMED_WITH_GAS_OFF_FRAMES = 5
 _GAS_BLIP_SAME_CYCLE_S = 0.005
 
 
@@ -218,13 +223,70 @@ def _filtered_one_pedal_gas_kick(self, gas_pressed, one_pedal_long, interceptor_
       self, above=above, firm=firm, now=_gas_blip_now(self))
   else:
     confirmed = False
+    # Not a from-rest takeover candidate: do not carry a half-counted blip
+    # (or a firm sample) into a later from-rest window.
+    self._gas_blip_frames = 0
+    self._gas_blip_confirmed = False
+    self._gas_blip_peak = None
+  armed_before = bool(getattr(self, "_one_pedal_armed_with_gas", False))
   if firm or confirmed or not debounce or not above:
     paused = _ORIG_KICK(self, gas_pressed, one_pedal_long, interceptor_di)
+    _hold_armed_with_gas_through_dip(self, armed_before, gas_pressed, interceptor_di)
     if paused and not was_latched:
       _log_one_pedal_pedal(self, "pause", int(getattr(self, "_gas_blip_frames", 0) or 0))
       self._gas_blip_peak = None
     return paused
-  return _ORIG_KICK(self, False, one_pedal_long, 0.0)
+  paused = _ORIG_KICK(self, False, one_pedal_long, 0.0)
+  _hold_armed_with_gas_through_dip(self, armed_before, gas_pressed, interceptor_di)
+  return paused
+
+
+def _pedal_reads_off(gas_pressed, interceptor_di) -> bool:
+  if bool(gas_pressed):
+    return False
+  if interceptor_di is None:
+    return True
+  try:
+    return float(interceptor_di) <= ONE_PEDAL_GAS_DI_PRESSED
+  except (TypeError, ValueError):
+    return True
+
+
+def _armed_off_step(engagement, off: bool) -> bool:
+  # Count consecutive off frames; True once the pedal has been off long enough.
+  # The kick and the overlay kick both run in one 100 Hz cycle: count it once.
+  now = _gas_blip_now(engagement)
+  last = float(getattr(engagement, "_nap_armed_off_mono", 0.0) or 0.0)
+  same = last > 0.0 and 0.0 <= (now - last) < _GAS_BLIP_SAME_CYCLE_S
+  n = int(getattr(engagement, "_nap_armed_off_frames", 0) or 0)
+  if not off:
+    n = 0
+  elif not same:
+    n += 1
+  if not same:
+    engagement._nap_armed_off_mono = now
+  engagement._nap_armed_off_frames = n
+  return n >= ARMED_WITH_GAS_OFF_FRAMES
+
+
+def _hold_armed_with_gas_through_dip(engagement, armed_before: bool, gas_pressed, interceptor_di) -> None:
+  # Undo a one-pedal grace end caused by a momentary pedal-off reading.
+  if not armed_before:
+    engagement._nap_armed_off_frames = 0
+    return
+  if bool(getattr(engagement, "_one_pedal_armed_with_gas", False)):
+    if not _pedal_reads_off(gas_pressed, interceptor_di):
+      engagement._nap_armed_off_frames = 0
+    return
+  if not bool(getattr(engagement, "enableLongControl", False)):
+    engagement._nap_armed_off_frames = 0
+    return
+  if _armed_off_step(engagement, _pedal_reads_off(gas_pressed, interceptor_di)):
+    engagement._nap_armed_off_frames = 0
+    return
+  # Off for less than the confirm window: keep the grace, undo "at rest".
+  engagement._one_pedal_armed_with_gas = True
+  engagement._one_pedal_had_long_at_rest = False
 
 
 def _peek_pedal_raw(can_parsers) -> dict:
@@ -273,7 +335,11 @@ def maybe_one_pedal_overlay_kick(engagement, interceptor_di) -> bool:
   armed = bool(getattr(engagement, "_one_pedal_armed_with_gas", False))
   if armed:
     if one_pedal_gas_for_pause(interceptor_di):
+      engagement._nap_armed_off_frames = 0
       return False
+    if not _armed_off_step(engagement, True):
+      return False  # momentary dip: keep the grace until the pedal is really off
+    engagement._nap_armed_off_frames = 0
     engagement._one_pedal_armed_with_gas = False
     if bool(getattr(engagement, "enableLongControl", False)):
       engagement._one_pedal_had_long_at_rest = True

@@ -80,4 +80,5 @@ def test_stop_sign_hold_ends_on_set():
   assert s.coop.sign_hold
   s.step(1, brake=False, button=CruiseButtons.MAIN)
   s.step(3, brake=False)
-  assert not s.coop.sign_hold
+  # Swallowed standstill SET keeps the stop-sign hold armed for the lead pull-away.
+  assert s.coop.sign_hold and not s.eng.enableLongControl

@@ -120,7 +120,9 @@ def test_gas_press_during_lead_hold_or_settle_cancels_auto_resume():
   assert not s2.eng.enableLongControl
 
 
-def test_lead_hold_stalk_set_lets_driver_go():
+def test_lead_hold_standstill_stalk_set_keeps_hold_until_lead_pulls_away():
+  # A standstill SET with the foot off is swallowed into wait-for-gas. It must
+  # not disarm the lead hold: the car still follows when the lead pulls away.
   s = Sim(set_mph=35.0, v_mph=10.0)
   set_lead(v_lead=0.0, v_rel=0.0, d_rel=4.0, model_prob=0.95)
   s.step(20, brake=True, v_mph=0.0)
@@ -128,7 +130,12 @@ def test_lead_hold_stalk_set_lets_driver_go():
   assert s.coop.lead_hold
   s.step(1, brake=False, button=CruiseButtons.MAIN)
   s.step(5, brake=False)
-  assert not s.coop.lead_hold
+  assert s.coop.lead_hold and not s.eng.enableLongControl
+  assert s.eng._nap_resume_wait_gas
+  set_lead(v_lead=1.0, v_rel=1.0, d_rel=4.6, model_prob=0.95)
+  s.step(25, brake=False)
+  assert s.eng.enableLongControl and not s.coop.lead_hold
+  assert s.set_mph() == pytest.approx(35.0)
 
 
 def test_lead_hold_brake_again_returns_to_coop_pause():

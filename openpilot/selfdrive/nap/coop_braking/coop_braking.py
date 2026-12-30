@@ -47,7 +47,6 @@ MOVING_TIMEOUT_MS = 20000  # brake held this long while moving: a real override
 MOVING_SPEED = 2.0  # m/s
 LAUNCH_MAX_SPEED = 0.3  # m/s
 LAUNCH_DEFAULT_MPH = 25
-TURN_LAUNCH_MPH = 5
 EXIT_WHEEL_DEG = 45.0
 DT_CTRL_S = 0.01
 
@@ -71,7 +70,6 @@ class CoopBrake:
     self.paused = False
     self.moving_ms = 0.0
     self.pause_wheel_deg = 0.0
-    self.turn_capped = False
     self.prev_time_ms = 0.0
     self.prev_brake = False
     self.last_set_kph = 0.0
@@ -105,7 +103,6 @@ class CoopBrake:
     self.launch = launch
     self.moving_ms = 0.0
     self.pause_wheel_deg = abs(float(steering_angle or 0.0))
-    self.turn_capped = False
     self.lead_hold = False
     self.red_hold = False
     self.sign_hold = False
@@ -290,23 +287,14 @@ class CoopBrake:
   def stall_pull_in(self) -> bool:
     return self.stop_peak_deg >= PARK_STEER_DEG
 
-  def held(self, now_ms: float, v_ego: float, a_ego: float, turn_signal: bool) -> str | None:
-    """Brake still held during a pause. Returns 'turn_cap', 'cancel' or None."""
-    result = None
-    if turn_signal and v_ego < MOVING_SPEED and not self.turn_capped:
-      self.turn_capped = True
-      result = "turn_cap"
+  def held(self, now_ms: float, v_ego: float, a_ego: float) -> str | None:
+    """Brake still held during a pause. Returns 'cancel' or None."""
     if v_ego > MOVING_SPEED:
       self.moving_ms += max(0.0, now_ms - self.prev_time_ms)
     if a_ego < PANIC_ACCEL or self.moving_ms > MOVING_TIMEOUT_MS:
       self.end_pause()
       return "cancel"
-    return result
-
-
-def turn_launch_kph(speed_units: str) -> float:
-  uom = CV.MPH_TO_KPH if speed_units == "MPH" else 1.0
-  return round(TURN_LAUNCH_MPH * CV.MPH_TO_KPH / uom) * uom
+    return None
 
 
 def launch_default_kph(speed_units: str) -> float:
@@ -604,15 +592,20 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
   enabled = coop_braking_enabled() and use_pedal
   fr_release = _flashing_red_track(coop, v_ego, brake)  # EVFlashingRed: below 1 mph, then brake released
 
-  turn_signal = bool(getattr(self, "_nap_left_blinker", False)) != bool(getattr(self, "_nap_right_blinker", False))
   angle = float(getattr(self, "_nap_meas_angle_deg", 0.0) or 0.0)
   gas = bool(getattr(self, "_nap_gas_pressed", False))
   was_long = bool(self.enableLongControl)
   was_paused = coop.paused
   brake_rising = brake and not coop.prev_brake
   set_edge = cruise_buttons == CruiseButtons.MAIN and prev_cruise_buttons != CruiseButtons.MAIN
-
   result = _ORIG_PROCESS(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
+
+  # A standstill SET with the foot off is swallowed by the engagement overlay:
+  # long stays off and the stop waits for a gas tap. That pull must not throw
+  # away an armed lead / red / stop-sign hold, so the car still follows the
+  # lead when it pulls away (a gas tap still wakes it through wait-for-gas).
+  swallowed_stop_set = (set_edge and bool(getattr(self, "_nap_resume_wait_gas", False))
+                        and not self.enableLongControl)
 
   if not enabled:
     coop.cancel_auto_resume()
@@ -653,9 +646,7 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
     elif brake:
       _adjust_set_speed(self, cruise_buttons, prev_cruise_buttons, v_ego, speed_units)
       a_ego = float(getattr(self, "_nap_coop_a_ego", 0.0) or 0.0)
-      outcome = coop.held(now_ms, v_ego, a_ego, turn_signal)
-      if outcome == "turn_cap":
-        _set_speed(self, turn_launch_kph(speed_units))
+      coop.held(now_ms, v_ego, a_ego)
       if not self.enableJustCC or not self.cruiseEnabled:
         coop.end_pause()
     else:
@@ -677,11 +668,6 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
         coop.park_hold = True
       elif (v_ego <= RESUME_MAX_SPEED and not sharp_turn and coop.lead_confirmed
             and _can_resume_long(self, pedal_long_allowed, set_kph)):
-        if turn_signal and from_stop and not coop.turn_capped:
-          coop.turn_capped = True
-          set_kph = turn_launch_kph(speed_units)
-          _set_speed(self, set_kph)
-
         sign_hold = from_stop and stop_sign_ahead()
         # A flashing red is a stop sign, never a solid-red hold.
         red_hold = from_stop and not sign_hold and red_light_ahead() and not _flashing_red_now()
@@ -713,7 +699,7 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
       coop.park_hold = False
 
   elif coop.sign_hold:
-    if set_edge or self.enableLongControl or not self.enableJustCC:
+    if (set_edge and not swallowed_stop_set) or self.enableLongControl or not self.enableJustCC:
       coop.sign_hold = False
     elif brake:
       coop.sign_hold = False
@@ -731,7 +717,7 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
         _resume_long(self)
 
   elif coop.red_hold:
-    if set_edge or self.enableLongControl or not self.enableJustCC:
+    if (set_edge and not swallowed_stop_set) or self.enableLongControl or not self.enableJustCC:
       coop.red_hold = False
     elif brake:
       coop.red_hold = False
@@ -755,7 +741,7 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
         _set_speed(self, set_kph)
 
   elif coop.lead_hold:
-    if set_edge or self.enableLongControl or not self.enableJustCC:
+    if (set_edge and not swallowed_stop_set) or self.enableLongControl or not self.enableJustCC:
       coop.lead_hold = False
     elif brake:
       coop.lead_hold = False

@@ -84,7 +84,8 @@ def test_red_hold_set_pull_lets_driver_go():
   s.step(1, brake=False)
   s.step(1, brake=False, button=CruiseButtons.MAIN)
   s.step(3, brake=False)
-  assert not s.coop.red_hold
+  # Swallowed standstill SET keeps the red hold armed for the lead pull-away.
+  assert s.coop.red_hold and not s.eng.enableLongControl
 
 
 def test_red_hold_gas_press_cancels_auto_resume():
