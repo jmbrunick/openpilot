@@ -383,11 +383,23 @@ class SteerBlendHook:
     self._read_params()
     return self.blend_selected and not self.escape
 
-  def check_escape(self, CS, *, engaged: bool, dt: float | None = None) -> None:
+  def check_escape(self, CS, *, engaged: bool, dt: float | None = None,
+                   blinker_turn: bool = False) -> None:
     """Start of the controlsd cycle: trip the escape once a deliberate driver
-    push past the cap has been sustained for ESCAPE_HOLD_S."""
+    push past the cap has been sustained for ESCAPE_HOLD_S.
+
+    blinker_turn: the latched driver-turn blinker (BlinkerLateralHold.turn_active,
+    not ALC). While it is set, Release (lat_handoff) owns driver pushes instead
+    of Blend, without forcing a yield: the wheel is only freed if the driver
+    pushes hard enough for the normal Release entry."""
     self._read_params()
     step_dt = self.blend.dt if dt is None else float(dt)
+    if self.blend_selected and engaged and bool(blinker_turn):
+      self.escape = True
+      self._escape_hold_s = 0.0
+      self.blend.reset()
+      self._theta_op_prev = None
+      return
     if (self.blend_selected and engaged and not self.escape
         and self._theta_op_prev is not None and self._past_cap(self._theta_op_prev, CS)):
       self._escape_hold_s += step_dt
@@ -406,12 +418,16 @@ class SteerBlendHook:
     self._escape_enter = False
     return e and self.blend_selected
 
-  def note_handoff(self, *, engaged: bool, yielded: bool, authority: float) -> None:
+  def note_handoff(self, *, engaged: bool, yielded: bool, authority: float,
+                   blinker_turn: bool = False) -> None:
     """End the escape once lat_handoff is back at full authority."""
     if not self.escape:
       return
     if not self.blend_selected or not engaged:
       self.escape = False
+      return
+    if bool(blinker_turn):
+      # Driver-turn blinker still latched: Release keeps owning the wheel.
       return
     if not yielded and float(authority) >= 1.0 - 1e-6:
       self.escape = False
