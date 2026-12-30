@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import time
+from typing import Any
 
 import numpy as np
 import pytest
@@ -230,8 +231,9 @@ def test_gentle_launch_accel_cap_ramps_and_expires():
 # --- 4. First-in-line coop_braking integration -------------------------------
 def _stopped_first_in_line(set_mph=35.0, left=False, right=False):
   s = Sim(set_mph=set_mph, v_mph=15.0)
-  setattr(s.eng, "_nap_left_blinker", left)
-  setattr(s.eng, "_nap_right_blinker", right)
+  eng: Any = s.eng
+  eng._nap_left_blinker = left
+  eng._nap_right_blinker = right
   s.step(200, brake=True, v_mph=0.0)
   assert s.coop.paused
   return s
@@ -333,7 +335,8 @@ def test_swallowed_standstill_stalk_pull_keeps_lane_green_hold():
   s.step(1, brake=False)
   assert s.coop.lane_green_hold.active
   # Simulate PR #515 swallowed standstill SET: wait-for-gas stays on, long stays off.
-  setattr(s.eng, "_nap_resume_wait_gas", True)
+  eng: Any = s.eng
+  eng._nap_resume_wait_gas = True
   s.step(1, brake=False, button=CruiseButtons.MAIN)
   # If enableLongControl stayed False with _nap_resume_wait_gas, hold survives;
   # otherwise normal SET engages long directly.
