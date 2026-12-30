@@ -15,8 +15,9 @@ Causality. A segment's length is only known ahead of time from map geometry:
   * geometric sources (sign sections, learned sections, OSM -- anything the lookahead
     profile can see): at the change point the profile gives the distance to the next
     change, so a short zone is recognized the moment it starts and held through, rises
-    and drops alike, for any jump (geometry-backed, both ends known). If the road ahead
-    ends within 100 yd and no change is seen, the zone ends with the road;
+    and drops alike, for any jump (geometry-backed, both ends known). A zone is short
+    only when its end is known: if the profile ends before any change is seen, the
+    zone is not treated as short;
   * live Tesla (no lookahead): unchanged for jumps over 15 mph. A rise of more than 15 mph
     is held until it has lasted SHORT_SEG_M of travel (delaying a rise is safe). A DROP is
     applied at once -- never delayed on a guess -- and if the previous limit comes back
@@ -38,7 +39,8 @@ SHORT_JUMP_MS = SHORT_JUMP_MPH * so.MPH_TO_MS + 0.05
 EPS_MS = 0.3
 PROFILE_MAX_M = 400.0
 NEXT_MATCH_M = 40.0            # nxt (lead-adjusted) vs profile change distance
-PROFILE_STEP_M = 1.0           # finer than NEXT_STEP_M so a sliver of a few meters is seen
+PROFILE_STEP_M = 5.0           # same step as the lookahead (NEXT_STEP_M)
+BOUNDARY_EPS_M = 0.05          # sample just past a saved-section edge so a sliver of a few meters is seen
 GEOMETRIC = (None, "sign", "tesla_learned", "osm", "osm_default", "osm_fallback")
 YES_FRESH_S = 30.0             # a driver Yes is never written out for this long (Nov 1 2026)
 YES_PASSED_M = -5.0            # car at / past the Yes sign point along the heading (GNSS slack)
@@ -91,6 +93,52 @@ class FreshYes:
     return self.ms
 
 
+def _entries_by_way(entries) -> dict[int, list]:
+  """way_id -> the entries whose chain touches that way, in the original order.
+  chain_at only looks at chain spans on the queried way, so this gives the same answer
+  as scanning every entry."""
+  by_way: dict[int, list] = {}
+  for e in entries:
+    seen = set()
+    for sp in e.get("chain") or ():
+      wid = int(sp[0])
+      if wid not in seen:
+        seen.add(wid)
+        by_way.setdefault(wid, []).append(e)
+  return by_way
+
+
+def _travel_bearing(coords, s: float, d: int) -> float | None:
+  """Bearing of travel at s along the way, moving in direction d (+1 toward the last node)."""
+  if not coords or len(coords) < 2:
+    return None
+  acc = 0.0
+  for i in range(len(coords) - 1):
+    seg = math.hypot(*so._xy(coords[i + 1][0], coords[i + 1][1], coords[i][0], coords[i][1]))
+    if s <= acc + seg or i == len(coords) - 2:
+      h = so._bearing(coords[i], coords[i + 1])
+      return h if d > 0 else (h + 180.0) % 360.0
+    acc += seg
+  return None
+
+
+def _piece_samples(s_from: float, s_to: float, d: int, way_entries, way_id: int) -> list[float]:
+  """Positions along a piece: every PROFILE_STEP_M, plus both sides of each saved-section edge."""
+  lo, hi = min(s_from, s_to), max(s_from, s_to)
+  n = int((hi - lo) // PROFILE_STEP_M)
+  pts = {s_from + d * k * PROFILE_STEP_M for k in range(n + 1)}
+  pts.add(s_to)
+  for e in way_entries:
+    for sp in e.get("chain") or ():
+      if int(sp[0]) != int(way_id):
+        continue
+      for edge in (float(sp[1]), float(sp[2])):
+        for x in (edge - BOUNDARY_EPS_M, edge + BOUNDARY_EPS_M):
+          if lo <= x <= hi:
+            pts.add(x)
+  return sorted(pts, reverse=(d < 0))
+
+
 def limit_profile(entries, db, way_id: int, coords, lat: float, lon: float, bearing: float | None,
                   learned=None, max_m: float = PROFILE_MAX_M) -> tuple[list[tuple[float, float]], float]:
   """([(start_m, ms), ...] change points from here, first at 0), walked meters. Same priority as the
@@ -102,24 +150,30 @@ def limit_profile(entries, db, way_id: int, coords, lat: float, lon: float, bear
     pieces = so.route_ahead(db, int(way_id), coords, lat, lon, float(bearing), max_m=max_m, chain_ways=chain_ways)
   except Exception:
     return [], 0.0
-  has_chain = bool(chain_ways)
+  by_way = _entries_by_way(entries) if chain_ways else {}
   out: list[tuple[float, float]] = []
   walked = 0.0
-  for w, s_from, s_to, d, dist0 in pieces:
+  for i, (w, s_from, s_to, d, dist0) in enumerate(pieces):
     osm_ms = float(w.get("maxspeed_ms") or 0.0)
-    n = int(abs(s_to - s_from) // PROFILE_STEP_M)
-    for k in range(n + 1):
-      s = s_from + d * k * PROFILE_STEP_M
-      e = so.chain_at(entries, int(w["way_id"]), s, bearing=bearing) if has_chain else None
+    wid = int(w["way_id"])
+    way_entries = by_way.get(wid, [])
+    for s in _piece_samples(s_from, s_to, d, way_entries, wid):
+      # On the piece under the car use the car's bearing; further ahead use that piece's
+      # own direction of travel, which can differ after a curve.
+      brg = bearing
+      if i > 0:
+        tb = _travel_bearing(w.get("coords"), s, d)
+        brg = bearing if tb is None else tb
+      e = so.chain_at(way_entries, wid, s, bearing=brg) if way_entries else None
       if e is not None:
         ms = speed_units.record_ms(e)
       else:
-        lm = learned(int(w["way_id"]), s) if learned is not None else None
+        lm = learned(wid, s) if learned is not None else None
         ms = float(lm) if lm is not None else osm_ms
-      dist = dist0 + k * PROFILE_STEP_M
+      dist = dist0 + abs(s - s_from)
       if ms <= 0.0:
         return out, walked    # unknown limit ahead: stop the profile
-      walked = dist
+      walked = max(walked, dist)
       if not out or abs(ms - out[-1][1]) > EPS_MS:
         out.append((dist, ms))
   return out, walked
@@ -149,11 +203,14 @@ def _next_real(prof, walked: float, i0: int = 1) -> tuple[float, float] | None:
 
 
 def _filtered_changes(held_ms: float, prof, walked: float) -> list[tuple[float, float]]:
-  """Change points after zones shorter than 100 yd are written out, whatever the jump."""
-  nxt = _next_real(prof, walked, 1)
-  if nxt is None or abs(nxt[1] - float(held_ms)) <= EPS_MS:
-    return []
-  return [nxt]
+  """The first real zone ahead that differs from the held limit, after zones shorter than
+  100 yd are written out. Real zones equal to the held limit (held, sliver, held, then a
+  different real zone) are scanned past, so a later lower zone is still published."""
+  for start, ms, end in _segments(prof, walked)[1:]:
+    if _is_short(start, end) or abs(ms - float(held_ms)) <= EPS_MS:
+      continue
+    return [(start, ms)]
+  return []
 
 
 def filter_next(held_ms: float, nxt, prof, walked: float):
@@ -176,15 +233,16 @@ def filter_next(held_ms: float, nxt, prof, walked: float):
 
 
 def _zone_ahead(prof, raw: float):
-  """(short, next_real_ms) for the zone at the car when the profile agrees with raw."""
+  """(short, next_real_ms) for the zone at the car, when the profile agrees with raw.
+
+  short is True only when the zone's end is known (the profile shows the next change)
+  and that end is less than 100 yd ahead. When the profile ends before any change,
+  the end is unknown and the zone is not short. next_real_ms is the first zone from
+  the next change on that is not shorter than 100 yd, or None."""
   if not prof or abs(prof[0][1] - raw) > EPS_MS:
     return None
   end = prof[1][0] if len(prof) > 1 else None
-  short = _is_short(0.0, end) if end is None else (end < SHORT_SEG_M)
-  # length of the current zone is the distance to the next change
-  if end is None:
-    return False, None
-  short = end < SHORT_SEG_M
+  short = _is_short(0.0, end)
   nr = _next_real(prof, 0.0, 1)
   return short, (nr[1] if nr is not None else None)
 
@@ -240,20 +298,14 @@ class ShortSegmentHold:
       run = odo_m - self.odo_change
       # remaining length: distance to next profile change, plus distance already driven in this raw value
       end = prof[1][0] if prof and len(prof) > 1 else None
-      if end is not None and run + end < SHORT_SEG_M:
-        short = True
-      elif end is None:
-        # No change ahead. If the walked road itself ends within 100 yd, this zone ends there.
-        # walked == 0 with only the current point means the road ahead was not visible, which
-        # happens at the end of a road during a turn (Dec 30 15:57, ~28 m of 45).
-        short = (run + max(walked, 0.0)) < SHORT_SEG_M and walked < SHORT_SEG_M
-      else:
-        short = (run + end) < SHORT_SEG_M
+      # Short only when the end is known (a change is seen ahead). A profile that stops
+      # before any change leaves the end unknown, so the zone is not treated as short.
+      short = end is not None and (run + end) < SHORT_SEG_M
       if short:
         if self.pub is None:
-          # Start or road change: do not carry another road's limit; use the next real zone
-          # on this road when the short zone is followed by one.
-          if next_real is not None:
+          # Start or road change: do not carry another road's limit. Take the next real zone
+          # on this road early only when it is lower (early slowdown); otherwise use raw.
+          if next_real is not None and next_real < raw - EPS_MS:
             self.held = True
             self.pub = next_real
             return next_real

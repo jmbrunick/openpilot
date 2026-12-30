@@ -217,10 +217,53 @@ def test_road_change_reset_on_a_short_zone_takes_the_next_real_zone(tmp_path):
     lat, lon = pt(x)
     prof, walked = limit_profile([], db, w["way_id"], w["coords"], lat, lon, EB)
     raw = prof[0][1]
-    if abs(x - 500.0) < 0.1:
-      h.reset()   # road-change reset: the previous road's 70 is not carried over
+    if abs(x - 505.0) < 0.1:
+      h.reset()   # road-change reset on the new road: the previous road's 70 is not carried over
     out.append((x, mph(h.update(raw, "sign", x, prof, walked))))
     x += 5.0
-  assert min(out, key=lambda r: abs(r[0] - 520))[1] == 65
+  # The next real zone (65) is higher than the short 45, so the raw 45 is kept until the 65 starts.
+  assert min(out, key=lambda r: abs(r[0] - 520))[1] == 45
   assert min(out, key=lambda r: abs(r[0] - 600))[1] == 65
 
+
+
+def test_lookahead_scans_past_a_real_zone_equal_to_the_held_limit():
+  # held 55, short 60 sliver, real 55 again, then the real 40
+  m_ = MPH_TO_MS
+  prof = [(0.0, 55 * m_), (200.0, 60 * m_), (230.0, 55 * m_), (380.0, 40 * m_)]
+  ms, dist = filter_next(55 * m_, (60 * m_, 190.0), prof, 400.0)
+  assert mph(ms) == 40 and abs(dist - 370.0) <= 1.0
+
+
+def test_lookahead_scans_past_the_held_limit_while_inside_the_sliver():
+  # inside the short 60 (held 55), 55 comes back, then the real 40
+  m_ = MPH_TO_MS
+  prof = [(0.0, 60 * m_), (15.0, 55 * m_), (165.0, 40 * m_)]
+  ms, dist = filter_next(55 * m_, (55 * m_, 10.0), prof, 400.0)
+  assert mph(ms) == 40 and abs(dist - 160.0) <= 1.0
+
+
+def test_truncated_profile_is_not_a_short_zone():
+  # 40 held, raw changes to 45, but the road ahead is not visible (no change seen, short walk)
+  m_ = MPH_TO_MS
+  h = ShortSegmentHold()
+  assert mph(h.update(40 * m_, "sign", 0.0, [(0.0, 40 * m_), (300.0, 45 * m_)], 400.0)) == 40
+  assert mph(h.update(45 * m_, "sign", 500.0, [(0.0, 45 * m_)], 28.0)) == 45
+
+
+def test_road_change_short_zone_before_a_higher_real_zone_uses_raw():
+  m_ = MPH_TO_MS
+  h = ShortSegmentHold()
+  h.update(70 * m_, "sign", 0.0, [(0.0, 70 * m_)], 400.0)
+  h.reset()
+  # short saved 45, then the real 65: not lower than raw, so publish the raw 45
+  assert mph(h.update(45 * m_, "sign", 500.0, [(0.0, 45 * m_), (45.0, 65 * m_)], 400.0)) == 45
+
+
+def test_road_change_short_zone_before_a_lower_real_zone_takes_it_early():
+  m_ = MPH_TO_MS
+  h = ShortSegmentHold()
+  h.update(70 * m_, "sign", 0.0, [(0.0, 70 * m_)], 400.0)
+  h.reset()
+  # short 60, then the real 40: lower than raw, so slow early
+  assert mph(h.update(60 * m_, "sign", 500.0, [(0.0, 60 * m_), (40.0, 40 * m_)], 400.0)) == 40
