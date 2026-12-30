@@ -420,6 +420,11 @@ class LongitudinalPlanner:
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
     accel_clip = [ACCEL_MIN, get_max_accel(v_ego)]
+    if self._is_preap and not reset_state and not bool(sm['carState'].gasPressed):
+      from openpilot.selfdrive.ev.lane_green.state import gentle_launch_accel_cap
+      lg_cap = gentle_launch_accel_cap(self._params, float(v_ego), float(accel_clip[1]))
+      if lg_cap is not None:
+        accel_clip[1] = min(accel_clip[1], lg_cap)
     steer_angle_without_offset = sm['carState'].steeringAngleDeg - sm['vehicleParameters'].angleOffsetDeg
     # Pre-AP: true cornering force (vehicle-model curvature) and the model
     # path ahead for the turn clip and the curve preview.

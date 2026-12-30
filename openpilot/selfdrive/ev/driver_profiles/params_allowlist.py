@@ -41,6 +41,7 @@ TRACKED_PROFILE_PARAMS: dict[str, str] = {
   # Alerts & display comfort
   "EVObstacleChime": "bool",
   "EVStoplightChime": "bool",
+  "EVLaneGreenResume": "bool",
   "EVQuietChimes": "bool",
   "EVQuietChimesLevel": "int",
   "EVScreenMuting": "bool",

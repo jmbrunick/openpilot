@@ -1059,6 +1059,8 @@ class Car:
       note_map(self.sm)  # parking lot / off road holds a from-stop co-op release
       from openpilot.selfdrive.nap.coop_braking.coop_braking import note_lead
       note_lead(self.sm)  # stopped / closing lead keeps a co-op release paused
+      from openpilot.selfdrive.ev.lane_green.resume import note_radar_all
+      note_radar_all(self.sm)  # nearby unconfirmed / crossing vehicle guard for lane-green resume
 
     self.initialized_prev = initialized
     self.CS_prev = CS

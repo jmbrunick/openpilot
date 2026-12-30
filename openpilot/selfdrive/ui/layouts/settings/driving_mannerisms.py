@@ -30,6 +30,8 @@ from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   MAP_SPEED_ACCEL_LABELS,
   NAP_CONE_LINE_HOLD,
   NAP_OBSTACLE_CHIME,
+  EV_LANE_GREEN_RESUME,
+  LANE_GREEN_RESUME_DESCRIPTION,
   NAP_STOPLIGHT_CHIME,
   NAP_QUIET_CHIMES,
   NAP_QUIET_CHIMES_LEVEL,
@@ -429,6 +431,14 @@ class AlertsDisplayLayout(Widget):
     )
     self._all_items.append(self._stoplight_chime)
 
+    self._lane_green_resume = toggle_item(
+      "Green light auto-resume",
+      description=LANE_GREEN_RESUME_DESCRIPTION,
+      initial_state=self._params.get_bool(EV_LANE_GREEN_RESUME),
+      callback=self._on_lane_green_resume,
+    )
+    self._all_items.append(self._lane_green_resume)
+
     self._quiet_chimes = toggle_item(
       "Quiet Chimes",
       description=QUIET_CHIMES_DESCRIPTION,
@@ -464,6 +474,10 @@ class AlertsDisplayLayout(Widget):
     self._params.put_bool(NAP_STOPLIGHT_CHIME, state)
     save_ev_settings_backup(self._params)
 
+  def _on_lane_green_resume(self, state):
+    self._params.put_bool(EV_LANE_GREEN_RESUME, state)
+    save_ev_settings_backup(self._params)
+
   def _on_quiet_chimes(self, state):
     self._params.put_bool(NAP_QUIET_CHIMES, state)
     save_ev_settings_backup(self._params)
@@ -488,6 +502,7 @@ class AlertsDisplayLayout(Widget):
   def refresh(self):
     self._obstacle_chime.action_item.set_state(self._params.get_bool(NAP_OBSTACLE_CHIME))
     self._stoplight_chime.action_item.set_state(self._params.get_bool(NAP_STOPLIGHT_CHIME))
+    self._lane_green_resume.action_item.set_state(self._params.get_bool(EV_LANE_GREEN_RESUME))
     self._quiet_chimes.action_item.set_state(self._params.get_bool(NAP_QUIET_CHIMES))
     self._quiet_chimes_level.action_item.set_selected_button(self._quiet_chimes_level_index())
     self._screen_muting.action_item.set_state(self._params.get_bool(NAP_SCREEN_MUTING))
