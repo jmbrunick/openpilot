@@ -98,6 +98,11 @@ LOW_SPEED_VALUES = {
 # Weighted follow
 FOLLOW_GAIN = 1.0          # command follows the driver's wheel within the (speed-scaled) offset cap
 FOLLOW_SMOOTH_S = 0.04     # offset tracks the wheel with a short smoothing
+# Gentle return: while the wheel is still held off openpilot's path the command
+# stays with the wheel. Once he lets it come back, the command returns toward
+# openpilot slowly, and never faster than the wheel itself comes back.
+RETURN_SMOOTH_S = 0.80     # time constant for the command easing back toward openpilot
+RETURN_RATE_GENTLE_DEG_S = 8.0  # ... and no faster than this
 RETURN_NEAR_FRAC = 0.25    # wheel back within this fraction of the offset cap of openpilot's path ...
 RETURN_NEAR_MIN_DEG = 1.5  # ... (at least this many degrees) counts as "back on path"
 RETURN_HOLD_S = 0.15       # ... for this long, with driver torque eased, before returning
@@ -174,7 +179,7 @@ class SteerBlend:
     self.ret_T = RETURN_T_MIN_S
     self.ret_d0 = 0.0
     self.ret_d0dot = 0.0
-    self.ret_rate_lim = RETURN_RATE_MAX_DEG_S
+    self.ret_rate_lim = RETURN_RATE_GENTLE_DEG_S
     self.near = 0.0
     self.v_ego = DEFAULT_V_EGO
 
@@ -194,8 +199,8 @@ class SteerBlend:
     self.ret_t = 0.0
     self.ret_d0 = self.delta
     self.ret_d0dot = self.delta_dot
-    self.ret_T = min(RETURN_T_MAX_S, max(RETURN_T_MIN_S, self.t_blend))
-    self.ret_rate_lim = min(RETURN_RATE_MAX_DEG_S, max(RETURN_RATE_MIN_DEG_S, self.peak_rate))
+    self.ret_T = min(RETURN_T_MAX_S * 2.0, max(RETURN_T_MIN_S * 2.0, self.t_blend * 2.0))  # gentle, slower return
+    self.ret_rate_lim = min(RETURN_RATE_GENTLE_DEG_S, max(RETURN_RATE_MIN_DEG_S, self.peak_rate * 0.5))  # gentle return rate
     self.alpha = 0.0
 
   def _finish(self) -> None:
@@ -288,10 +293,13 @@ class SteerBlend:
       err = theta - theta_op
       # Follow the wheel on whichever side of openpilot's path it is (a reversal
       # through the path keeps following instead of dropping to openpilot).
+      # Follow the wheel itself, not a capped offset: a low-speed turn moves the
+      # wheel far past the old 15-30 deg cap, and stopping there left openpilot
+      # pulling against him. The command is the wheel angle, so a moving
+      # openpilot command cannot drag it away while he holds the wheel.
       want = FOLLOW_GAIN * err
       if abs(err) > 0.5:
         self.push_sign = _sign(err)
-      want = min(cap, max(-cap, want))
       new_delta = self.delta + (want - self.delta) * min(1.0, dt / FOLLOW_SMOOTH_S)
       self.delta_dot = (new_delta - self.delta) / dt
       self.delta = new_delta
@@ -388,7 +396,9 @@ class SteerBlendHook:
     push past the cap has been sustained for ESCAPE_HOLD_S."""
     self._read_params()
     step_dt = self.blend.dt if dt is None else float(dt)
-    if (self.blend_selected and engaged and not self.escape
+    # Blend now follows the wheel past the old offset cap, so a large turn is
+    # no longer handed to Release.
+    if (False and self.blend_selected and engaged and not self.escape
         and self._theta_op_prev is not None and self._past_cap(self._theta_op_prev, CS)):
       self._escape_hold_s += step_dt
       if self._escape_hold_s >= ESCAPE_HOLD_S - 1e-9:
@@ -450,9 +460,11 @@ class SteerBlendHook:
         self.blend.reset()
       self._theta_op_prev = None
       return float(theta_op)
-    # The blinker is the only driver-side thing that stops blending (no speed floor).
+    # Blinker turns keep blending. With Soft Lateral Handoff on, the blinker does
+    # not pause lateral control, so stopping the blend there left openpilot
+    # steering the turn against the driver.
     allowed = (bool(engaged) and bool(lat_active) and float(lat_authority) >= 1.0 - 1e-6
-               and not bool(lat_handoff_paused) and not bool(blinker))
+               and not bool(lat_handoff_paused))
     try:
       v_ego = float(getattr(CS, "vEgo", DEFAULT_V_EGO))
     except (TypeError, ValueError):

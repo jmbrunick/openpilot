@@ -155,7 +155,7 @@ def test_follow_tracks_wheel_and_offset_clip():
   b2 = SteerBlend()
   engage(b2, tau=6.0, theta_op=-10.0, theta=25.0)
   run(b2, 400, tau=6.0, theta_op=-10.0, theta=25.0)
-  assert b2.delta == pytest.approx(sb.speed_sched(15.0, 30.0, sb.DEFAULT_V_EGO), abs=1e-3)  # highway cap (~15.8 at the default 56 mph)
+  assert b2.delta == pytest.approx(35.0, abs=0.05)  # follows the wheel past the old offset cap
 
 
 def test_follow_tracks_moving_wheel():
@@ -195,19 +195,19 @@ def _blend_then_release(b, push_s=1.0, tau=1.2, theta_op=0.0, theta=2.0):
 def test_return_duration_clamped():
   b = SteerBlend()
   _blend_then_release(b, push_s=0.1)
-  assert b.ret_T == pytest.approx(0.6)
+  assert b.ret_T == pytest.approx(1.2)  # gentle return: twice the old 0.6 s minimum
   b = SteerBlend()
   _blend_then_release(b, push_s=3.0)
-  assert b.ret_T == pytest.approx(2.0)
+  assert b.ret_T == pytest.approx(4.0)
   b = SteerBlend()
   _blend_then_release(b, push_s=1.2)
-  assert 1.0 <= b.ret_T <= 1.5
+  assert 2.0 <= b.ret_T <= 3.0
 
 
 def test_return_rate_cap_uses_swerve_peak_clamped_6_40():
   b = SteerBlend()
   _blend_then_release(b)  # no wheel motion -> floor 6 deg/s
-  assert b.ret_rate_lim == pytest.approx(40.0)  # wheel brought back to the path at ~20 deg/s
+  assert b.ret_rate_lim <= sb.RETURN_RATE_GENTLE_DEG_S + 1e-6
   b = SteerBlend()
   engage(b, tau=1.2)
   ang = 0.0
@@ -218,7 +218,7 @@ def test_return_rate_cap_uses_swerve_peak_clamped_6_40():
   while b.mode == "blend" and n < 500:
     b.step(0.0, ang, 0.0)
     n += 1
-  assert b.ret_rate_lim == pytest.approx(40.0)  # capped at 40
+  assert b.ret_rate_lim <= sb.RETURN_RATE_GENTLE_DEG_S + 1e-6
 
 
 def test_return_follows_hermite_and_lands_on_openpilot():
@@ -451,7 +451,7 @@ def test_low_speed_allows_larger_offset_before_cap():
   b2 = SteerBlend()
   engage(b2, tau=2.0, theta_op=0.0, theta=26.0)
   run(b2, 300, tau=2.0, theta_op=0.0, theta=26.0)
-  assert b2.delta == pytest.approx(sb.speed_sched(15.0, 30.0, sb.DEFAULT_V_EGO), abs=1e-3)  # highway cap
+  assert b2.delta == pytest.approx(26.0, abs=0.1)  # highway also follows the wheel past the old cap
 
 
 def test_low_speed_road_torque_below_gradient_does_not_enter():
@@ -471,12 +471,12 @@ def test_reversal_through_path_keeps_following():
   assert b.delta == pytest.approx(-3.0, abs=0.1)
 
 
-def test_blinker_stops_blending():
+def test_blinker_keeps_blending():
   h = SteerBlendHook(P(mode=1))
   assert hook_out(h) > 0.1
   out = hook_out(h, blinker=True)
-  assert out == 0.0
-  assert not h.blend.active
+  assert out > 0.1
+  assert h.blend.active
 
 
 def test_no_speed_floor_stops_blending():

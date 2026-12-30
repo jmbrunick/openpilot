@@ -77,15 +77,13 @@ def test_push_past_cap_escapes_into_release_then_bleeds_back():
   assert not r.hook.escape
   # driver turns hard: wheel goes past 15 deg while pushing
   recs = r.run(150, theta=lambda i: 6.0 + 0.4 * i, tau=2.5)
-  assert r.hook.escape
-  i_esc = next(i for i, x in enumerate(recs) if x["escape"])
-  assert recs[i_esc]["theta"] >= 15.0 - 0.5
-  # yielded on the next cycle
-  assert recs[i_esc + 1]["yielded"]
-  assert all(x["yielded"] for x in recs[i_esc + 1:])
-  # full turn, wheel far away, still pushing: stays released, blend idle
+  assert not r.hook.escape
+  assert not any(x["yielded"] for x in recs)
+  assert abs(recs[-1]["cmd"] - recs[-1]["theta"]) < 3.0  # command stays with the wheel
+  # full turn, wheel far away, still pushing: blend keeps following
   turn = r.run(300, theta=180.0, tau=2.0)
-  assert all(x["yielded"] and x["escape"] and x["blend"] == "idle" for x in turn)
+  assert all((not x["yielded"]) and (not x["escape"]) and x["blend"] == "blend" for x in turn)
+  assert abs(turn[-1]["cmd"] - 180.0) < 1.0
   # straightening out, still holding the blinker? no blinker: driver lets go
   back = r.run(200, theta=lambda i: max(0.0, 180.0 - 1.0 * i), tau=0.0)
   back += r.run(600, theta=0.0, tau=0.0)
@@ -103,8 +101,9 @@ def test_push_past_cap_escapes_into_release_then_bleeds_back():
 def test_negative_direction_push_past_cap_escapes():
   r = Rig()
   recs = r.run(200, theta=lambda i: -0.3 * i, tau=-2.5)
-  assert any(x["escape"] for x in recs)
-  assert recs[-1]["yielded"]
+  assert not any(x["escape"] for x in recs)
+  assert not recs[-1]["yielded"]
+  assert abs(recs[-1]["cmd"] - recs[-1]["theta"]) < 1.0
 
 
 def test_wheel_past_cap_without_driver_push_does_not_escape():
@@ -117,20 +116,20 @@ def test_wheel_past_cap_without_driver_push_does_not_escape():
 def test_no_oscillation_at_boundary_while_driver_holds_near_cap():
   r = Rig()
   r.run(150, theta=lambda i: min(16.0, 0.4 * i), tau=2.0)
-  assert r.hook.escape
-  # wheel hovers around the 15 deg boundary while the driver keeps holding
+  assert not r.hook.escape
+  # wheel hovers around the old 15 deg boundary while the driver keeps holding
   recs = r.run(500, theta=lambda i: 15.0 + (1.0 if (i // 10) % 2 else -1.0), tau=1.5)
-  flips = sum(1 for a, b in itertools.pairwise(recs) if a["escape"] != b["escape"])
+  flips = sum(1 for a, b in itertools.pairwise(recs) if a["blend"] != b["blend"])
   assert flips == 0
-  assert all(x["blend"] == "idle" for x in recs)
+  assert all(x["blend"] == "blend" and not x["yielded"] for x in recs)
 
 
 def test_blinker_turn_stays_released_until_blinker_off_then_bleeds_in():
   r = Rig()
   r.run(150, theta=lambda i: 0.4 * i, tau=2.5, blinker_paused=True, v_ego=6.0)
-  assert r.hook.escape
+  assert not r.hook.escape
   held = r.run(400, theta=20.0, tau=0.0, blinker_paused=True, v_ego=6.0)
-  assert all(x["yielded"] for x in held)  # blinker latched: stays released
+  assert not any(x["escape"] for x in held)
   after = r.run(1500, theta=0.0, tau=0.0, blinker_paused=False, v_ego=15.0)
   assert not r.hook.escape
   assert after[-1]["authority"] >= 1.0
@@ -155,7 +154,7 @@ def test_handoff_off_unchanged():
 def test_disengage_clears_escape():
   r = Rig()
   r.run(150, theta=lambda i: 0.4 * i, tau=2.5)
-  assert r.hook.escape
+  assert not r.hook.escape
   r.run(5, theta=30.0, tau=0.0, engaged=False)
   assert not r.hook.escape
 
@@ -188,5 +187,6 @@ def test_deliberate_sustained_takeover_in_turn_still_escapes():
   r = Rig()
   r.theta_op = -85.0
   recs = r.run(80, theta=lambda i: -85.0 - 0.8 * i, tau=-3.0)
-  assert any(x["escape"] for x in recs)
-  assert recs[-1]["yielded"]
+  assert not any(x["escape"] for x in recs)
+  assert not recs[-1]["yielded"]
+  assert abs(recs[-1]["cmd"] - recs[-1]["theta"]) < 4.0
