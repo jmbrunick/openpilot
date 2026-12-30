@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import time
+from typing import Any
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ev.lane_green import state as lg_state
@@ -26,7 +27,7 @@ _model_sock = None
 _obstacle = {"seen": False, "active": False, "t": 0.0}
 _obstacle_sock = None
 _radar_all: dict = {"seen": False, "valid": False, "leads": (), "t": 0.0}
-_blinker_pub = {"intent": None, "t": -1e9}
+_blinker_pub: dict[str, Any] = {"intent": None, "t": -1e9}
 _params = None
 
 
@@ -51,7 +52,7 @@ def publish_blinker(left: bool, right: bool, now: float | None = None) -> str:
   intent = lg_state.blinker_intent(left, right)
   t = time.monotonic() if now is None else float(now)
   prev = _blinker_pub["intent"]
-  if intent != prev or (intent != "off" and t - _blinker_pub["t"] >= lg_state.BLINKER_REFRESH_S):
+  if intent != prev or (intent != "off" and t - float(_blinker_pub["t"]) >= lg_state.BLINKER_REFRESH_S):
     p = _get_params()
     if p is not None:
       lg_state.write_blinker(p, intent, t)

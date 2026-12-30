@@ -171,7 +171,7 @@ def classify_lamp_shape(lamp, crop: tuple[np.ndarray, np.ndarray] | None) -> str
       "left": max(scores["left"], scores["left2"], scores["left3"]),
       "right": max(scores["right"], scores["right2"], scores["right3"]),
     }
-    best = max(sc, key=sc.get)
+    best = max(sc, key=lambda k: sc[k])
     if max(ch, cw) < 7:
       best = "unknown"
     votes[best] += 1

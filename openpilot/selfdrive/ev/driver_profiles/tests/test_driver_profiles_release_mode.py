@@ -13,7 +13,7 @@ from openpilot.selfdrive.ev.driver_profiles.store import DriverProfileStore, Fac
 from openpilot.selfdrive.ev.driver_profiles.tests.test_driver_profiles import FakeParams
 from openpilot.selfdrive.nap_dash.driver_profiles_api import handle_driver_profiles, read_driver_profiles
 
-ALPHA_ONLY = ["EVCoopBraking", "EVLatHandoffMode", "EVNavTurnSlowEnabled"]
+ALPHA_ONLY = ["EVCoopBraking", "EVLaneGreenResume", "EVLatHandoffMode", "EVNavTurnSlowEnabled"]
 
 RELEASE_KEYS_H = '''
     {"EVFollowDistanceCity", {PERSISTENT, INT, "4"}},

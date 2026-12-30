@@ -15,7 +15,6 @@ from openpilot.selfdrive.ev.lane_green import state as lg_state
 from openpilot.selfdrive.nap.coop_braking import coop_braking as cb
 from openpilot.selfdrive.nap.coop_braking.tests.test_coop_braking import Sim, _install, set_lead  # noqa: F401
 from openpilot.selfdrive.stoplightd.detect import Lamp
-from openpilot.selfdrive.stoplightd.stoplightd import Stoplight
 
 ROOT = Path(__file__).resolve().parents[5]
 
@@ -221,6 +220,7 @@ def test_gentle_launch_accel_cap_ramps_and_expires():
   lg_state.write_launch(p, now=100.0)
   a0 = lg_state.gentle_launch_accel_cap(p, v_ego=0.0, base_max_accel=1.6, now=100.0)
   a1 = lg_state.gentle_launch_accel_cap(p, v_ego=1.0, base_max_accel=1.6, now=101.5)
+  assert a0 is not None and a1 is not None
   assert a0 == pytest.approx(lg_state.GENTLE_LAUNCH_START_A)
   assert a0 < a1 < 1.6
   assert lg_state.gentle_launch_accel_cap(p, v_ego=1.0, base_max_accel=1.6, now=103.1) is None
@@ -230,8 +230,8 @@ def test_gentle_launch_accel_cap_ramps_and_expires():
 # --- 4. First-in-line coop_braking integration -------------------------------
 def _stopped_first_in_line(set_mph=35.0, left=False, right=False):
   s = Sim(set_mph=set_mph, v_mph=15.0)
-  s.eng._nap_left_blinker = left
-  s.eng._nap_right_blinker = right
+  setattr(s.eng, "_nap_left_blinker", left)
+  setattr(s.eng, "_nap_right_blinker", right)
   s.step(200, brake=True, v_mph=0.0)
   assert s.coop.paused
   return s
@@ -333,11 +333,7 @@ def test_swallowed_standstill_stalk_pull_keeps_lane_green_hold():
   s.step(1, brake=False)
   assert s.coop.lane_green_hold.active
   # Simulate PR #515 swallowed standstill SET: wait-for-gas stays on, long stays off.
-  s.eng._nap_resume_wait_gas = True
-  orig = cb._ORIG_PROCESS
-  def _swallow(self, *a, **kw):
-    self.enableLongControl = False
-    return orig(self, *a, **kw)
+  setattr(s.eng, "_nap_resume_wait_gas", True)
   s.step(1, brake=False, button=CruiseButtons.MAIN)
   # If enableLongControl stayed False with _nap_resume_wait_gas, hold survives;
   # otherwise normal SET engages long directly.

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from typing import Any
 
 from openpilot.selfdrive.ev.lane_green.shape import classify_lamp_shape, extract_crop
 from openpilot.selfdrive.stoplightd import tracker as tk
@@ -66,9 +67,9 @@ class LaneLightSelector:
     self.reset()
 
   def reset(self) -> None:
-    self.heads: list[dict] = []
-    self.greens: list[dict] = []
-    self.locked: dict | None = None
+    self.heads: list[dict[str, Any]] = []
+    self.greens: list[dict[str, Any]] = []
+    self.locked: dict[str, Any] | None = None
     self.intent: str = "off"
     self.lane_green_latched: bool = False
     self.lane_green_shape: str = ""
@@ -140,8 +141,10 @@ class LaneLightSelector:
         h["y"] = 0.8 * h["y"] + 0.2 * l.y
         h["size"] = 0.8 * h["size"] + 0.2 * l.size
       else:
-        h = dict(x=l.x, y=l.y, size=l.size, first=now, last=now, hits=1,
-                 trans=None, red=Counter(), updated=now)
+        h: dict[str, Any] = {
+          "x": l.x, "y": l.y, "size": l.size, "first": now, "last": now, "hits": 1,
+          "trans": None, "red": Counter(), "updated": now,
+        }
         self.heads.append(h)
       if sum(h["red"].values()) < 8 or h["hits"] % 5 == 0:
         sh = classify_lamp_shape(l, extract_crop(y_full, v_half, l.x, l.y))
@@ -158,7 +161,10 @@ class LaneLightSelector:
           g.update(first=now, hits=0, shapes=Counter(), recent=[])
         g.update(x=l.x, y=l.y, last=now, hits=g["hits"] + 1)
       else:
-        g = dict(x=l.x, y=l.y, first=now, last=now, hits=1, shapes=Counter(), recent=[])
+        g: dict[str, Any] = {
+          "x": l.x, "y": l.y, "first": now, "last": now, "hits": 1,
+          "shapes": Counter(), "recent": [],
+        }
         self.greens.append(g)
       sh = classify_lamp_shape(l, extract_crop(y_full, v_half, l.x, l.y))
       g["shapes"][sh] += 1
