@@ -197,6 +197,43 @@ def _publish(pm, messaging, out: dict) -> None:
   pm.send("stoplightNAP", msg)
 
 
+_flash_watcher = None
+_flash_last = -1e9
+
+
+def flashing_red_hook(now, core, cam) -> None:
+  """EVFlashingRed: one call; see ev/flashing_red/runtime.py. Never raises."""
+  global _flash_watcher, _flash_last
+  try:
+    from openpilot.selfdrive.ev.flashing_red.runtime import SCAN_HZ, YELLOW_HIGH_SPEED_HZ, FlashingRedWatcher
+    if _flash_watcher is None:
+      from openpilot.common.params import Params
+      _flash_watcher = FlashingRedWatcher(Params())
+    w = _flash_watcher
+    if not w.wants_frame(now, core.gate.speed, core.gate.drive):
+      if w.wants_high_speed_yellow(core.gate.speed, core.gate.drive):
+        # Red beacon watching stays <= 30 mph; a flashing yellow is also checked at cruising speed.
+        if w.det.tracks or w.det.confirmed:
+          w.det.reset()
+        w.was_confirmed = False
+        if now - _flash_last >= 1.0 / YELLOW_HIGH_SPEED_HZ:
+          _flash_last = now
+          got, _ = cam.grab(now)
+          w.observe_high_speed(now, got)
+        w.publish(now, False)
+        return
+      w.idle(now)
+      return
+    w.refresh_gps(now)
+    if now - _flash_last < 1.0 / SCAN_HZ:
+      return
+    _flash_last = now
+    got, _ = cam.grab(now)
+    w.publish(now, w.observe(now, got))
+  except Exception:
+    pass
+
+
 def _run() -> None:
   import openpilot.cereal.messaging as messaging
   from openpilot.common.params import Params
@@ -231,6 +268,7 @@ def _run() -> None:
       except Exception:
         pass
     out = core.step(start, enabled, cam.grab)
+    flashing_red_hook(start, core, cam)  # EVFlashingRed (ev/flashing_red)
     if out["gated"] or start >= next_idle_pub:
       try:
         _publish(pm, messaging, out)
@@ -238,6 +276,11 @@ def _run() -> None:
         pass
       next_idle_pub = start + 1.0 / IDLE_HZ
     period = 1.0 / HZ
+    if _flash_watcher is not None and _flash_watcher.enabled and core.gate.drive and \
+        core.gate.speed is not None and core.gate.speed <= 13.5:
+      period = 1.0 / 10.0  # EVFlashingRed scans at 10 Hz while slowing / stopped
+    elif _flash_watcher is not None and _flash_watcher.wants_high_speed_yellow(core.gate.speed, core.gate.drive):
+      period = 1.0 / 5.0
     time.sleep(max(0.0, period - (time.monotonic() - start)))
 
 

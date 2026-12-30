@@ -82,6 +82,12 @@ from openpilot.selfdrive.controls.lib.stop_gap import (
   StopGap,
 )
 
+# Known still-red light: creep-up limits inside the unified follow command.
+RED_CREEP_A_MAX_MS2 = 0.25
+RED_CREEP_V_MAX_MS = 1.0     # ~2.2 mph
+RED_CLEAR_V_LEAD_MS = 2.5    # lead clearly leaving (~5.6 mph)
+RED_CLEAR_GAP_M = 6.0        # gap opened this far past the standstill anchor
+
 # Single unified standstill buffer (matches STOP_GAP_SETTLE_M = 3.0 m) so
 # d_target = STOP_DISTANCE_M + t_follow * v_lead scales smoothly as one pure
 # time-gap equation from 0 mph all the way to top speed (no regime blend).
@@ -351,6 +357,20 @@ TRUST_LAT_MIN = 0.35   # at the static depart line
 NEED_KEEP_TF_FRAC = 0.5  # keep distance: standstill + half the follow time
 NEED_MARGIN = 1.25
 NEED_MILD_MS2 = 0.22  # an untrusted lead may always ease at the EV's mild settle
+
+# Uncorroborated far radar-only lead weighting (radar=True, low model_prob).
+# Keeps early radar-only braking continuous in closing speed, distance, and
+# path alignment while capping uncorroborated decel below hard braking so
+# overhead signs, bridges, and roadside objects never slam the brakes.
+UNCORR_FAR_LO_M = 40.0
+UNCORR_FAR_HI_M = 70.0
+UNCORR_VIS_LO = 0.15
+UNCORR_VIS_HI = 0.50
+UNCORR_PATH_Y0_M = 0.8
+UNCORR_PATH_Y1_M = 2.0
+UNCORR_PATH_MIN = 0.25
+UNCORR_RADAR_MAX_DECEL_MS2 = 1.35
+UNCORR_RADAR_GAIN = 0.55
 
 # Far rapid-brake path. Full credit inside our own half-width. None once
 # the lead is past a lane line (drifting out, adjacent lane, or a lateral
@@ -718,6 +738,45 @@ def trust_bound(a: float, floor: float, trust: float) -> float:
   return float(floor) + min(1.0, max(0.0, float(trust))) * (a - float(floor))
 
 
+def uncorroborated_radar_scale(a_cmd: float, gap: float, y_rel: float = 0.0,
+                               curvature: float = 0.0, path_lat: float | None = None,
+                               model_prob: float | None = None, radar: bool | None = None,
+                               lock_owns: bool = False) -> float:
+  """Continuous weighting for far radar-only leads not yet corroborated by vision.
+
+  Identity when vision corroborates (model_prob >= UNCORR_VIS_HI), when
+  model_prob is not supplied, at close range (<= UNCORR_FAR_LO_M), when not
+  braking, or when gap-lock owns. For far uncorroborated radar targets, scales
+  braking smoothly with closing-speed/distance demand (already in a_cmd) and
+  path alignment (full on-path, gentle near-path), saturating below hard braking
+  so overhead signs, bridges, and roadside objects never trigger hard regen.
+  """
+  a = float(a_cmd)
+  if a >= 0.0 or radar is not True or lock_owns or model_prob is None:
+    return a
+  p = float(model_prob)
+  if not math.isfinite(p) or p >= UNCORR_VIS_HI:
+    return a
+  g = max(0.0, float(gap))
+  far_w = _smooth01((g - UNCORR_FAR_LO_M) / (UNCORR_FAR_HI_M - UNCORR_FAR_LO_M))
+  if far_w <= 0.0:
+    return a
+  vis_w = _smooth01((p - UNCORR_VIS_LO) / (UNCORR_VIS_HI - UNCORR_VIS_LO))
+  corr_w = 1.0 - far_w * (1.0 - vis_w)
+  if corr_w >= 1.0:
+    return a
+  if path_lat is not None and math.isfinite(float(path_lat)):
+    y = abs(float(path_lat))
+  else:
+    lane = abs(0.5 * float(curvature) * g * g)
+    y = max(0.0, abs(float(y_rel)) - lane)
+  path_w = 1.0 - (1.0 - UNCORR_PATH_MIN) * _smooth01(
+    (y - UNCORR_PATH_Y0_M) / (UNCORR_PATH_Y1_M - UNCORR_PATH_Y0_M))
+  cap = UNCORR_RADAR_MAX_DECEL_MS2 * path_w
+  a_uncorr = -cap * math.tanh((-a * UNCORR_RADAR_GAIN) / max(cap, 1e-3))
+  return corr_w * a + (1.0 - corr_w) * a_uncorr
+
+
 def speed_ceiling_accel(v_ego: float, v_cap: float) -> float:
   """Speed-error term for MAX / curve caps.
 
@@ -884,6 +943,21 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
   gate_w = KIN_GATE_MS + _kin_gate_widen(slack, a_pd, a_bound)
   gate = _smooth01(v_close / gate_w) if v_close > 0.0 else 0.0
   limited = min(a_pd_cmd, a_bound_cmd)
+  if a_pd_cmd > 0.0 and a_l > 0.0 and not locked:
+    # Matching an accelerating lead from outside the set gap: the follow
+    # command is positive, and with room to spare the kinematic bound is ~0.
+    # Handing that positive command to the bound as soon as ego closed at
+    # ~0.4 m/s collapsed it to ~0; the car coasted, fell behind the lead,
+    # and the command jumped back (Dec 29 16:02, 16:09, 16:10 CST surge).
+    # Here the gate only takes over in proportion to how much of a real
+    # brake the bound is, weighted by how clearly the lead is accelerating
+    # and faded in over the first 3 m outside the set gap. A lead that is
+    # not accelerating keeps the coast-to-zero slow close, inside the set
+    # gap nothing changes, and a bound that is a real brake still wins.
+    real_brake = 1.0 - _smooth01((a_bound_cmd - KIN_GATE_WIDEN_A_BOUND_LO) / KIN_GATE_WIDEN_A_BOUND_RAMP)
+    lead_accel_w = _smooth01(a_l / 0.3)
+    outside_w = _smooth01(slack / 3.0)
+    gate = gate * (1.0 - lead_accel_w * (1.0 - real_brake) * outside_w)
   a_cmd = ((1.0 - gate) * a_pd_cmd) + (gate * limited)
   if a_cmd > 0.0 and a_pd_far < a_pd_cmd:
     # Far catch-up is the planned approach, not a push: a positive command
@@ -912,6 +986,9 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
   # Off-path far rapid decel must not keep a deep floor that re-firms the blend.
   a_l = credited_rapid_lead(a_l, slack, v_close, path_credit)
   a_cmd = trust_bound(a_cmd, hard_decel_floor(gap_f, v_e, v_l, a_l, t_follow), trust)
+  a_cmd = uncorroborated_radar_scale(
+    a_cmd, gap_f, y_rel, curvature, path_lat, model_prob, radar, lock_owns,
+  )
 
   # A locked gap is the driver's setpoint. MAX does not hold it back.
   # A curve cap, when the planner passes one, still does.
@@ -1131,7 +1208,8 @@ class UnifiedLeadController:
            v_lat: float = 0.0, long_on: bool = True,
            a_ceiling: float | None = None,
            stop_gap_on: bool = True, stop_hint: bool = False,
-           lock_owns: bool = False, launch_on: bool = True) -> float:
+           lock_owns: bool = False, launch_on: bool = True,
+           red_still: bool = False) -> float:
     """One planner frame. Returns the slewed road-relative accel, or 0 with no lead.
 
     `a_ceiling` is the path-ahead accel ceiling (curve follow / curve
@@ -1255,6 +1333,17 @@ class UnifiedLeadController:
         pass
       else:
         desired = filtered
+    # Stopped at a light known to be red and still red: a lead that only creeps up in
+    # line is not pulling away. The unified launch (departure + takeoff ease) waits for
+    # green or a clear departure (lead well above creep speed, or the gap opened a lot,
+    # e.g. a right on red). Until then the same follow command may only creep up:
+    # low accel, low speed cap, and never inside the standstill gap.
+    red_creep = False
+    if red_still and float(v_ego) < RED_CREEP_V_MAX_MS * 2.0:
+      anchor = self._depart.d_anchor
+      growth = (float(gap) - float(anchor)) if anchor is not None else 0.0
+      clear = float(v_lead) >= RED_CLEAR_V_LEAD_MS or growth >= RED_CLEAR_GAP_M
+      red_creep = not clear
     # Stop gap (stop_gap.py): a lead committed to a full stop is also followed
     # as a stopped object at its projected stopping point, settling
     # STOP_GAP_SETTLE_M behind it instead of holding the moving time gap.
@@ -1290,10 +1379,23 @@ class UnifiedLeadController:
       self._takeoff_ease = True
     elif not ease_ok or float(v_ego) >= 2.0:
       self._takeoff_ease = False
+    if red_creep:
+      self._takeoff_ease = False
     if self._takeoff_ease:
       ease_w = 1.0 - _smooth01(float(v_ego) - 1.0)
       a_ease = min(0.65, max(0.50, 0.7 * (float(v_lead) - float(v_ego)) + max(0.0, float(a_lead)))) * ease_w
       desired = max(float(desired), a_ease)
+    if red_creep:
+      if float(gap) <= STOP_GAP_SETTLE_M or float(v_ego) >= RED_CREEP_V_MAX_MS:
+        desired = min(float(desired), 0.0)
+      else:
+        room = 1.0 - _smooth01((float(v_ego) - 0.6 * RED_CREEP_V_MAX_MS) / (0.4 * RED_CREEP_V_MAX_MS))
+        creep = RED_CREEP_A_MAX_MS2 * room
+        if float(v_lead) > float(v_ego) and float(v_lead) > 0.3 and float(desired) > -0.05:
+          # Lead is edging forward and the gap is open: creep up gently, never a launch.
+          desired = creep
+        else:
+          desired = min(float(desired), creep)
     self.stop_gap_w = float(self._stop_gap.w)
     # Unified equation owns launch through highway (no competing LaunchGap
     # override or 0.875x lead-speed handicap).
