@@ -578,3 +578,25 @@ def test_return_does_not_snap_to_rack_lag():
   out = b.step(0.0, 0.0, 0.0, v_ego=v)
   assert abs(out - prev) <= b.ret_rate_lim * DT + 1e-6
   assert b.mode == "return"
+
+
+def test_driver_push_does_not_raise_dynamic_threshold():
+  v = 10 * sb.MPH_TO_MS
+  # Straight OP command: even if wheel is 15 deg off path, lag_behind is 0 so tau_on stays at base.
+  t0 = sb.dynamic_tau_on(0.0, 0.0, v)
+  t_push = sb.dynamic_tau_on(15.0, 0.0, v)
+  assert t_push == pytest.approx(t0)
+  # OP turning left (+40 deg/s): pushing further left (+15 deg) does not add lag_behind,
+  # while wheel trailing behind (-15 deg) DOES raise the dynamic floor.
+  t_same = sb.dynamic_tau_on(15.0, 40.0, v)
+  t_lag = sb.dynamic_tau_on(-15.0, 40.0, v)
+  assert t_lag > t_same
+
+
+def test_marginal_100ms_highway_bump_rejected_by_impulse():
+  b = SteerBlend()
+  v = 60 * sb.MPH_TO_MS
+  # 100 ms bump hovering at 0.64 Nm (~0.08 Nm above highway tau_on -> ~0.006 Nm*s < 0.015).
+  for _ in range(10):
+    b.step(0.0, 0.0, 0.64, v_ego=v)
+  assert b.mode == "idle"

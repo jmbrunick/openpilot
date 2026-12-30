@@ -12,8 +12,9 @@ Soft Lateral Handoff (EVDriverLatHandoff) is On:
 Speed gradient & dynamic entry (derived from 9-drive, 1.0M-sample 100 Hz analysis):
   shape(v)  = 1 / (1 + (max(v_mph, 1) / 18) ** 2.5)
   value(v)  = highway_floor + (low_speed - highway_floor) * shape(v)
-  tau_dyn   = min(1.10, 0.045 * |theta - cmd_ref| + 0.012 * |des_rate_f|)
-  tau_on(v) = 0.60 + (0.20 + tau_dyn) * shape(v)   (held 70 ms same direction)
+  lag_behind = max(0, -(theta - cmd_ref) * sign(des_rate_f)) when |des_rate_f| >= 5
+  tau_dyn    = min(1.10, 0.045 * lag_behind + 0.014 * |des_rate_f|)
+  tau_on(v)  = 0.55 + (0.25 + tau_dyn) * shape(v)  (70 ms hold + 0.015 Nm*s impulse)
   Straight/steady low-speed entry stays light (0.60 -> 0.80 Nm); the floor rises
   dynamically only during openpilot's own fast low-speed turn-ins to ride over
   EPAS lag and torsion-bar ringing. Re-entry from return requires the same 70 ms
@@ -59,12 +60,14 @@ DEFAULT_V_EGO = 25.0  # m/s (~56 mph) when speed is unknown -> highway end
 # Filtering & dynamic vehicle-envelope entry
 LP_TAU_S = 0.035          # 35 ms low-pass on steeringTorque
 RATE_LP_TAU_S = 0.050     # 50 ms low-pass on wheel & desired angle rates (rejects 0.1 deg quantization)
-TAU_ON_HIGHWAY_NM = 0.60
+TAU_ON_HIGHWAY_NM = 0.55
 TAU_ON_LOW_BASE_NM = 0.80
 DYN_ERR_NM_PER_DEG = 0.045
-DYN_DES_RATE_NM_PER_DEG_S = 0.012
+DYN_DES_RATE_NM_PER_DEG_S = 0.014
+DYN_DES_RATE_MIN_DEG_S = 5.0
 DYN_MAX_NM = 1.10
 HOLD_S = 0.070            # 70 ms same-direction persistence (idle & return re-entry)
+ENTRY_IMPULSE_NM_S = 0.015  # excess-torque impulse integral above tau_on (rejects 70-150 ms bumps)
 
 # Speed-aware deadband & torque-relief follow
 TAU_HOLD_HIGHWAY_NM = 0.28
@@ -128,8 +131,14 @@ def speed_sched(floor: float, low: float, v_ego: float) -> float:
 
 
 def dynamic_tau_on(err_deg: float, des_rate_deg_s: float, v_ego: float) -> float:
-  """Continuous speed-scaled entry threshold with dynamic vehicle turn-in envelope."""
-  dyn = min(DYN_MAX_NM, DYN_ERR_NM_PER_DEG * abs(err_deg) + DYN_DES_RATE_NM_PER_DEG_S * abs(des_rate_deg_s))
+  """Continuous speed-scaled entry threshold with directional vehicle turn-in envelope.
+
+  Only counts wheel lag trailing behind openpilot's own active commanded motion
+  (err * des_rate < 0), so a driver's own push never raises the threshold against him.
+  """
+  dr_abs = abs(des_rate_deg_s)
+  lag_behind = max(0.0, -err_deg * _sign(des_rate_deg_s)) if dr_abs >= DYN_DES_RATE_MIN_DEG_S else 0.0
+  dyn = min(DYN_MAX_NM, DYN_ERR_NM_PER_DEG * lag_behind + DYN_DES_RATE_NM_PER_DEG_S * dr_abs)
   return TAU_ON_HIGHWAY_NM + (TAU_ON_LOW_BASE_NM - TAU_ON_HIGHWAY_NM + dyn) * speed_shape(v_ego)
 
 
@@ -170,6 +179,7 @@ class SteerBlend:
     self.rate_f = 0.0
     self.des_rate_f = 0.0
     self.held = 0.0
+    self.hold_imp = 0.0
     self.hold_sign = 0.0
     self.quiet = 0.0
     self.near = 0.0
@@ -192,14 +202,17 @@ class SteerBlend:
   def _update_hold(self, a: float, sgn: float, tau_on: float, dt: float) -> bool:
     if a >= tau_on and (self.hold_sign == 0.0 or sgn == self.hold_sign):
       self.held += dt
+      self.hold_imp += (a - tau_on) * dt
       self.hold_sign = sgn
     elif a >= tau_on:
       self.held = dt
+      self.hold_imp = (a - tau_on) * dt
       self.hold_sign = sgn
     else:
       self.held = 0.0
+      self.hold_imp = 0.0
       self.hold_sign = 0.0
-    return self.held >= HOLD_S - _EPS
+    return self.held >= HOLD_S - _EPS and self.hold_imp >= ENTRY_IMPULSE_NM_S - _EPS
 
   def _start_blend(self) -> None:
     self.mode = "blend"
@@ -208,6 +221,7 @@ class SteerBlend:
     self.near = 0.0
     self.no_push_s = 0.0
     self.held = 0.0
+    self.hold_imp = 0.0
     self.hold_sign = 0.0
 
   def _start_return(self, v_ego: float) -> None:
@@ -215,6 +229,7 @@ class SteerBlend:
     self.ret_t = 0.0
     self.ret_d0 = self.delta
     self.held = 0.0
+    self.hold_imp = 0.0
     self.hold_sign = 0.0
     self.quiet = 0.0
     self.near = 0.0
@@ -236,6 +251,7 @@ class SteerBlend:
     self.delta = 0.0
     self.delta_dot = 0.0
     self.held = 0.0
+    self.hold_imp = 0.0
     self.hold_sign = 0.0
     self.quiet = 0.0
     self.near = 0.0
