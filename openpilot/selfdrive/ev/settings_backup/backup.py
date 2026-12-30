@@ -455,8 +455,8 @@ def save_ev_settings_backup(params, path: str | None = None, *, force: bool = Fa
   written = _atomic_write_json(target, payload)
   if (path is None and not os.environ.get("EV_SETTINGS_BACKUP_PATH")) or os.environ.get("EV_MAP_SNAPSHOT_DIR"):
     try:
-      from openpilot.selfdrive.ev.map_backup import write_map_snapshot
-      write_map_snapshot(ev_dir=os.path.dirname(target) or None)
+      from openpilot.selfdrive.ev.map_backup.worker import start_map_backup
+      start_map_backup(ev_dir=os.path.dirname(target) or None)
     except Exception:
       pass
   return written
