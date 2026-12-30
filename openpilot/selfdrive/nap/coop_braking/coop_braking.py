@@ -808,7 +808,7 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
       a_ego = float(getattr(self, "_nap_coop_a_ego", 0.0) or 0.0)
       if a_ego > PANIC_ACCEL:
         coop.start_pause(angle)
-    elif v_ego >= MOVING_SPEED or coop.lead_confirmed or stop_sign_ahead() or _flashing_red_now():
+    elif v_ego >= MOVING_SPEED or stop_sign_ahead() or _flashing_red_now():
       coop.lane_green_hold.reset("scene_changed")
     else:
       act = coop.lane_green_hold.step(
@@ -816,6 +816,7 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
         lane_green=bool(_stoplight["lane_green"]),
         lane_intent=str(_stoplight["lane_intent"]),
         lane_shape=str(_stoplight["lane_shape"]),
+        lead_confirmed=coop.lead_confirmed,
       )
       if act == "go":
         set_kph = coop.lane_green_hold.set_kph or _held_set_kph(self, coop)

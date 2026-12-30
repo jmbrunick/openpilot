@@ -166,13 +166,19 @@ def classify_lamp_shape(lamp, crop: tuple[np.ndarray, np.ndarray] | None) -> str
       continue
     norm = _norm_mask(comp)
     scores = {k: _iou(norm, tmpl) for k, tmpl in TEMPLATES.items()}
-    sc = {
-      "round": scores["round"],
-      "left": max(scores["left"], scores["left2"], scores["left3"]),
-      "right": max(scores["right"], scores["right2"], scores["right3"]),
-    }
-    best = max(sc, key=lambda k: sc[k])
+    r_sc = scores["round"]
+    l_sc = max(scores["left"], scores["left2"], scores["left3"])
+    ri_sc = max(scores["right"], scores["right2"], scores["right3"])
+    fill = float(comp.sum()) / float(max(1, ch * cw))
     if max(ch, cw) < 7:
+      best = "unknown"
+    elif l_sc >= 0.58 and (l_sc - r_sc) >= 0.08 and (l_sc - ri_sc) >= 0.06 and fill <= 0.68:
+      best = "left"
+    elif ri_sc >= 0.58 and (ri_sc - r_sc) >= 0.08 and (ri_sc - l_sc) >= 0.06 and fill <= 0.68:
+      best = "right"
+    elif r_sc >= 0.68 and (r_sc - max(l_sc, ri_sc)) >= 0.05:
+      best = "round"
+    else:
       best = "unknown"
     votes[best] += 1
   if not votes:
