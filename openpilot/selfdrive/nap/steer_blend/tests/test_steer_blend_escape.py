@@ -181,3 +181,22 @@ def test_deliberate_sustained_takeover_in_turn_still_escapes():
   recs = r.run(120, theta=lambda i: -85.0 - 0.8 * i, tau=-3.0, v_ego=15.0)
   assert any(x["escape"] for x in recs)
   assert recs[-1]["yielded"]
+
+
+def test_blinker_escape_guards_speed_err_and_rack_pull():
+  # 1. Above 25 mph (e.g. 33 mph early blinker with 2 deg err): must NOT blinker-escape.
+  rig_fast = Rig()
+  for _ in range(50):
+    rig_fast.step(2.0, 2.0, v_ego=33 * 0.44704, blinker_paused=True)
+  assert not rig_fast.hook.escape
+
+  # 2. Below 25 mph but rack is pulling wheel fast in opposite direction (hands-off turn-in):
+  # rate_f * push_sign < -10 deg/s -> must NOT blinker-escape.
+  rig_rack = Rig()
+  th = 0.0
+  for _ in range(15):
+    rig_rack.step(th, 1.5, v_ego=12 * 0.44704, blinker_paused=True)
+  for _ in range(25):
+    th -= 35.0 * DT  # wheel moving opposite to + push_sign
+    rig_rack.step(th + 10.0, 2.2, v_ego=12 * 0.44704, blinker_paused=True)
+  assert not rig_rack.hook.escape

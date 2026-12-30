@@ -78,7 +78,7 @@ def test_road_bump_jolt_56_4_model_rejected():
 def test_sustained_real_push_enters_lightly_at_all_speeds():
   for mph in (8, 20, 60):
     b = SteerBlend()
-    engage(b, tau=0.75, v_ego=mph * sb.MPH_TO_MS)
+    engage(b, tau=0.85, v_ego=mph * sb.MPH_TO_MS)
     assert b.mode == "blend"
 
 
@@ -89,7 +89,7 @@ def test_hysteresis_no_chatter_between_hold_and_on():
   engage(b, tau=1.0)
   transitions = 0
   prev = b.mode
-  for k in range(2000):  # 20 s hover 0.35..0.52
+  for k in range(200):  # 2.0 s hover between tau_hold and tau_on (inside 2.5 s backstop)
     tau = 0.435 + 0.085 * math.sin(2 * math.pi * k / 30)
     b.step(0.0, 0.0, tau)
     if b.mode != prev:
@@ -189,14 +189,14 @@ def test_negative_push_mirrors():
 def test_accelerating_out_of_turn_shrinks_cap_gently():
   b = SteerBlend()
   mph = sb.MPH_TO_MS
-  engage(b, tau=1.5, theta_op=0.0, theta=38.0, v_ego=10 * mph)
+  engage(b, tau=1.5, theta_op=0.0, theta=0.0, v_ego=10 * mph)
   run(b, 80, tau=1.0, theta_op=0.0, theta=38.0, v_ego=10 * mph)
   assert b.delta > 35.0
   prev = b.delta
   max_rate = 0.0
   for i in range(300):
     v = (10.0 + 35.0 * i / 300) * mph
-    b.step(0.0, 38.0, 0.5, v_ego=v)
+    b.step(0.0, 38.0, 1.0, v_ego=v)
     max_rate = max(max_rate, abs(b.delta - prev) / DT)
     prev = b.delta
   assert max_rate <= sb.RETURN_RATE_LOW_DEG_S + 1.0
@@ -223,7 +223,13 @@ def test_return_duration_and_rate_scale_with_speed_and_offset():
     sb.speed_sched(sb.RETURN_RATE_HIGHWAY_DEG_S, sb.RETURN_RATE_LOW_DEG_S, 60 * sb.MPH_TO_MS), abs=0.1)
 
   b_big = SteerBlend()
-  _blend_then_release(b_big, theta=35.0, v_ego=10 * sb.MPH_TO_MS)
+  engage(b_big, tau=1.2, theta_op=0.0, theta=0.0, v_ego=10 * sb.MPH_TO_MS)
+  run(b_big, 100, tau=1.2, theta_op=0.0, theta=35.0, v_ego=10 * sb.MPH_TO_MS)
+  n = 0
+  while b_big.mode == "blend" and n < 200:
+    b_big.step(0.0, 35.0, 0.0, v_ego=10 * sb.MPH_TO_MS)
+    n += 1
+  assert b_big.mode == "return"
   assert b_big.ret_T > b_small.ret_T
   assert b_big.ret_rate_lim > b_small.ret_rate_lim
 
@@ -422,7 +428,7 @@ def test_speed_gradient_monotone_and_bounds():
 def test_low_speed_allows_larger_offset_than_highway():
   mph = sb.MPH_TO_MS
   b_low = SteerBlend()
-  engage(b_low, tau=1.5, theta_op=0.0, theta=35.0, v_ego=10 * mph)
+  engage(b_low, tau=1.5, theta_op=0.0, theta=0.0, v_ego=10 * mph)
   run(b_low, 200, tau=1.5, theta_op=0.0, theta=35.0, v_ego=10 * mph)
   assert b_low.delta == pytest.approx(35.6, abs=0.5)
   b_hi = SteerBlend()
@@ -500,3 +506,75 @@ def test_zero_torque_hold_does_not_drift_or_wind_up_from_sensor_bias():
     th += (cmd - th) * (DT / 0.05)
   assert b.mode == "idle"
   assert abs(th) < 0.5
+
+
+def test_dynamic_entry_rises_during_fast_op_turn_in_and_stays_light_on_straight():
+  v = 10 * sb.MPH_TO_MS
+  # Straight/steady at 10 mph: 0.85 Nm enters lightly.
+  b_str = SteerBlend()
+  engage(b_str, tau=0.85, theta_op=0.0, theta=0.0, v_ego=v)
+  assert b_str.mode == "blend"
+
+  # Fast OP turn-in at 10 mph (des_rate = -60 deg/s, wheel lags by +12 deg):
+  # 1.25 Nm hands-off torsion-bar ringing must NOT falsely enter blend.
+  b_turn = SteerBlend()
+  op = 0.0
+  for _ in range(30):
+    op -= 60.0 * DT
+    b_turn.step(op, op + 12.0, 1.25, v_ego=v)
+  assert b_turn.mode == "idle"
+
+
+def test_quantized_wheel_angle_does_not_block_hands_off_exit():
+  b = SteerBlend()
+  v = 12 * sb.MPH_TO_MS
+  engage(b, tau=1.2, theta_op=0.0, theta=0.0, v_ego=v)
+  run(b, 40, tau=1.2, theta_op=0.0, theta=15.0, v_ego=v)
+  # Hands off with 0.1 deg quantized jitter every frame (10 deg/s raw, <2 deg/s filtered)
+  # and 0.35 Nm low-speed residual torsion (< 0.55 Nm low-speed tau_hold).
+  for i in range(120):
+    th = 15.0 + (0.1 if i % 2 else 0.0)
+    b.step(0.0, th, 0.35, v_ego=v)
+    if b.mode == "return":
+      break
+  assert b.mode == "return"
+
+
+def test_backstop_returns_even_under_persistent_low_speed_residual_torque():
+  b = SteerBlend()
+  v = 10 * sb.MPH_TO_MS
+  engage(b, tau=1.2, theta_op=0.0, theta=0.0, v_ego=v)
+  run(b, 40, tau=1.2, theta_op=0.0, theta=20.0, v_ego=v)
+  # Residual 0.65 Nm (above tau_hold ~0.50, below dynamic tau_on ~0.80): must hit 2.5 s backstop.
+  for _ in range(300):
+    b.step(0.0, 20.0, 0.65, v_ego=v)
+    if b.mode == "return":
+      break
+  assert b.mode == "return"
+
+
+def test_return_reentry_requires_persistence_buffer():
+  b = SteerBlend()
+  v = 60 * sb.MPH_TO_MS
+  _blend_then_release(b, theta=6.0, v_ego=v)
+  assert b.mode == "return"
+  # Brief 40 ms torque spike during return (< 70 ms HOLD_S) must NOT restart blend.
+  for _ in range(4):
+    b.step(0.0, 6.0, 1.0, v_ego=v)
+  assert b.mode == "return"
+  # Sustained >= 70 ms driver push DOES resume blend.
+  for _ in range(15):
+    b.step(0.0, 6.0, 1.2, v_ego=v)
+  assert b.mode == "blend"
+
+
+def test_return_does_not_snap_to_rack_lag():
+  b = SteerBlend()
+  v = 60 * sb.MPH_TO_MS
+  _blend_then_release(b, theta=10.0, v_ego=v)
+  assert b.mode == "return"
+  # Even if measured wheel suddenly reads 0.0 deg, return must stay rate-limited (no snap).
+  prev = b.delta
+  out = b.step(0.0, 0.0, 0.0, v_ego=v)
+  assert abs(out - prev) <= b.ret_rate_lim * DT + 1e-6
+  assert b.mode == "return"
