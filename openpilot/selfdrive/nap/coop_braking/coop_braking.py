@@ -38,6 +38,7 @@ import time
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.tesla.values import CruiseButtons
 from openpilot.selfdrive.controls.lib.stop_gap import LeadDepartureTracker
+from openpilot.selfdrive.ev.lane_green import resume as lg_resume
 
 PARAM_ENABLED = "EVCoopBraking"  # BOOL, default On
 PARAM_PERIOD_S = 1.0
@@ -95,6 +96,7 @@ class CoopBrake:
     self.lead_v_rel = 0.0
     self.lead_d = None
     self.lead_depart = LeadDepartureTracker()
+    self.lane_green_hold = lg_resume.LaneGreenHold()
     self._track_prev_ms = None
 
   # --- pause lifecycle --------------------------------------------------
@@ -106,6 +108,7 @@ class CoopBrake:
     self.lead_hold = False
     self.red_hold = False
     self.sign_hold = False
+    self.lane_green_hold.reset()
     self.clear_resume_settle()
 
   def end_pause(self) -> None:
@@ -124,10 +127,12 @@ class CoopBrake:
     self.sign_hold = False
     self.park_hold = False
     self.lead_jumped = False
+    self.lane_green_hold.reset("cancel")
     self.clear_resume_settle()
 
   def _in_lead_wait(self) -> bool:
-    return bool(self.lead_hold or self.red_hold or self.sign_hold or self.resume_settle_ms is not None)
+    return bool(self.lead_hold or self.red_hold or self.sign_hold
+                or self.resume_settle_ms is not None or self.lane_green_hold.active)
 
   # --- camera-confirmed lead tracking -----------------------------------
   def track_lead(self, now_ms: float, v_ego: float, lead: dict | None) -> None:
@@ -342,7 +347,8 @@ def note_command(CC) -> None:
 
 
 STOPLIGHT_STALE_S = 2.5  # same as the HUD chip: stoplightd not running / quiet
-_stoplight = {"seen": False, "enabled": False, "gated": False, "red": False, "green": False, "t": 0.0}
+_stoplight = {"seen": False, "enabled": False, "gated": False, "red": False, "green": False,
+              "lane_red": False, "lane_green": False, "lane_intent": "off", "lane_shape": "", "t": 0.0}
 _stoplight_sock = None
 
 
@@ -358,10 +364,16 @@ def poll_stoplight() -> None:
       _stoplight_sock = messaging.sub_sock("stoplightNAP", conflate=True)
     msg = messaging.recv_one_or_none(_stoplight_sock)
     _poll_stop_signs()
+    lg_resume.poll_hold_signals()
     if msg is not None:
       sl = msg.stoplightNAP
       _stoplight.update(seen=True, enabled=bool(sl.enabled), gated=bool(sl.gated),
-                        red=bool(sl.redLight), green=bool(sl.green), t=time.monotonic())
+                        red=bool(sl.redLight), green=bool(sl.green),
+                        lane_red=bool(getattr(sl, "laneRed", False)),
+                        lane_green=bool(getattr(sl, "laneGreen", False)),
+                        lane_intent=str(getattr(sl, "laneIntent", "") or "off"),
+                        lane_shape=str(getattr(sl, "laneShape", "") or ""),
+                        t=time.monotonic())
   except Exception:
     pass
 
@@ -592,6 +604,9 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
   enabled = coop_braking_enabled() and use_pedal
   fr_release = _flashing_red_track(coop, v_ego, brake)  # EVFlashingRed: below 1 mph, then brake released
 
+  left_blinker = bool(getattr(self, "_nap_left_blinker", False))
+  right_blinker = bool(getattr(self, "_nap_right_blinker", False))
+  lg_intent = lg_resume.publish_blinker(left_blinker, right_blinker)
   angle = float(getattr(self, "_nap_meas_angle_deg", 0.0) or 0.0)
   gas = bool(getattr(self, "_nap_gas_pressed", False))
   was_long = bool(self.enableLongControl)
@@ -693,6 +708,14 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
       # completed (below 1 mph) and the brake was then released.
       elif fr_go == "go" and not park_hold and not sharp_turn and v_ego <= RESUME_MAX_SPEED and _can_resume_long(self, pedal_long_allowed, set_kph):
         _resume_long(self)
+      elif (from_stop and not park_hold and not sharp_turn
+            and not coop.lead_confirmed and not stop_sign_ahead() and not _flashing_red_now()):
+        if _can_resume_long(self, pedal_long_allowed, set_kph):
+          coop.lane_green_hold.try_arm(
+            set_kph=set_kph, intent=lg_intent, stoplight_live=_stoplight_live(),
+            lane_red=bool(_stoplight["lane_red"]), lane_green=bool(_stoplight["lane_green"]),
+            any_green=bool(_stoplight["green"]), lane_intent=str(_stoplight["lane_intent"]),
+          )
 
   elif coop.park_hold:
     if set_edge or self.enableLongControl or not self.enableJustCC or brake or v_ego >= MOVING_SPEED:
@@ -777,6 +800,29 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
         _set_speed(self, set_kph)
         _resume_long(self)
 
+  elif coop.lane_green_hold.active:
+    if (set_edge and not swallowed_stop_set) or self.enableLongControl or not self.enableJustCC:
+      coop.lane_green_hold.reset("driver_or_state")
+    elif brake:
+      coop.lane_green_hold.reset("brake")
+      a_ego = float(getattr(self, "_nap_coop_a_ego", 0.0) or 0.0)
+      if a_ego > PANIC_ACCEL:
+        coop.start_pause(angle)
+    elif v_ego >= MOVING_SPEED or coop.lead_confirmed or stop_sign_ahead() or _flashing_red_now():
+      coop.lane_green_hold.reset("scene_changed")
+    else:
+      act = coop.lane_green_hold.step(
+        now_ms=now_ms, intent=lg_intent, stoplight_live=_stoplight_live(),
+        lane_green=bool(_stoplight["lane_green"]),
+        lane_intent=str(_stoplight["lane_intent"]),
+        lane_shape=str(_stoplight["lane_shape"]),
+      )
+      if act == "go":
+        set_kph = coop.lane_green_hold.set_kph or _held_set_kph(self, coop)
+        if _can_resume_long(self, pedal_long_allowed, set_kph):
+          _set_speed(self, set_kph)
+          _resume_long(self)
+
   elif (brake and self.cruiseEnabled and self.enableJustCC and not self.enableLongControl
         and (was_long
              or (brake_rising and (bool(getattr(self, "_nap_long_resume_pending", False))
@@ -786,6 +832,7 @@ def _process_buttons(self, cruise_buttons, prev_cruise_buttons, *args, **kwargs)
     a_ego = float(getattr(self, "_nap_coop_a_ego", 0.0) or 0.0)
     set_kph = _held_set_kph(self, coop)
     if a_ego > PANIC_ACCEL and set_kph > 0.0:
+      coop.last_set_kph = set_kph
       coop.start_pause(angle)
       if float(getattr(self, "pedal_speed_kph", 0.0) or 0.0) <= 0.0:
         self.pedal_speed_kph = set_kph

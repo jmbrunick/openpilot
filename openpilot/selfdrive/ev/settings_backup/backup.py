@@ -141,6 +141,7 @@ BACKED_UP_OPENPILOT_KEYS: tuple[str, ...] = (
 # Settings introduced on EV* keys directly (no NAP* predecessor).
 EV_ONLY_KEYS: tuple[str, ...] = (
   "EVCoopBraking",
+  "EVLaneGreenResume",
   "EVLatHandoffMode",
   "EVMaxSpeedUpdatesMap",
   # Tesla MCU2 Nav Sync toggles + one-time setup prompt flag. Credentials/tokens
@@ -181,7 +182,7 @@ _BOOL_KEYS = frozenset({
   "EVRoundaboutAssist", "EVRoundaboutTemplate", "EVRoundaboutCap20",
   "EVLaneCenterTrim", "EVLaneChangeFadeHold", "EVSharpTurnOfftrack",
   "EVObstacleChime", "EVObstacleLog", "EVObstacleBrake",
-  "EVStoplightChime", "EVQuietChimes", "EVScreenMuting",
+  "EVStoplightChime", "EVLaneGreenResume", "EVQuietChimes", "EVScreenMuting",
   "EVMutedIconAutoBrightness", "EVMutedSignConfirm",
   "EVVisionCheck", "EVDashEnabled",
   "EVSpeedSignLog", "EVSignOthers", "EVSignDigitReader",

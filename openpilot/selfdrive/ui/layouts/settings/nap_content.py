@@ -183,6 +183,7 @@ NAP_CONE_LINE_LOG = "EVConeLineLog"
 NAP_OBSTACLE_CHIME = "EVObstacleChime"
 NAP_OBSTACLE_LOG = "EVObstacleLog"
 NAP_STOPLIGHT_CHIME = "EVStoplightChime"
+EV_LANE_GREEN_RESUME = "EVLaneGreenResume"
 NAP_QUIET_CHIMES = "EVQuietChimes"
 NAP_SCREEN_MUTING = "EVScreenMuting"
 NAP_MODEL_SPEED = "EVModelSpeed"
@@ -228,6 +229,12 @@ STOPLIGHT_CHIME_DESCRIPTION_KPH = (
   + "only: it never brakes, steers, or changes engagement."
 )
 STOPLIGHT_CHIME_DESCRIPTION = speed_units.units_text(STOPLIGHT_CHIME_DESCRIPTION_MPH, STOPLIGHT_CHIME_DESCRIPTION_KPH)
+LANE_GREEN_RESUME_DESCRIPTION = (
+  "Default On (ev-alpha). When you are first in line at a red light with no car ahead "
+  + "and release the brake, openpilot waits for your own lane's light to turn green and "
+  + "resumes gently. Blinker off: straight-ahead round green only. Left blinker: green "
+  + "left arrow only (plain round green waits for you). Right blinker: always waits."
+)
 QUIET_CHIMES_DESCRIPTION = (
   "Default On. Turns everyday chimes and prompts way down, like Tesla's "
   + "Joe Mode — a quieter share of the usual volume, still adjusted for cabin "
@@ -876,6 +883,7 @@ def apply_nap_factory_defaults(params) -> None:
   params.put_bool(NAP_OBSTACLE_CHIME, True)
   params.put_bool(NAP_OBSTACLE_LOG, True)
   params.put_bool(NAP_STOPLIGHT_CHIME, True)
+  params.put_bool(EV_LANE_GREEN_RESUME, True)
   params.put_bool(NAP_QUIET_CHIMES, True)
   params.put(NAP_QUIET_CHIMES_LEVEL, QUIET_CHIMES_LEVEL_DEFAULT)  # Whisper 35%
   params.put_bool(NAP_SCREEN_MUTING, True)

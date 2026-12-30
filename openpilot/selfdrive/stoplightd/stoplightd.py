@@ -19,6 +19,8 @@ import time
 from openpilot.selfdrive.stoplightd.detect import find_lamps
 from openpilot.selfdrive.ev.stop_light_layer import StoplightMapTrigger
 from openpilot.selfdrive.stoplightd.gate import StoppedInDrive, speed_from_pose
+from openpilot.selfdrive.ev.lane_green.selector import LaneLightSelector
+from openpilot.selfdrive.ev.lane_green.state import read_blinker
 from openpilot.selfdrive.stoplightd.tracker import REF_WIDTH, StoplightTracker
 
 PARAM = "EVStoplightChime"
@@ -68,6 +70,23 @@ def planes_from_nv12(buf):
     return None
 
 
+def y_full_from_nv12(buf):
+  """Zero-copy full-res luma view (height, width) from an NV12 VisionBuf, or None."""
+  try:
+    import numpy as np
+    width = int(buf.width)
+    height = int(buf.height)
+    stride = int(buf.stride) if getattr(buf, "stride", 0) else width
+    if width < 8 or height < 8 or stride < width:
+      return None
+    data = buf.data
+    if data is None or len(data) < stride * height:
+      return None
+    return np.frombuffer(data, dtype=np.uint8, count=stride * height).reshape(height, stride)[:, 0:width]
+  except Exception:
+    return None
+
+
 def _buf_stale(buf) -> bool:
   ts = getattr(buf, "timestamp_eof", None)
   try:
@@ -90,6 +109,7 @@ class RoadCamera:
     self.client = None
     self._next = 0.0
     self._backoff = CONNECT_BACKOFF_S
+    self.last_y_full = None
 
   def _ensure(self, now: float) -> bool:
     if self.client is not None:
@@ -130,7 +150,9 @@ class RoadCamera:
       return None, "stale_frame"
     planes = planes_from_nv12(buf)
     if planes is None:
+      self.last_y_full = None
       return None, "no_frame"
+    self.last_y_full = y_full_from_nv12(buf)
     return (planes, int(buf.width)), ""
 
 
@@ -140,35 +162,45 @@ class Stoplight:
   def __init__(self):
     self.gate = StoppedInDrive()
     self.tracker = StoplightTracker()
+    self.lane = LaneLightSelector()
     self.was_gated = False
     self.chime_count = 0
 
-  def step(self, now: float, enabled: bool, frame_fn):
+  def step(self, now: float, enabled: bool, frame_fn, *, intent: str = "off", y_full=None):
     """Returns a dict for the stoplightNAP message.
 
-    frame_fn(now) -> ((y_half, u, v), width) or (None, reason); only
-    called while the gate is open.
+    frame_fn(now) -> ((y_half, u, v), width) or ((y_half, u, v), width, y_full) or (None, reason);
+    only called while the gate is open.
     """
     gated = bool(enabled) and self.gate.update(now)
     out = {"enabled": bool(enabled), "gated": gated, "redLight": False, "green": False, "chime": False,
            "redCount": 0, "greenCount": 0, "redX": -1.0, "redY": -1.0, "reason": "",
-           "frameReason": "", "scanMs": 0.0, "speed": float(self.gate.speed or 0.0)}
+           "frameReason": "", "scanMs": 0.0, "speed": float(self.gate.speed or 0.0),
+           "laneRed": False, "laneGreen": False, "laneIntent": str(intent), "laneShape": "", "laneReason": ""}
     if not gated:
       if self.was_gated:
         self.tracker.reset()
+        self.lane.reset()
       self.was_gated = False
       out["chimeCount"] = self.chime_count
       return out
     self.was_gated = True
     frame, reason = frame_fn(now)
+    v_half = None
     if frame is None:
       out["frameReason"] = reason
       lamps = None
     else:
-      (y_half, u, v), width = frame
+      if len(frame) == 3:
+        (y_half, u, v), width, y_full = frame
+      else:
+        (y_half, u, v), width = frame
+      v_half = v
       if width > 0:
         self.tracker.scale = width / REF_WIDTH
         self.tracker.height = float(y_half.shape[0] * 2)
+        self.lane.scale = self.tracker.scale
+        self.lane.height = self.tracker.height
       t0 = time.monotonic()
       try:
         lamps = find_lamps(y_half, u, v)
@@ -178,14 +210,25 @@ class Stoplight:
       out["scanMs"] = (time.monotonic() - t0) * 1e3
     if lamps is not None:
       res = self.tracker.update(now, lamps)
-      if res.chime:
+      dec = self.lane.update(now, lamps, intent, y_full=y_full, v_half=v_half)
+      red_out = dec.own_red if dec.own_head_seen else res.red
+      green_out = dec.own_green if dec.own_head_seen else res.green
+      chime_out = dec.own_chime if dec.own_head_seen else res.chime
+      reason_out = dec.own_reason if (dec.own_head_seen and dec.own_reason) else res.reason
+      if chime_out:
         self.chime_count += 1
-      out.update(redLight=res.red, green=res.green, chime=res.chime, redCount=min(res.red_count, 255),
-                 greenCount=min(res.green_count, 255), redX=res.red_x, redY=res.red_y, reason=res.reason)
+      out.update(redLight=red_out, green=green_out, chime=chime_out, redCount=min(res.red_count, 255),
+                 greenCount=min(res.green_count, 255), redX=res.red_x, redY=res.red_y, reason=reason_out,
+                 laneRed=dec.lane_red, laneGreen=dec.lane_green, laneIntent=dec.lane_intent,
+                 laneShape=dec.lane_shape, laneReason=dec.lane_reason)
     else:
       # No frame this tick: hold the last flags for the HUD, never ding.
       last = self.tracker.last_out
-      out.update(redLight=last.red, green=last.green)
+      ldec = self.lane.last
+      out.update(redLight=(ldec.own_red if ldec.own_head_seen else last.red),
+                 green=(ldec.own_green if ldec.own_head_seen else last.green),
+                 laneRed=ldec.lane_red, laneGreen=ldec.lane_green, laneIntent=ldec.lane_intent,
+                 laneShape=ldec.lane_shape, laneReason=ldec.lane_reason)
     out["chimeCount"] = self.chime_count
     return out
 
@@ -279,7 +322,12 @@ def _run() -> None:
         pass
     if not core.gate.open and map_trig.pre_armed(start, core.gate.speed, core.gate.drive):
       core.gate.open = True
-    out = core.step(start, enabled, cam.grab)
+    def _grab_with_luma(t):
+      got, rsn = cam.grab(t)
+      if got is None:
+        return None, rsn
+      return (got[0], got[1], cam.last_y_full), rsn
+    out = core.step(start, enabled, _grab_with_luma, intent=read_blinker(params, start))
     flashing_red_hook(start, core, cam)  # EVFlashingRed (ev/flashing_red)
     if out["gated"] or start >= next_idle_pub:
       try:

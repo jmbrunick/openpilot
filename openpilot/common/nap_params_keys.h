@@ -225,6 +225,13 @@
     // road camera only). The HUD also flags the red. Default On. Does not
     // brake, steer, or change engagement. Off stops the camera reads.
     {"EVStoplightChime", {PERSISTENT, BOOL, "1"}},
+    // Lane-specific green light cautious auto-resume when first in line (no lead).
+    // Default On on ev-alpha.
+    {"EVLaneGreenResume", {PERSISTENT, BOOL, "1"}},
+    // card -> stoplightd: {"intent": "off"|"left"|"right"|"hazard", "t": monotonic}
+    {"EVStoplightBlinker", {CLEAR_ON_MANAGER_START, JSON}},
+    // card -> plannerd: {"t": monotonic} of a lane-green auto-resume launch (gentle accel ramp)
+    {"EVLaneGreenLaunch", {CLEAR_ON_MANAGER_START, JSON}},
     // Learn missing stop signs & stoplights during unmapped 10->5 mph slows
     // (starts in record-only pending mode). Default On on ev-alpha.
     {"EVLearnStopsEnabled", {PERSISTENT, BOOL, "1"}},

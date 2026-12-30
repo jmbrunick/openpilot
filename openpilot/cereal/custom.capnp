@@ -247,6 +247,11 @@ struct StoplightNAP @0xf98d843bfd7004a3 {
   frameReason @11 :Text;     # "" when a frame was scored; no_connection / no_frame / stale_frame / budget
   scanMs @12 :Float32;       # detector time for this frame
   speed @13 :Float32;        # m/s, livePose speed the gate used
+  laneRed @14 :Bool;         # own-lane red head tracked for cautious no-lead auto-resume
+  laneGreen @15 :Bool;       # own-lane confirmed red -> green (never set by ding fallback)
+  laneIntent @16 :Text;      # blinker intent used: off / left / right / hazard
+  laneShape @17 :Text;       # confirmed green shape: round / left / right / unknown
+  laneReason @18 :Text;      # compact lane-green decision reason
 }
 
 struct CustomReserved7 @0xb86e6369214c01c8 {
