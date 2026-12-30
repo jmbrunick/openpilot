@@ -26,6 +26,19 @@ Law (fit to Justin's Dec 2026 ev-alpha drives, stress-tested offline):
           starts on, or crosses to, the side opposite the driver's push;
           a re-push >= 0.60 resumes blending at once.
 
+Weighted follow (Dec 29 2026, ev-steer-blend-weighted):
+  The torque-weighted alpha above made the command fade back toward
+  openpilot whenever the driver's torque dipped, even while he was still
+  holding the wheel off openpilot's path (it "felt like releasing").
+  Now, once a push is recognized, the blend follows the driver's wheel:
+  the offset tracks (wheel - openpilot command) directly, so the command
+  stays with the wheel for as long as he holds it there, with the same
+  proportional feel throughout. It returns only when he lets the wheel
+  come back to openpilot's path (or eases off with the wheel back near
+  it). Recognition is slightly quicker (60 ms hold). All torque and
+  offset limits follow the Dec 24 speed gradient (more allowance at low
+  speed, today's values from ~45-50 mph up). The blinker stops blending.
+
 Applied in controlsd on actuators.steeringAngleDeg, upstream of the Pre-AP
 carcontroller (ring cap / apply_steer_angle_limits_vm), so EPAS angle-rate
 limits are always enforced afterwards. Type-1/type-0 steering switching is
@@ -42,7 +55,7 @@ MODE_DEFAULT = MODE_BLEND
 
 LP_TAU_S = 0.035
 TAU_ON_NM = 0.60
-HOLD_S = 0.075
+HOLD_S = 0.060  # was 0.075: quicker recognition; bumps stay rejected (see tests)
 TAU_HOLD_NM = 0.35
 EXIT_S = 0.100
 TAU_FULL_NM = 1.80
@@ -66,6 +79,45 @@ RETURN_RATE_MIN_DEG_S = 6.0
 RETURN_RATE_MAX_DEG_S = 40.0
 RATE_MAX_DT_S = 0.1
 _EPS = 1e-9
+
+# Dec 24 2026 speed gradient (cos92 research curve), reused unchanged:
+#   shape(v) = 1 / (1 + (max(v_mph, 1) / 18) ** 2.5)
+#   value(v) = floor + (low - floor) * shape(v)
+# floor = today's value (kept from ~45-50 mph up), low = value near 1 mph.
+MPH_TO_MS = 0.44704
+SPEED_SHAPE_MPH = 18.0
+SPEED_SHAPE_EXP = 2.5
+LOW_SPEED_VALUES = {
+  "tau_on": 1.30,      # floor TAU_ON_NM 0.60
+  "tau_hold": 0.80,    # floor TAU_HOLD_NM 0.35
+  "escape_tau": 2.30,  # floor ESCAPE_TAU_NM 1.50
+  "offset_max": 30.0,  # floor OFFSET_MAX_DEG 15
+  "escape_delta": 24.0,  # floor ESCAPE_DELTA_DEG 12
+}
+
+# Weighted follow
+FOLLOW_GAIN = 1.0          # command follows the driver's wheel within the (speed-scaled) offset cap
+FOLLOW_SMOOTH_S = 0.04     # offset tracks the wheel with a short smoothing
+RETURN_NEAR_FRAC = 0.25    # wheel back within this fraction of the offset cap of openpilot's path ...
+RETURN_NEAR_MIN_DEG = 1.5  # ... (at least this many degrees) counts as "back on path"
+RETURN_HOLD_S = 0.15       # ... for this long, with driver torque eased, before returning
+RETURN_TOWARD_RATE_DEG_S = 3.0  # wheel moving back toward openpilot's path at least this fast
+DEFAULT_V_EGO = 25.0       # m/s when speed is unknown: highway end of the gradient (today's values)
+
+
+def speed_shape(v_ego: float) -> float:
+  try:
+    v = float(v_ego)
+  except (TypeError, ValueError):
+    v = DEFAULT_V_EGO
+  if not math.isfinite(v):
+    v = DEFAULT_V_EGO
+  mph = max(v / MPH_TO_MS, 1.0)
+  return 1.0 / (1.0 + (mph / SPEED_SHAPE_MPH) ** SPEED_SHAPE_EXP)
+
+
+def speed_sched(floor: float, low: float, v_ego: float) -> float:
+  return float(floor) + (float(low) - float(floor)) * speed_shape(v_ego)
 
 
 def smoothstep(x: float) -> float:
@@ -123,6 +175,8 @@ class SteerBlend:
     self.ret_d0 = 0.0
     self.ret_d0dot = 0.0
     self.ret_rate_lim = RETURN_RATE_MAX_DEG_S
+    self.near = 0.0
+    self.v_ego = DEFAULT_V_EGO
 
   @property
   def active(self) -> bool:
@@ -154,7 +208,7 @@ class SteerBlend:
     self.quiet = 0.0
 
   def step(self, theta_op: float, theta: float, tau: float, *, allowed: bool = True,
-           dt: float | None = None) -> float:
+           dt: float | None = None, v_ego: float | None = None) -> float:
     """theta_op: openpilot's commanded angle, theta: measured wheel angle,
     tau: compensated driver torque. Returns the (possibly blended) command."""
     dt = self.dt if dt is None else float(dt)
@@ -167,6 +221,13 @@ class SteerBlend:
       self.reset()
       self._prev_angle = None
       return theta_op
+    v = DEFAULT_V_EGO if v_ego is None else float(v_ego)
+    if not math.isfinite(v):
+      v = DEFAULT_V_EGO
+    self.v_ego = v
+    tau_on = speed_sched(TAU_ON_NM, LOW_SPEED_VALUES["tau_on"], v)
+    tau_hold = speed_sched(TAU_HOLD_NM, LOW_SPEED_VALUES["tau_hold"], v)
+    cap = speed_sched(OFFSET_MAX_DEG, LOW_SPEED_VALUES["offset_max"], v)
 
     # Signed wheel rate from the measured angle (steeringRateDeg is SNA on Pre-AP).
     prev = self._prev_angle
@@ -187,10 +248,10 @@ class SteerBlend:
     # ---- state machine ----
     if self.mode == "idle":
       sgn = _sign(tf)
-      if a >= TAU_ON_NM and (self.hold_sign == 0.0 or sgn == self.hold_sign):
+      if a >= tau_on and (self.hold_sign == 0.0 or sgn == self.hold_sign):
         self.held += dt
         self.hold_sign = sgn
-      elif a >= TAU_ON_NM:
+      elif a >= tau_on:
         self.held = dt  # direction flipped: restart the hold
         self.hold_sign = sgn
       else:
@@ -198,33 +259,43 @@ class SteerBlend:
         self.hold_sign = 0.0
       if self.held >= HOLD_S - _EPS:
         self._start_blend()
+        self.push_sign = self.hold_sign
       else:
         return theta_op
     elif self.mode == "blend":
-      self.quiet = self.quiet + dt if a < TAU_HOLD_NM else 0.0
-      if self.quiet >= EXIT_S - _EPS:
+      # Stay with the driver while he holds the wheel off openpilot's path,
+      # whatever his torque does. Return only once the wheel is back near
+      # openpilot's path (or being brought back to it) and his torque has eased.
+      err = theta - theta_op
+      near_deg = max(RETURN_NEAR_MIN_DEG, RETURN_NEAR_FRAC * cap)
+      eased = a < tau_hold
+      toward = self.push_sign != 0.0 and rate * self.push_sign <= -RETURN_TOWARD_RATE_DEG_S
+      back = abs(err) <= near_deg or (toward and abs(err) <= 2.0 * near_deg)
+      self.near = self.near + dt if (eased and back) else 0.0
+      self.quiet = self.quiet + dt if eased else 0.0
+      if self.near >= RETURN_HOLD_S - _EPS:
         self._start_return()
     elif self.mode == "return":
-      if a >= TAU_ON_NM:  # re-push: straight back to blending
+      if a >= tau_on:  # re-push: straight back to blending
         self._start_blend()
+        self.push_sign = _sign(tf)
 
     if self.mode == "blend":
-      if a >= TAU_HOLD_NM:
-        self.push_sign = _sign(tf)
       self.t_blend += dt
       self.peak_rate = max(self.peak_rate, abs(rate))
-      w = smoothstep((a - TAU_HOLD_NM) / (TAU_FULL_NM - TAU_HOLD_NM))
-      tc = ALPHA_RISE_S if w > self.alpha else ALPHA_FALL_S
-      self.alpha += (w - self.alpha) * min(1.0, dt / tc)
-      lead_tq = K_TAU_DEG_PER_NM * max(a - TAU_HOLD_NM, 0.0) * _sign(tf)
-      same_way = _sign(rate) == _sign(tf) and a >= TAU_HOLD_NM
-      lead_rate = min(LEAD_MAX_DEG, max(-LEAD_MAX_DEG, K_RATE_S * rate)) if same_way else 0.0
-      target = theta + lead_tq + lead_rate
-      want = self.alpha * (target - theta_op)
-      want = min(OFFSET_MAX_DEG, max(-OFFSET_MAX_DEG, want))
-      new_delta = self.delta + (want - self.delta) * min(1.0, dt / OFFSET_SMOOTH_S)
+      # Weighted follow: the offset tracks how far the driver has moved the
+      # wheel from openpilot's path, so the feel stays the same throughout.
+      err = theta - theta_op
+      # Follow the wheel on whichever side of openpilot's path it is (a reversal
+      # through the path keeps following instead of dropping to openpilot).
+      want = FOLLOW_GAIN * err
+      if abs(err) > 0.5:
+        self.push_sign = _sign(err)
+      want = min(cap, max(-cap, want))
+      new_delta = self.delta + (want - self.delta) * min(1.0, dt / FOLLOW_SMOOTH_S)
       self.delta_dot = (new_delta - self.delta) / dt
       self.delta = new_delta
+      self.alpha = 1.0
       return theta_op + self.delta
 
     if self.mode == "return":
@@ -249,6 +320,15 @@ class SteerBlend:
       if delta * self.ret_d0 < 0.0 or abs(delta) < _EPS:
         self._finish()
         return theta_op
+      # Never hold the command farther from openpilot's path than the wheel
+      # itself is: if the driver brings the wheel back faster than the S-curve,
+      # the command comes back with the wheel instead of lagging behind it.
+      err = theta - theta_op
+      if delta * err <= 0.0:
+        self._finish()
+        return theta_op
+      if abs(delta) > abs(err):
+        delta = err
       self.delta_dot = (delta - self.delta) / dt
       self.delta = delta
       if x >= 1.0 and abs(delta) < 0.05:
@@ -343,9 +423,10 @@ class SteerBlendHook:
     b = self.blend
     if b.mode != "blend" or b.push_sign == 0.0:
       return False
-    if b.tau_f * b.push_sign < ESCAPE_TAU_NM:
+    v = b.v_ego
+    if b.tau_f * b.push_sign < speed_sched(ESCAPE_TAU_NM, LOW_SPEED_VALUES["escape_tau"], v):
       return False
-    if b.delta * b.push_sign < ESCAPE_DELTA_DEG - 1e-6:
+    if b.delta * b.push_sign < speed_sched(ESCAPE_DELTA_DEG, LOW_SPEED_VALUES["escape_delta"], v) - 1e-6:
       return False
     try:
       theta = float(getattr(CS, "steeringAngleDeg", 0.0) or 0.0)
@@ -353,11 +434,12 @@ class SteerBlendHook:
       return False
     if not math.isfinite(theta):
       return False
-    return (theta - theta_op) * b.push_sign >= OFFSET_MAX_DEG - 1e-6
+    return (theta - theta_op) * b.push_sign >= speed_sched(OFFSET_MAX_DEG, LOW_SPEED_VALUES["offset_max"], v) - 1e-6
 
   def apply(self, theta_op: float, CS, *, engaged: bool, lat_active: bool,
             lat_authority: float, lat_handoff_paused: bool, rest_bias: float = 0.0,
-            angle_control: bool = True, dt: float | None = None) -> float:
+            angle_control: bool = True, dt: float | None = None,
+            blinker: bool = False) -> float:
     if not self.blend_selected or not angle_control:
       if self.blend.active:
         self.blend.reset()
@@ -368,14 +450,19 @@ class SteerBlendHook:
         self.blend.reset()
       self._theta_op_prev = None
       return float(theta_op)
+    # The blinker is the only driver-side thing that stops blending (no speed floor).
     allowed = (bool(engaged) and bool(lat_active) and float(lat_authority) >= 1.0 - 1e-6
-               and not bool(lat_handoff_paused))
+               and not bool(lat_handoff_paused) and not bool(blinker))
+    try:
+      v_ego = float(getattr(CS, "vEgo", DEFAULT_V_EGO))
+    except (TypeError, ValueError):
+      v_ego = DEFAULT_V_EGO
     try:
       tau = float(getattr(CS, "steeringTorque", 0.0) or 0.0) - float(rest_bias or 0.0)
       theta = float(getattr(CS, "steeringAngleDeg", 0.0) or 0.0)
     except (TypeError, ValueError):
       self.blend.reset()
       return float(theta_op)
-    out = self.blend.step(theta_op, theta, tau, allowed=allowed, dt=dt)
+    out = self.blend.step(theta_op, theta, tau, allowed=allowed, dt=dt, v_ego=v_ego)
     self._theta_op_prev = float(theta_op) if allowed else None
     return out

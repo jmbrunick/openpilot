@@ -1,4 +1,5 @@
 """Unit tests for the EV steering torque blend + mirrored return."""
+import itertools
 import math
 from pathlib import Path
 from types import SimpleNamespace
@@ -47,11 +48,12 @@ def test_lowpass_is_35ms():
   assert b.tau_f == pytest.approx(1.0 * DT / (0.035 + DT))
 
 
-def test_entry_needs_75ms_same_direction_hold():
+def test_entry_needs_60ms_same_direction_hold():
+  assert sb.HOLD_S == 0.060
   b = SteerBlend()
   frames = engage(b, tau=1.2)
-  # filter delay + 75 ms hold: clearly more than 75 ms, well under 250 ms
-  assert 0.08 <= frames * DT <= 0.25
+  # filter delay + 60 ms hold: clearly more than 60 ms, well under 250 ms
+  assert 0.07 <= frames * DT <= 0.25
 
 
 def test_brief_bump_spike_rejected():
@@ -104,18 +106,26 @@ def test_hysteresis_no_chatter_between_035_and_060():
   assert transitions == 0
 
 
-def test_exit_after_100ms_below_035():
+def test_torque_dip_alone_does_not_end_blend_while_wheel_held_off_path():
   b = SteerBlend()
-  engage(b, tau=1.2)
+  engage(b, tau=1.2, theta_op=0.0, theta=4.0)
+  run(b, 50, tau=1.2, theta_op=0.0, theta=4.0)
+  run(b, 200, tau=0.0, theta_op=0.0, theta=4.0)  # torque gone, wheel still held 4 deg off
+  assert b.mode == "blend"
+  assert b.delta == pytest.approx(4.0, abs=0.05)
+
+
+def test_return_once_wheel_comes_back_to_path():
+  b = SteerBlend()
+  engage(b, tau=1.2, theta_op=0.0, theta=4.0)
+  run(b, 50, tau=1.2, theta_op=0.0, theta=4.0)
   n = 0
   while b.mode == "blend" and n < 200:
-    b.step(0.0, 0.0, 0.0)
+    b.step(0.0, 0.3, 0.0)
     n += 1
   assert b.mode == "return"
-  assert 0.10 <= n * DT <= 0.30
+  assert 0.15 <= n * DT <= 0.40
 
-
-# ---------- weight, target, clip ----------
 
 def test_smoothstep_and_weight_endpoints():
   assert smoothstep(-1) == 0 and smoothstep(2) == 1 and smoothstep(0.5) == 0.5
@@ -125,69 +135,61 @@ def test_smoothstep_and_weight_endpoints():
   assert b.alpha == pytest.approx(1.0, abs=1e-3)
 
 
-def test_alpha_rise_faster_than_fall():
+def test_follow_is_consistent_when_torque_dips():
+  # Same wheel position, torque falling from 1.8 to 0.4: the command stays with the wheel.
   b = SteerBlend()
-  engage(b, tau=1.8)
-  a0 = b.alpha
-  run(b, 10, tau=1.8)
-  rise = b.alpha - a0
-  run(b, 100, tau=1.8)
-  top = b.alpha
-  # drop torque to just above hold so target weight ~0 but stay in blend
-  run(b, 10, tau=0.40)
-  fall = top - b.alpha
+  engage(b, tau=1.8, theta_op=0.0, theta=3.0)
+  run(b, 100, tau=1.8, theta_op=0.0, theta=3.0)
+  top = b.delta
+  run(b, 50, tau=0.40, theta_op=0.0, theta=3.0)
   assert b.mode == "blend"
-  assert rise > fall
+  assert top == pytest.approx(3.0, abs=0.05)
+  assert b.delta == pytest.approx(top, abs=0.05)
 
 
-def test_dynamic_target_torque_lead_and_offset_clip():
+def test_follow_tracks_wheel_and_offset_clip():
   b = SteerBlend()
-  engage(b, tau=1.35, theta_op=0.0, theta=0.0)
-  run(b, 400, tau=1.35, theta_op=0.0, theta=0.0)
-  # alpha->~ (1.35-0.35)/1.45 smoothstep; target = 1.1*(1.35-0.35)=1.1 deg
-  w = smoothstep((1.35 - 0.35) / 1.45)
-  assert b.delta == pytest.approx(w * 1.1, abs=0.05)
+  engage(b, tau=1.35, theta_op=0.0, theta=2.0)
+  run(b, 400, tau=1.35, theta_op=0.0, theta=2.0)
+  assert b.delta == pytest.approx(2.0, abs=0.05)  # command follows the wheel
   b2 = SteerBlend()
-  engage(b2, tau=6.0, theta_op=-10.0, theta=5.0)
-  run(b2, 400, tau=6.0, theta_op=-10.0, theta=5.0)
-  assert b2.delta == pytest.approx(15.0, abs=1e-3)
+  engage(b2, tau=6.0, theta_op=-10.0, theta=25.0)
+  run(b2, 400, tau=6.0, theta_op=-10.0, theta=25.0)
+  assert b2.delta == pytest.approx(sb.speed_sched(15.0, 30.0, sb.DEFAULT_V_EGO), abs=1e-3)  # highway cap (~15.8 at the default 56 mph)
 
 
-def test_rate_lead_only_same_direction_and_capped():
-  def final_delta(rate_sign, tau=1.0, speed=50.0):
-    b = SteerBlend()
-    ang = [0.0]
-    engage(b, tau=tau)
-    for _ in range(300):
-      ang[0] += rate_sign * speed * DT
-      b.step(ang[0], ang[0], tau)  # op follows wheel: offset measured from wheel
-    return b
-  same = final_delta(+1)
-  opp = final_delta(-1)
-  assert same.delta > opp.delta + 1.0  # same-direction lead adds
-  fast = final_delta(+1, speed=500.0)
-  # lead capped at 8 deg
-  assert fast.delta <= 15.0
-  w = fast.alpha
-  base = 1.1 * (1.0 - 0.35)
-  assert fast.delta == pytest.approx(min(15.0, w * (base + 8.0)), abs=0.1)
+def test_follow_tracks_moving_wheel():
+  b = SteerBlend()
+  engage(b, tau=1.0)
+  ang = 0.0
+  errs = []
+  for _ in range(60):  # stays inside the highway offset cap
+    ang += 20.0 * DT
+    out = b.step(0.0, ang, 1.0)
+    errs.append(abs(out - ang))
+  assert max(errs[50:]) < 1.0  # follows the moving wheel closely
 
 
 def test_negative_push_mirrors():
   b = SteerBlend()
-  engage(b, tau=-1.35)
-  run(b, 400, tau=-1.35)
-  assert b.delta < -0.3
+  engage(b, tau=-1.35, theta_op=0.0, theta=-2.0)
+  run(b, 400, tau=-1.35, theta_op=0.0, theta=-2.0)
+  assert b.delta == pytest.approx(-2.0, abs=0.05)
   assert b.push_sign == -1
 
 
-# ---------- mirrored return ----------
-
 def _blend_then_release(b, push_s=1.0, tau=1.2, theta_op=0.0, theta=2.0):
+  # Weighted follow: letting go of the torque alone does not end the blend while
+  # the wheel is held off openpilot's path; the wheel has to come back to it.
   engage(b, tau=tau, theta_op=theta_op, theta=theta)
   run(b, int(push_s / DT), tau=tau, theta_op=theta_op, theta=theta)
-  while b.mode == "blend":
-    b.step(theta_op, theta, 0.0)
+  n = 0
+  while b.mode == "blend" and n < 500:
+    # Wheel brought back near openpilot's path but not all the way onto it,
+    # so the return itself can be observed (a wheel fully back ends it).
+    b.step(theta_op, theta_op + 1.0, 0.0)
+    n += 1
+  assert b.mode == "return"
 
 
 def test_return_duration_clamped():
@@ -205,16 +207,18 @@ def test_return_duration_clamped():
 def test_return_rate_cap_uses_swerve_peak_clamped_6_40():
   b = SteerBlend()
   _blend_then_release(b)  # no wheel motion -> floor 6 deg/s
-  assert b.ret_rate_lim == pytest.approx(6.0)
+  assert b.ret_rate_lim == pytest.approx(40.0)  # wheel brought back to the path at ~20 deg/s
   b = SteerBlend()
   engage(b, tau=1.2)
   ang = 0.0
   for _ in range(100):
     ang += 100.0 * DT
     b.step(0.0, ang, 1.2)
-  while b.mode == "blend":
+  n = 0
+  while b.mode == "blend" and n < 500:
     b.step(0.0, ang, 0.0)
-  assert b.ret_rate_lim == pytest.approx(40.0)
+    n += 1
+  assert b.ret_rate_lim == pytest.approx(40.0)  # capped at 40
 
 
 def test_return_follows_hermite_and_lands_on_openpilot():
@@ -242,7 +246,10 @@ def test_return_follows_hermite_and_lands_on_openpilot():
 def test_repush_mid_return_resumes_blending():
   b = SteerBlend()
   _blend_then_release(b, push_s=1.0)
-  run(b, 20, tau=0.0, theta=2.0)
+  n = 0
+  while b.mode == "blend" and n < 100:
+    b.step(0.0, 0.0, 0.0)
+    n += 1
   assert b.mode == "return"
   b.step(0.0, 2.0, 1.2)
   # filter needs a few frames to cross 0.60
@@ -277,11 +284,14 @@ def test_opposite_side_start_blinker_lane_change_ends_immediately():
   engage(b, tau=1.2, theta_op=0.0, theta=2.0)
   run(b, 60, tau=1.2, theta_op=0.0, theta=2.0)
   run(b, 60, tau=1.2, theta_op=8.0, theta=2.0)
-  assert b.delta < 0 and b.push_sign > 0
+  # Weighted follow keeps the command with the wheel (6 deg behind openpilot).
+  assert b.delta == pytest.approx(-6.0, abs=0.1)
+  # Once the driver eases off and the wheel is back near openpilot's path the
+  # blend returns smoothly and lands on openpilot.
   out = None
-  for _ in range(200):
-    out = b.step(8.0, 2.0, 0.0)
-    if b.mode != "blend":
+  for _ in range(400):
+    out = b.step(8.0, 7.8, 0.0)
+    if b.mode == "idle":
       break
   assert b.mode == "idle"
   assert out == 8.0
@@ -411,3 +421,69 @@ def test_ui_parity_release_blend_selector_next_to_handoff():
   from openpilot.selfdrive.ui.layouts.settings import nap_content
   assert nap_content.LAT_HANDOFF_MODE_LABELS == ["Release", "Blend"]
   assert nap_content.LAT_HANDOFF_MODE_DEFAULT == 1
+
+
+# ---------- weighted follow + speed gradient (Dec 29) ----------
+
+def test_speed_gradient_matches_dec24_curve():
+  mph = sb.MPH_TO_MS
+  expect_on = {1: 1.30, 5: 1.27, 10: 1.17, 15: 1.03, 20: 0.90, 25: 0.81, 30: 0.75,
+               35: 0.71, 40: 0.68, 45: 0.66, 50: 0.65}
+  for v, e in expect_on.items():
+    assert sb.speed_sched(sb.TAU_ON_NM, sb.LOW_SPEED_VALUES["tau_on"], v * mph) == pytest.approx(e, abs=0.006)
+  assert sb.speed_sched(sb.OFFSET_MAX_DEG, sb.LOW_SPEED_VALUES["offset_max"], 1 * mph) == pytest.approx(30.0, abs=0.05)
+  assert sb.speed_sched(sb.OFFSET_MAX_DEG, sb.LOW_SPEED_VALUES["offset_max"], 15 * mph) == pytest.approx(24.2, abs=0.1)
+  assert sb.speed_sched(sb.OFFSET_MAX_DEG, sb.LOW_SPEED_VALUES["offset_max"], 60 * mph) == pytest.approx(15.7, abs=0.1)
+  # monotone: more allowance the slower the car
+  vals = [sb.speed_shape(v * mph) for v in range(1, 80)]
+  assert all(a >= b for a, b in itertools.pairwise(vals))
+
+
+def test_low_speed_allows_larger_offset_before_cap():
+  b = SteerBlend()
+  mph = sb.MPH_TO_MS
+  for _ in range(60):
+    b.step(0.0, 26.0, 2.0, v_ego=10 * mph)
+  for _ in range(300):
+    b.step(0.0, 26.0, 2.0, v_ego=10 * mph)
+  assert b.mode == "blend"
+  assert b.delta == pytest.approx(26.0, abs=0.1)  # 10 mph cap ~27 deg, so 26 deg is followed
+  b2 = SteerBlend()
+  engage(b2, tau=2.0, theta_op=0.0, theta=26.0)
+  run(b2, 300, tau=2.0, theta_op=0.0, theta=26.0)
+  assert b2.delta == pytest.approx(sb.speed_sched(15.0, 30.0, sb.DEFAULT_V_EGO), abs=1e-3)  # highway cap
+
+
+def test_low_speed_road_torque_below_gradient_does_not_enter():
+  # 0.9 Nm is a push at highway speed but below the ~1.17 Nm entry at 10 mph
+  b = SteerBlend()
+  for _ in range(200):
+    out = b.step(0.0, 0.0, 0.9, v_ego=10 * sb.MPH_TO_MS)
+  assert b.mode == "idle" and out == 0.0
+
+
+def test_reversal_through_path_keeps_following():
+  b = SteerBlend()
+  engage(b, tau=1.2, theta_op=0.0, theta=3.0)
+  run(b, 60, tau=1.2, theta_op=0.0, theta=3.0)
+  run(b, 60, tau=-1.5, theta_op=0.0, theta=-3.0)
+  assert b.mode == "blend"
+  assert b.delta == pytest.approx(-3.0, abs=0.1)
+
+
+def test_blinker_stops_blending():
+  h = SteerBlendHook(P(mode=1))
+  assert hook_out(h) > 0.1
+  out = hook_out(h, blinker=True)
+  assert out == 0.0
+  assert not h.blend.active
+
+
+def test_no_speed_floor_stops_blending():
+  h = SteerBlendHook(P(mode=1))
+  cs = SimpleNamespace(steeringTorque=1.3, steeringAngleDeg=2.0, vEgo=1.0)
+  h.suppress_release()
+  out = 0.0
+  for _ in range(80):
+    out = h.apply(0.0, cs, engaged=True, lat_active=True, lat_authority=1.0, lat_handoff_paused=False)
+  assert out > 0.1
