@@ -176,7 +176,8 @@ class Stoplight:
     out = {"enabled": bool(enabled), "gated": gated, "redLight": False, "green": False, "chime": False,
            "redCount": 0, "greenCount": 0, "redX": -1.0, "redY": -1.0, "reason": "",
            "frameReason": "", "scanMs": 0.0, "speed": float(self.gate.speed or 0.0),
-           "laneRed": False, "laneGreen": False, "laneIntent": str(intent), "laneShape": "", "laneReason": ""}
+           "laneRed": False, "laneGreen": False, "laneIntent": str(intent), "laneShape": "", "laneReason": "",
+           "hudOwnHead": False, "hudRed": False, "hudGreen": False}
     if not gated:
       if self.was_gated:
         self.tracker.reset()
@@ -211,24 +212,25 @@ class Stoplight:
     if lamps is not None:
       res = self.tracker.update(now, lamps)
       dec = self.lane.update(now, lamps, intent, y_full=y_full, v_half=v_half)
-      red_out = dec.own_red if dec.own_head_seen else res.red
-      green_out = dec.own_green if dec.own_head_seen else res.green
       chime_out = dec.own_chime if dec.own_head_seen else res.chime
       reason_out = dec.own_reason if (dec.own_head_seen and dec.own_reason) else res.reason
       if chime_out:
         self.chime_count += 1
-      out.update(redLight=red_out, green=green_out, chime=chime_out, redCount=min(res.red_count, 255),
+      # Keep redLight / green identical to StoplightTracker so behind-lead consumers
+      # (coop red_hold, #506 red-light creep) are unchanged; HUD reads hudRed/hudGreen.
+      out.update(redLight=res.red, green=res.green, chime=chime_out, redCount=min(res.red_count, 255),
                  greenCount=min(res.green_count, 255), redX=res.red_x, redY=res.red_y, reason=reason_out,
                  laneRed=dec.lane_red, laneGreen=dec.lane_green, laneIntent=dec.lane_intent,
-                 laneShape=dec.lane_shape, laneReason=dec.lane_reason)
+                 laneShape=dec.lane_shape, laneReason=dec.lane_reason,
+                 hudOwnHead=dec.own_head_seen, hudRed=dec.own_red, hudGreen=dec.own_green)
     else:
       # No frame this tick: hold the last flags for the HUD, never ding.
       last = self.tracker.last_out
       ldec = self.lane.last
-      out.update(redLight=(ldec.own_red if ldec.own_head_seen else last.red),
-                 green=(ldec.own_green if ldec.own_head_seen else last.green),
+      out.update(redLight=last.red, green=last.green,
                  laneRed=ldec.lane_red, laneGreen=ldec.lane_green, laneIntent=ldec.lane_intent,
-                 laneShape=ldec.lane_shape, laneReason=ldec.lane_reason)
+                 laneShape=ldec.lane_shape, laneReason=ldec.lane_reason,
+                 hudOwnHead=ldec.own_head_seen, hudRed=ldec.own_red, hudGreen=ldec.own_green)
     out["chimeCount"] = self.chime_count
     return out
 

@@ -25,8 +25,9 @@ class StoplightChip:
     """(text, rgba) to draw, or None. age_s: seconds since the last stoplightNAP."""
     try:
       live = msg is not None and age_s <= STALE_S and bool(msg.enabled) and bool(msg.gated)
-      green = live and bool(msg.green)
-      red = live and bool(msg.redLight)
+      use_hud = bool(getattr(msg, "hudOwnHead", False)) if msg is not None else False
+      green = live and bool(msg.hudGreen if use_hud else msg.green)
+      red = live and bool(msg.hudRed if use_hud else msg.redLight)
     except Exception:
       live = green = red = False
     if not live:

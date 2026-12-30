@@ -14,15 +14,20 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ev.lane_green import state as lg_state
 
 MAX_CROSS_WAIT_S = 4.0       # bounded wait if model/radar/obstacle holds after green; then stay paused
+STALE_GRACE_S = 0.75         # tolerate a brief stoplight hiccup without killing an armed hold
+LEAD_CONFIRM_CANCEL_S = 0.50 # momentary crossing-traffic lead_confirmed holds rather than killing immediately
 MODEL_STALE_S = 1.5
+MODEL_HARD_STOP_A = -0.8     # real model stop request (excludes ~ -0.15 standstill idle bias)
 OBSTACLE_STALE_S = 1.5
 RADAR_STALE_S = 1.0
 UNCONFIRMED_PATH_D_M = 12.0  # nearby unconfirmed vehicle in our path -> not "no lead"
 UNCONFIRMED_PATH_Y_M = 1.8
+RADAR_GHOST_PROB = 0.25      # stationary radar-only clutter (e.g. n1743 6.5m prob=0.0)
+RADAR_GHOST_V_MS = 0.6
 CROSS_RADAR_D_M = 22.0       # crossing vehicle in intersection -> hold
 CROSS_RADAR_VLAT_MS = 1.0
 
-_model = {"seen": False, "should_stop": False, "t": 0.0}
+_model = {"seen": False, "should_stop": False, "a_des": 0.0, "t": 0.0}
 _model_sock = None
 _obstacle = {"seen": False, "active": False, "t": 0.0}
 _obstacle_sock = None
@@ -96,7 +101,9 @@ def poll_hold_signals() -> None:
     msg = messaging.recv_one_or_none(_model_sock)
     if msg is not None:
       dmd = msg.drivingModelData
-      _model.update(seen=True, should_stop=bool(dmd.action.shouldStop), t=time.monotonic())
+      _model.update(seen=True, should_stop=bool(dmd.action.shouldStop),
+                    a_des=float(getattr(dmd.action, "desiredAcceleration", -1.0)),
+                    t=time.monotonic())
   except Exception:
     pass
   try:
@@ -113,12 +120,18 @@ def poll_hold_signals() -> None:
 
 
 def unconfirmed_vehicle_in_path(now: float | None = None) -> bool:
-  """True if radar/vision sees a nearby vehicle in our path (even if unconfirmed)."""
+  """True if radar/vision sees a nearby vehicle in our path (even if unconfirmed).
+
+  Excludes stationary radar-only ghost returns (radar=True, modelProb < 0.25, |vLead| < 0.6),
+  matching coop_braking's clear-visibility stationary clutter guard.
+  """
   t = time.monotonic() if now is None else float(now)
   if not (_radar_all["seen"] and _radar_all["valid"]) or (t - float(_radar_all["t"]) > RADAR_STALE_S):
     return False
-  for d_rel, y_rel, _v_lead, _v_lat, _prob, _radar in _radar_all["leads"]:
+  for d_rel, y_rel, v_lead, _v_lat, prob, is_radar in _radar_all["leads"]:
     if 0.0 <= d_rel < UNCONFIRMED_PATH_D_M and abs(y_rel) < UNCONFIRMED_PATH_Y_M:
+      if is_radar and prob < RADAR_GHOST_PROB and abs(v_lead) < RADAR_GHOST_V_MS:
+        continue
       return True
   return False
 
@@ -134,7 +147,9 @@ def cross_traffic_hold_reason(now: float | None = None) -> str:
         return "radar_crossing"
   if _obstacle["seen"] and _obstacle["active"] and (t - float(_obstacle["t"]) <= OBSTACLE_STALE_S):
     return "path_obstacle"
-  if _model["seen"] and _model["should_stop"] and (t - float(_model["t"]) <= MODEL_STALE_S):
+  if (_model["seen"] and _model["should_stop"]
+      and float(_model.get("a_des", -1.0)) <= MODEL_HARD_STOP_A
+      and (t - float(_model["t"]) <= MODEL_STALE_S)):
     return "model_should_stop"
   return ""
 
@@ -142,7 +157,8 @@ def cross_traffic_hold_reason(now: float | None = None) -> str:
 def _log(event: str, **fields) -> None:
   try:
     rec = {"ev": event, **fields}
-    cloudlog.info("lanegreen " + json.dumps(rec, separators=(",", ":")))
+    # errorLogMessage always reaches qlog (same pattern as curvemax in card.py).
+    cloudlog.error("lanegreen " + json.dumps(rec, separators=(",", ":")))
   except Exception:
     pass
 
@@ -155,6 +171,9 @@ class LaneGreenHold:
     self.set_kph: float = 0.0
     self.intent: str = "off"
     self.wait_since_ms: float | None = None
+    self.stale_since_ms: float | None = None
+    self.lead_since_ms: float | None = None
+    self.need_fresh_red: bool = False
     self.last_reason: str = ""
 
   def reset(self, reason: str = "") -> None:
@@ -163,17 +182,27 @@ class LaneGreenHold:
     self.active = False
     self.set_kph = 0.0
     self.wait_since_ms = None
+    self.stale_since_ms = None
+    self.lead_since_ms = None
+    self.need_fresh_red = False
     self.last_reason = reason
 
   def try_arm(self, *, set_kph: float, intent: str, stoplight_live: bool,
               lane_red: bool, lane_green: bool, any_green: bool,
               lane_intent: str, now: float | None = None) -> bool:
-    """Arm on brake release at a fresh red when first in line (no lead)."""
+    """Arm on brake release at a fresh red when first in line (no lead).
+
+    Note: for left turns, any_green (through lanes green while our left arrow is
+    still red, e.g. n1743 between 17:44:52 and 17:45:27) must NOT block arming
+    when lane_red is True and lane_green is False.
+    """
     if not enabled():
       return False
     if intent not in ("off", "left"):
       return False
-    if not (stoplight_live and lane_red and not lane_green and not any_green):
+    if not (stoplight_live and lane_red and not lane_green):
+      return False
+    if intent == "off" and any_green:
       return False
     if lane_intent and lane_intent != intent:
       return False
@@ -186,13 +215,16 @@ class LaneGreenHold:
     self.set_kph = float(set_kph)
     self.intent = intent
     self.wait_since_ms = None
+    self.stale_since_ms = None
+    self.lead_since_ms = None
+    self.need_fresh_red = False
     self.last_reason = "armed"
     _log("arm", intent=intent, set_kph=round(self.set_kph, 1))
     return True
 
   def step(self, *, now_ms: float, intent: str, stoplight_live: bool,
            lane_green: bool, lane_intent: str, lane_shape: str,
-           now: float | None = None) -> str:
+           lead_confirmed: bool = False, now: float | None = None) -> str:
     """Returns 'go', 'hold', or 'cancel'."""
     if not self.active:
       return "cancel"
@@ -203,17 +235,35 @@ class LaneGreenHold:
       self.reset(f"intent:{intent}")
       return "cancel"
     if intent != self.intent:
-      # Blinker toggled between off and left while waiting: re-align, wait for fresh lane_green.
+      # Blinker toggled between off and left while waiting: require a fresh
+      # non-green frame for the new intent so a stale latched green can never release.
       self.intent = intent
       self.wait_since_ms = None
-    if not stoplight_live:
-      self.reset("stoplight_stale")
-      return "cancel"
-    if not lane_green:
-      self.wait_since_ms = None
+      self.need_fresh_red = True
+    if lead_confirmed:
+      if self.lead_since_ms is None:
+        self.lead_since_ms = float(now_ms)
+      elif (float(now_ms) - self.lead_since_ms) >= LEAD_CONFIRM_CANCEL_S * 1000.0:
+        self.reset("lead_appeared")
+        return "cancel"
       return "hold"
+    self.lead_since_ms = None
+    if not stoplight_live:
+      if self.stale_since_ms is None:
+        self.stale_since_ms = float(now_ms)
+      elif (float(now_ms) - self.stale_since_ms) >= STALE_GRACE_S * 1000.0:
+        self.reset("stoplight_stale")
+        return "cancel"
+      return "hold"
+    self.stale_since_ms = None
     if lane_intent != intent:
       self.wait_since_ms = None
+      return "hold"
+    if not lane_green:
+      self.need_fresh_red = False
+      self.wait_since_ms = None
+      return "hold"
+    if self.need_fresh_red:
       return "hold"
     # Strict shape sanity double-check (defense in depth).
     if intent == "off" and lane_shape != "round":

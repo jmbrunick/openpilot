@@ -300,9 +300,16 @@ class LaneLightSelector:
               ok = False
               reason = "hold:conflict_red"
           elif self.intent == "left":
-            ok = sh == "left" and h["x"] < tk.REF_WIDTH * sc * 0.8
-            if not ok and sh == "round":
-              reason = "hold:permissive_round"
+            dy_head = float(g["y"]) - float(h["y"])
+            s_head = max(float(h["size"]), 10.0 * sc)
+            fifth_section = dy_head >= 2.8 * s_head and abs(float(g["x"]) - float(h["x"])) <= max(8.0 * sc, 0.3 * s_head)
+            red_is_left = self._shape_red(h) == "left"
+            ok = sh == "left" and h["x"] < tk.REF_WIDTH * sc * 0.8 and (red_is_left or fifth_section)
+            if not ok:
+              if sh == "round":
+                reason = "hold:permissive_round"
+              elif sh == "left":
+                reason = "hold:unconfirmed_red_arrow"
           if ok:
             self.lane_green_latched = True
             self.lane_green_shape = sh
