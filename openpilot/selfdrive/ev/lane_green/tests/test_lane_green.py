@@ -64,7 +64,7 @@ def _synth_frame(specs: list[tuple[str, str, float, float, int]], night: bool = 
 def _reset_state(monkeypatch):
   fp = FakeParams({"EVLaneGreenResume": True})
   monkeypatch.setattr(lg_resume, "_params", fp)
-  lg_resume._model.update(seen=False, should_stop=False, t=0.0)
+  lg_resume._model.update(seen=False, should_stop=False, a_des=0.0, t=0.0)
   lg_resume._obstacle.update(seen=False, active=False, t=0.0)
   lg_resume._radar_all.update(seen=False, valid=False, leads=(), t=0.0)
   lg_resume._blinker_pub.update(intent=None, t=-1e9)
@@ -296,13 +296,27 @@ def test_green_before_arming_never_arms():
   assert not s.coop.lane_green_hold.active and not s.eng.enableLongControl
 
 
-def test_unconfirmed_nearby_vehicle_blocks_arming():
+def test_unconfirmed_nearby_vehicle_blocks_arming_but_stationary_radar_ghost_ignored():
+  # Real unconfirmed vehicle (modelProb=0.40) 6 m ahead -> blocks arming.
   s = _stopped_first_in_line(set_mph=35.0)
-  # Radar-only / low-prob stopped car 6 m directly ahead -> NOT "no lead".
-  lg_resume._radar_all.update(seen=True, valid=True, leads=((6.0, 0.2, 0.0, 0.0, 0.15, True),), t=time.monotonic())
+  lg_resume._radar_all.update(seen=True, valid=True, leads=((6.0, 0.2, 0.0, 0.0, 0.40, True),), t=time.monotonic())
   _set_sl(red=True, lane_red=True, lane_intent="off")
   s.step(1, brake=False)
   assert not s.coop.lane_green_hold.active
+
+  # Moving radar target 6 m ahead -> blocks arming even with modelProb=0.
+  s2 = _stopped_first_in_line(set_mph=35.0)
+  lg_resume._radar_all.update(seen=True, valid=True, leads=((6.0, 0.2, 1.5, 0.0, 0.0, True),), t=time.monotonic())
+  _set_sl(red=True, lane_red=True, lane_intent="off")
+  s2.step(1, brake=False)
+  assert not s2.coop.lane_green_hold.active
+
+  # Stationary radar-only clutter (prob=0.0, v=0.0, like n1743) -> does not block arming.
+  s3 = _stopped_first_in_line(set_mph=35.0)
+  lg_resume._radar_all.update(seen=True, valid=True, leads=((6.5, 0.3, 0.0, 0.0, 0.0, True),), t=time.monotonic())
+  _set_sl(red=True, lane_red=True, lane_intent="off")
+  s3.step(1, brake=False)
+  assert s3.coop.lane_green_hold.active
 
 
 def test_cross_traffic_holds_then_resumes_when_clear_or_times_out():
@@ -311,11 +325,11 @@ def test_cross_traffic_holds_then_resumes_when_clear_or_times_out():
   _set_sl(red=True, lane_red=True, lane_intent="off")
   s.step(1, brake=False)
   assert s.coop.lane_green_hold.active
-  lg_resume._model.update(seen=True, should_stop=True, t=time.monotonic())
+  lg_resume._model.update(seen=True, should_stop=True, a_des=-1.2, t=time.monotonic())
   _set_sl(red=False, green=True, lane_green=True, lane_intent="off", lane_shape="round")
   s.step(150, brake=False)  # 1.5 s
   assert not s.eng.enableLongControl and s.coop.lane_green_hold.active
-  lg_resume._model.update(seen=True, should_stop=False, t=time.monotonic())
+  lg_resume._model.update(seen=True, should_stop=True, a_des=-0.15, t=time.monotonic())
   s.step(1, brake=False)
   assert s.eng.enableLongControl
 
@@ -375,4 +389,102 @@ def test_wiring():
   assert "EV_LANE_GREEN_RESUME" in (ROOT / "openpilot/selfdrive/ui/layouts/settings/driving_mannerisms.py").read_text()
   assert '"EVLaneGreenResume"' in (ROOT / "openpilot/selfdrive/ui/layouts/settings/nap_content.py").read_text()
   assert "note_radar_all" in (ROOT / "openpilot/selfdrive/car/card.py").read_text()
-  assert "gentle_launch_accel_cap" in (ROOT / "openpilot/selfdrive/controls/lib/longitudinal_planner.py").read_text()
+  assert "hudOwnHead @19 :Bool;" in capnp
+  assert "hudRed @20 :Bool;" in capnp
+  assert "hudGreen @21 :Bool;" in capnp
+  lp_txt = (ROOT / "openpilot/selfdrive/controls/lib/longitudinal_planner.py").read_text()
+  assert "gentle_launch_accel_cap" in lp_txt
+  assert "self.prev_accel_clip[1] = min(self.prev_accel_clip[1], lg_cap)" in lp_txt
+
+
+# --- 5. Review regressions (bloom, HUD separation, blinker toggle, grace, qlog)
+def test_bloomed_round_lamp_rejected_as_left_arrow():
+  # Slightly elliptical/bloomed circle (fill ratio > 0.72) must never classify as left/right arrow.
+  y_full, v_half = _synth_frame([("green", "round", 1075, 560, 32)], night=True)
+  # Add slight horizontal bloom on the left side of the circle (mimicking a09 x=1075).
+  y_full[554:566, 1054:1062] = 235
+  v_half[277:283, 527:531] = 40
+  crop = lg_shape.extract_crop(y_full, v_half, 1075, 560)
+  assert lg_shape.classify_lamp_shape(_lamp("green", 1075, 560, 32), crop) != "left"
+
+
+def test_left_auto_resume_requires_red_left_arrow_or_fifth_section():
+  sel = lg_sel.LaneLightSelector()
+  # Red phase looks round (not a left arrow) and green is normal 3-section spacing (dy ~ 2.0 * size).
+  y_red, v_red = _synth_frame([("red", "round", 1075, 500, 28)])
+  for i in range(8):
+    sel.update(i * 0.25, [_lamp("red", 1075, 500)], "left", y_red, v_red)
+  y_grn, v_grn = _synth_frame([("green", "left", 1075, 556, 28)])
+  for i in range(8, 15):
+    dec = sel.update(i * 0.25, [_lamp("green", 1075, 556)], "left", y_grn, v_grn)
+    assert not dec.lane_green
+
+  # 5-section head (shared round red at top, green left arrow >= 2.8*size below) IS accepted.
+  sel5 = lg_sel.LaneLightSelector()
+  y_red5, v_red5 = _synth_frame([("red", "round", 1050, 300, 28)])
+  for i in range(8):
+    sel5.update(i * 0.25, [_lamp("red", 1050, 300)], "left", y_red5, v_red5)
+  y_grn5, v_grn5 = _synth_frame([("green", "left", 1050, 410, 28)])
+  for i in range(8, 15):
+    dec5 = sel5.update(i * 0.25, [_lamp("green", 1050, 410)], "left", y_grn5, v_grn5)
+  assert dec5.lane_green and dec5.lane_shape == "left"
+
+
+def test_left_turn_arms_even_when_through_any_green_is_true():
+  s = _stopped_first_in_line(set_mph=40.0, left=True)
+  # Through lanes already turned green (raw green=True), while our left arrow is still red.
+  _set_sl(red=True, green=True, lane_red=True, lane_green=False, lane_intent="left")
+  s.step(1, brake=False)
+  assert s.coop.lane_green_hold.active
+
+
+def test_blinker_toggle_mid_hold_rejects_stale_latched_green():
+  hold = lg_resume.LaneGreenHold()
+  assert hold.try_arm(set_kph=60.0, intent="off", stoplight_live=True,
+                      lane_red=True, lane_green=False, any_green=False, lane_intent="off", now=10.0)
+  # Driver flips left blinker while armed; stoplightd hasn't updated yet and still reports green.
+  act = hold.step(now_ms=11000.0, intent="left", stoplight_live=True,
+                  lane_green=True, lane_intent="left", lane_shape="left", now=11.0)
+  assert act == "hold" and hold.need_fresh_red
+  # Once stoplightd reports not-green for the new intent, a subsequent real green releases.
+  act2 = hold.step(now_ms=11200.0, intent="left", stoplight_live=True,
+                   lane_green=False, lane_intent="left", lane_shape="", now=11.2)
+  assert act2 == "hold" and not hold.need_fresh_red
+  act3 = hold.step(now_ms=12000.0, intent="left", stoplight_live=True,
+                   lane_green=True, lane_intent="left", lane_shape="left", now=12.0)
+  assert act3 == "go"
+
+
+def test_brief_stale_stoplight_and_momentary_lead_confirm_survive_hold():
+  hold = lg_resume.LaneGreenHold()
+  assert hold.try_arm(set_kph=60.0, intent="off", stoplight_live=True,
+                      lane_red=True, lane_green=False, any_green=False, lane_intent="off", now=10.0)
+  # 0.4 s stale stoplight hiccup holds without cancelling.
+  assert hold.step(now_ms=10200.0, intent="off", stoplight_live=False,
+                   lane_green=False, lane_intent="off", lane_shape="", now=10.2) == "hold"
+  assert hold.step(now_ms=10600.0, intent="off", stoplight_live=False,
+                   lane_green=False, lane_intent="off", lane_shape="", now=10.6) == "hold"
+  # Recovers when live returns.
+  assert hold.step(now_ms=10700.0, intent="off", stoplight_live=True,
+                   lane_green=False, lane_intent="off", lane_shape="", now=10.7) == "hold"
+  # Momentary 0.3 s crossing lead confirmation holds without cancelling.
+  assert hold.step(now_ms=11000.0, intent="off", stoplight_live=True,
+                   lane_green=False, lane_intent="off", lane_shape="", lead_confirmed=True, now=11.0) == "hold"
+  assert hold.step(now_ms=11300.0, intent="off", stoplight_live=True,
+                   lane_green=False, lane_intent="off", lane_shape="", lead_confirmed=True, now=11.3) == "hold"
+  assert hold.step(now_ms=11400.0, intent="off", stoplight_live=True,
+                   lane_green=False, lane_intent="off", lane_shape="", lead_confirmed=False, now=11.4) == "hold"
+  # Sustained >0.5 s lead confirmation cancels.
+  assert hold.step(now_ms=12000.0, intent="off", stoplight_live=True,
+                   lane_green=False, lane_intent="off", lane_shape="", lead_confirmed=True, now=12.0) == "hold"
+  assert hold.step(now_ms=12600.0, intent="off", stoplight_live=True,
+                   lane_green=False, lane_intent="off", lane_shape="", lead_confirmed=True, now=12.6) == "cancel"
+
+
+def test_decision_logs_use_cloudlog_error_for_qlog(monkeypatch):
+  logged: list[str] = []
+  monkeypatch.setattr(lg_resume.cloudlog, "error", lambda msg: logged.append(str(msg)))
+  hold = lg_resume.LaneGreenHold()
+  hold.try_arm(set_kph=60.0, intent="off", stoplight_live=True,
+               lane_red=True, lane_green=False, any_green=False, lane_intent="off", now=10.0)
+  assert any("lanegreen " in m and '"ev":"arm"' in m for m in logged)

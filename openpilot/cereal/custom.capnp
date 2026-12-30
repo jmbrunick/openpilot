@@ -252,6 +252,9 @@ struct StoplightNAP @0xf98d843bfd7004a3 {
   laneIntent @16 :Text;      # blinker intent used: off / left / right / hazard
   laneShape @17 :Text;       # confirmed green shape: round / left / right / unknown
   laneReason @18 :Text;      # compact lane-green decision reason
+  hudOwnHead @19 :Bool;      # true when HUD should show lane-specific hudRed/hudGreen
+  hudRed @20 :Bool;          # lane-specific red flag for HUD (redLight stays tracker-raw)
+  hudGreen @21 :Bool;        # lane-specific green flag for HUD (green stays tracker-raw)
 }
 
 struct CustomReserved7 @0xb86e6369214c01c8 {
