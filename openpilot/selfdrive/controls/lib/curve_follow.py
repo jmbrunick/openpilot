@@ -157,15 +157,6 @@ LOW_V1_MS = 8.0
 LOW_HORIZON_S = 2.5
 LOW_HORIZON_BAND_S = 0.5
 
-# Blinkered launch from a stop into a turn. Curve follow itself is inactive
-# below MIN_V_MS and its corner speed is floored at CF_SPEED_FLOOR_MS, so a
-# blinker launch with no lead ahead would otherwise accelerate toward the set
-# speed. While the blinker is on and the car is slow, the tightest turn the
-# path shows within the low-speed horizon caps acceleration at Justin's own
-# corner speed for that radius (no floor). Accel ceiling only: below that
-# speed it never brakes, and it does not change the set speed.
-TURN_LAUNCH_MAX_V_MS = LOW_V1_MS
-
 # Overall confidence (lead-law style ramp).
 CONF_RATE_BASE_1_S = 2.0
 CONF_RATE_URGENT_1_S = 30.0
@@ -554,33 +545,7 @@ class CurveFollow:
     self.raw = a_c
     out = self._slew(v, a_c, dt, gated_off=not ctx_ok)
     self._since_bound = 0.0 if out < -DEADBAND_MS2 else self._since_bound + dt
-    launch_a = self._blinker_launch_ceiling(v, ts, blinker, path_ok and ctx_ok)
-    if launch_a is not None:
-      out = min(out, launch_a)
     return out
-
-  def _blinker_launch_ceiling(self, v: float, ts, blinker: bool, path_ok: bool) -> float | None:
-    # Accel ceiling for a slow blinkered launch into a turn, or None.
-    # Tightest filtered curvature within the low-speed horizon, unfloored
-    # corner speed for that radius. Never asks for braking: at or above the
-    # corner speed the ceiling is 0 (coast), so only the normal curve
-    # ceiling brakes.
-    if not blinker or not path_ok or self._kf is None or ts is None:
-      return None
-    if v >= TURN_LAUNCH_MAX_V_MS:
-      return None
-    k_tight = 0.0
-    for t, k in zip(ts, self._kf, strict=False):
-      if 0.0 <= float(t) <= LOW_HORIZON_S + LOW_HORIZON_BAND_S:
-        k_tight = max(k_tight, abs(float(k)))
-    v_turn = corner_speed(k_tight) if k_tight > 0.0 else None
-    if v_turn is None or v_turn >= CF_SPEED_FLOOR_MS:
-      return None  # no tight turn ahead
-    fade = 1.0 - _smooth01((v - LOW_V0_MS) / (LOW_V1_MS - LOW_V0_MS))
-    if fade <= 0.0:
-      return None
-    ceiling = max(0.0, speed_ceiling_accel(v, v_turn))
-    return FREE_A_MS2 + fade * (ceiling - FREE_A_MS2)
 
   def _end_event(self) -> float:
     """Drop the event latch and the jerk-limited output state; the term is free."""
