@@ -21,6 +21,7 @@ from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware.hw import Paths
 from openpilot.selfdrive.monitoring.nap_vision_check import migrate_vision_check_param
 from openpilot.system.manager.nap_training_migration import migrate_training_version
+from openpilot.selfdrive.ev.map_backup.worker import start_map_backup
 from openpilot.selfdrive.ev.settings_backup import (
   migrate_nap_map_data,
   migrate_nap_to_ev_params,
@@ -156,6 +157,7 @@ def manager_thread() -> None:
 
   started_prev = False
   ignition_prev = False
+  start_map_backup()
 
   while True:
     sm.update(1000)
@@ -167,6 +169,7 @@ def manager_thread() -> None:
     elif not started and started_prev:
       params.clear_all(ParamKeyFlag.CLEAR_ON_OFFROAD_TRANSITION)
       save_ev_settings_backup(params)
+      start_map_backup()
 
     ignition = any(ps.ignitionLine or ps.ignitionCan for ps in sm['pandaStates'] if ps.pandaType != log.PandaState.PandaType.unknown)
     if ignition and not ignition_prev:
