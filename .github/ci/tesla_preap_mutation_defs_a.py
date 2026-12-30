@@ -413,7 +413,7 @@ MUTATIONS_A = (
     name="unified-lead-decel-anticipation-removed",
     source_path="openpilot/selfdrive/controls/lib/unified_lead.py",
     original=b'      a_eff = a_law - lead_decel_anticipation(self._a_f, self._lead_jerk, gap, v_ego) * w_antic\n',
-    replacement=b'    a_eff = a_law\n',
+    replacement=b'      a_eff = a_law\n',
     test_nodes=(
       f"{UNIFIED_TEST_PATH}::test_real_lead_brake_onset_is_anticipated_but_gradual_slowdown_is_not",
     ),
