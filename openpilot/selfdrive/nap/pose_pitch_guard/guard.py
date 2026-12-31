@@ -26,8 +26,8 @@ from __future__ import annotations
 import math
 
 V_EGO_MIN_MS = 3.0
-V_ERR_TRIP_MS = 5.0
-V_ERR_CLEAR_MS = 2.5
+V_ERR_TRIP_MS = 3.0
+V_ERR_CLEAR_MS = 1.5
 MAX_PITCH_RATE_RAD_S = 0.20
 MAX_PITCH_STEP_RAD = 0.035  # ~2.0 deg single-update jump
 HOLD_S = 0.50
