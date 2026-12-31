@@ -1343,6 +1343,19 @@ if _blinker_cancel_reminder is not None:
     ET.WARNING: blinker_cancel_reminder_alert,
   }
 
+# NAP radar-camera auto-alignment: once-per-drive informational notice. No sound, no disengage.
+_radar_align_alert = getattr(EventName, "radarAlignNeedsAdjustment", None)
+if _radar_align_alert is not None:
+  _radar_align_banner = Alert(
+    "Radar alignment needs adjustment",
+    "Auto-corrected; align radar when convenient",
+    AlertStatus.normal, AlertSize.mid,
+    Priority.LOW, VisualAlert.none, AudibleAlert.none, 5.0)
+  EVENTS[_radar_align_alert] = {
+    ET.WARNING: _radar_align_banner,
+    ET.PERMANENT: _radar_align_banner,
+  }
+
 # NAP lane-center trim: correction near its cap. No sound, no disengage.
 _lane_trim_recal = getattr(EventName, "laneCenterTrimRecalibrate", None)
 if _lane_trim_recal is not None:

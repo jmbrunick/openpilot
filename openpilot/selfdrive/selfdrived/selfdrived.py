@@ -641,6 +641,10 @@ class SelfdriveD:
         fallback_evt = getattr(EventName, "radarPreferFallback", None)
         if fallback_evt is not None:
           self.events.add(fallback_evt)
+      if getattr(self.sm['radarState'], "radarAlignAlert", False):
+        align_evt = getattr(EventName, "radarAlignNeedsAdjustment", None)
+        if align_evt is not None:
+          self.events.add(align_evt)
     if CS.canTimeout:
       self.events.add(EventName.canBusMissing)
     elif not CS.canValid:
