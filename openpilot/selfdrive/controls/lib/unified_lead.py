@@ -401,6 +401,14 @@ UNCORR_STAT_V_LO_MS = 1.5
 UNCORR_STAT_V_HI_MS = 3.0
 UNCORR_STAT_VIS_LO_M = 55.0
 UNCORR_STAT_VIS_HI_M = 75.0
+# Imminent close range. A crossing vehicle can sit ~8–12 m ahead before the
+# lateral-speed fit classifies it, and that window must keep full braking.
+# Distance, not time-to-collision: the Dec 30 overpass lead was already at
+# TTC 1.27–2.29 s while still 26–50 m away, and the roadside lead reached
+# TTC 2.38 s at 37 m. Those leads ended at 26.4 m and 37.4 m, so full
+# braking returns only inside 15 m and is unchanged from 20 m outward.
+UNCORR_IMMINENT_FULL_M = 15.0
+UNCORR_IMMINENT_NONE_M = 20.0
 
 # Far rapid-brake path. Full credit inside our own half-width. None once
 # the lead is past a lane line (drifting out, adjacent lane, or a lateral
@@ -811,6 +819,10 @@ def uncorroborated_radar_scale(a_cmd: float, gap: float, y_rel: float = 0.0,
   if math.isfinite(vlat):
     cross_w = max(cross_w, _smooth01((vlat - 0.5 * CROSS_VY_MS) / (0.5 * CROSS_VY_MS)))
   stat_w *= (1.0 - cross_w)
+  imminent_w = 1.0 - _smooth01(
+    (g - UNCORR_IMMINENT_FULL_M) / (UNCORR_IMMINENT_NONE_M - UNCORR_IMMINENT_FULL_M)
+  )
+  stat_w *= (1.0 - imminent_w)
   active_w = far_w + (1.0 - far_w) * stat_w
   if active_w <= 0.0:
     return a
