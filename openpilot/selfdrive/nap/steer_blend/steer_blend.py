@@ -1,37 +1,42 @@
-"""EV steering torque blend with gentle return (Pre-AP, angle steering).
+"""EV steering admittance blend with gentle return (Pre-AP, angle steering).
 
 Settings -> EV -> Steering: "Handoff Style" selects Release (0) or Blend (1)
 on EVLatHandoffMode (default 1 = Blend on ev-alpha). It only matters while
 Soft Lateral Handoff (EVDriverLatHandoff) is On:
   Release: the existing push-to-take / release-to-give-back lat_yield, unchanged.
-  Blend:   a driver push smoothly moves the commanded steering angle with the
-           driver's wheel (plus a modest lead so it does not drag behind his
-           motion), holds steadily without push-back when torque eases, and
-           returns gently to openpilot's path from any offset once hands come off.
+  Blend:   a driver push drives a critically damped admittance follow that
+           scales smoothly with net driver torque (driver torque minus expected
+           vehicle/rack torque), never leads the measured wheel by more than a
+           small torque-scaled margin (zero overshoot), settles cleanly where
+           the driver holds the wheel with no push-back, and returns lightly
+           and slowly to openpilot's path once hands come off.
 
-Speed gradient & dynamic entry (derived from 9-drive, 1.0M-sample 100 Hz analysis):
+Unified continuous speed curve (no speed bands; 0 mph to highway):
   shape(v)  = 1 / (1 + (max(v_mph, 1) / 18) ** 2.5)
   value(v)  = highway_floor + (low_speed - highway_floor) * shape(v)
   lag_behind = max(0, -(theta - cmd_ref) * sign(des_rate_f)) when |des_rate_f| >= 5
   tau_dyn    = min(1.10, 0.045 * lag_behind + 0.014 * |des_rate_f|)
-  tau_on(v)  = 0.55 + (0.25 + tau_dyn) * shape(v)  (70 ms hold + 0.015 Nm*s impulse)
-  Straight/steady low-speed entry stays light (0.55 -> 0.80 Nm); the floor rises
-  dynamically only during openpilot's own fast low-speed turn-ins to ride over
-  EPAS lag and torsion-bar ringing. Re-entry from return requires the same 70 ms
-  persistence buffer. The speed gradient also schedules the hold deadband
-  (0.28 -> 0.55 Nm), offset cap (15 -> 50 deg), hands-off dwell (0.35 -> 0.55 s),
-  and gentle return rate (6 deg/s highway -> 14 deg/s low speed, 1.2–4.0 s).
+  tau_on(v)  = 0.55 + (0.25 + tau_dyn) * shape(v)  (60 ms hold + 0.015 Nm*s impulse)
 
-Hands-off exit & return:
+Admittance-style follow:
+  tau_net     = max(0, |tau_f| - tau_drive(v))   (tau_drive: 0.12 -> 0.25 Nm)
+  target_rate = sign(tau_f) * adm_gain(v) * tau_net  (45 -> 160 deg/s/Nm)
+  adm_rate    first-order critically damped filter (25 ms time constant)
+  margin      = margin_max(v) * min(1, tau_net / 0.80)  (0.55 -> 0.90 deg max)
+  In the push direction, the commanded angle advances with adm_rate and stays
+  within [theta, theta + sign * margin]: never lagging behind the wheel (no
+  wrestling) and never pushing past where the driver is steering (no overshoot).
+  When torque eases, margin shrinks to 0 and the command settles onto theta.
+
+Hands-off exit & gentle return:
   Uses a 50 ms filtered wheel rate (rejecting 0.1 deg quantization steps), a
-  leaky quiet timer, and a 2.5 s no-clear-push backstop so an offset can never
-  persist indefinitely. Return runs a smooth Hermite S-curve without clamping to
-  rack lag.
+  leaky quiet timer, and a 2.5 s no-clear-push backstop. Return runs a smooth,
+  very light Hermite S-curve (5 deg/s highway -> 12 deg/s low speed, 1.5–4.5 s).
 
 Escape into Release:
-  - Outside driver blinker turns: sustained deliberate push (>= 1.50 -> 2.00 Nm for 0.15 s) past
-    the speed-scheduled offset cap (blend offset >= 80% of cap, wheel past cap)
-    hands off to Release until authority bleeds back to 1.0.
+  - Outside driver blinker turns: sustained deliberate push (>= 1.50 -> 2.00 Nm
+    for 0.15 s) past the speed-scheduled offset cap (blend offset >= 80% of cap,
+    wheel past cap) hands off to Release until authority bleeds back to 1.0.
   - Latched driver blinker turn (blinker_lat_hold.turn_active, at any speed):
     Release (lat_handoff) owns driver pushes and frees the wheel on its normal
     Release entry. Lane-change blinkers keep Blend.
@@ -50,14 +55,14 @@ MODE_RELEASE = 0
 MODE_BLEND = 1
 MODE_DEFAULT = MODE_BLEND
 
-# Dec 24 unified speed gradient curve
+# Unified continuous speed gradient curve (no speed bands)
 MPH_TO_MS = 0.44704
 SPEED_SHAPE_MPH = 18.0
 SPEED_SHAPE_EXP = 2.5
 DEFAULT_V_EGO = 25.0  # m/s (~56 mph) when speed is unknown -> highway end
 
 # Filtering & dynamic vehicle-envelope entry
-LP_TAU_S = 0.035          # 35 ms low-pass on steeringTorque
+LP_TAU_S = 0.030          # 30 ms low-pass on steeringTorque
 RATE_LP_TAU_S = 0.050     # 50 ms low-pass on wheel & desired angle rates (rejects 0.1 deg quantization)
 TAU_ON_HIGHWAY_NM = 0.55
 TAU_ON_LOW_BASE_NM = 0.80
@@ -65,17 +70,21 @@ DYN_ERR_NM_PER_DEG = 0.045
 DYN_DES_RATE_NM_PER_DEG_S = 0.014
 DYN_DES_RATE_MIN_DEG_S = 5.0
 DYN_MAX_NM = 1.10
-HOLD_S = 0.070            # 70 ms same-direction persistence (idle & return re-entry)
-ENTRY_IMPULSE_NM_S = 0.015  # excess-torque impulse integral above tau_on (rejects 70-150 ms bumps)
+HOLD_S = 0.060            # 60 ms same-direction persistence (idle & return re-entry)
+ENTRY_IMPULSE_NM_S = 0.015  # excess-torque impulse integral above tau_on (rejects bumps/gravel)
 
-# Speed-aware deadband & torque-relief follow
+# Speed-aware deadband & critically damped admittance follow (zero overshoot)
 TAU_HOLD_HIGHWAY_NM = 0.28
 TAU_HOLD_LOW_NM = 0.55
-K_TAU_DEG_PER_NM = 0.5
-TAU_LEAD_MAX_DEG = 3.0
-K_RATE_S = 0.04
-RATE_LEAD_MAX_DEG = 6.0
-FOLLOW_SMOOTH_S = 0.020
+TAU_DRIVE_HIGHWAY_NM = 0.12
+TAU_DRIVE_LOW_NM = 0.25
+ADM_GAIN_HIGHWAY_DEG_S_NM = 45.0
+ADM_GAIN_LOW_DEG_S_NM = 160.0
+ADM_TAU_S = 0.025         # critically damped velocity lag (non-oscillatory)
+MARGIN_MAX_HIGHWAY_DEG = 0.55
+MARGIN_MAX_LOW_DEG = 0.90
+MARGIN_REF_NM = 0.80
+SETTLE_SMOOTH_S = 0.040
 WHEEL_MOVING_DEG_S = 4.0  # on 50 ms filtered wheel rate (0.1 deg LSB -> ~1.7 deg/s)
 CLEAR_TURN_RATE_DEG_S = 8.0
 
@@ -89,7 +98,7 @@ ESCAPE_TAU_HIGHWAY_NM = 1.50
 ESCAPE_TAU_LOW_NM = 2.00
 ESCAPE_HOLD_S = 0.15
 
-# Hands-off exit & gentle return from any offset
+# Hands-off exit & very light, slow return from any offset
 RETURN_NEAR_FRAC = 0.25
 RETURN_NEAR_MIN_DEG = 1.5
 RETURN_NEAR_HOLD_S = 0.15
@@ -97,10 +106,10 @@ QUIET_HOLD_HIGHWAY_S = 0.35
 QUIET_HOLD_LOW_S = 0.55
 QUIET_LEAK_RATIO = 0.5
 NO_PUSH_BACKSTOP_S = 2.5
-RETURN_T_MIN_S = 1.2
-RETURN_T_MAX_S = 4.0
-RETURN_RATE_HIGHWAY_DEG_S = 6.0
-RETURN_RATE_LOW_DEG_S = 14.0
+RETURN_T_MIN_S = 1.5
+RETURN_T_MAX_S = 4.5
+RETURN_RATE_HIGHWAY_DEG_S = 5.0
+RETURN_RATE_LOW_DEG_S = 12.0
 RETURN_TOWARD_RATE_DEG_S = 4.0
 RATE_MAX_DT_S = 0.1
 _EPS = 1e-9
@@ -161,7 +170,7 @@ def release_mode_active(handoff_on: bool, mode: int) -> bool:
 
 
 class SteerBlend:
-  """Torque-relief blend + gentle-return state machine. step() returns the angle to command."""
+  """Critically damped admittance blend + gentle-return state machine."""
 
   def __init__(self, dt: float = 0.01):
     self.dt = float(dt)
@@ -182,6 +191,7 @@ class SteerBlend:
     self.no_push_s = 0.0
     self.delta = 0.0
     self.delta_dot = 0.0
+    self.adm_rate = 0.0
     self.t_blend = 0.0
     self.push_sign = 0.0
     self.ret_t = 0.0
@@ -219,11 +229,13 @@ class SteerBlend:
     self.held = 0.0
     self.hold_imp = 0.0
     self.hold_sign = 0.0
+    self.adm_rate = 0.0
 
   def _start_return(self, v_ego: float) -> None:
     self.mode = "return"
     self.ret_t = 0.0
     self.ret_d0 = self.delta
+    self.adm_rate = 0.0
     self.held = 0.0
     self.hold_imp = 0.0
     self.hold_sign = 0.0
@@ -238,7 +250,7 @@ class SteerBlend:
       self.ret_d0dot = min(ret_rate, max(0.0, self.delta_dot))
     else:
       self.ret_d0dot = 0.0
-    t_for_offset = abs(self.ret_d0) / max(ret_rate * 0.6, 1.0)
+    t_for_offset = abs(self.ret_d0) / max(ret_rate * 0.55, 1.0)
     self.ret_T = min(RETURN_T_MAX_S, max(RETURN_T_MIN_S, t_for_offset))
     self.ret_rate_lim = ret_rate
 
@@ -246,6 +258,7 @@ class SteerBlend:
     self.mode = "idle"
     self.delta = 0.0
     self.delta_dot = 0.0
+    self.adm_rate = 0.0
     self.held = 0.0
     self.hold_imp = 0.0
     self.hold_sign = 0.0
@@ -275,6 +288,7 @@ class SteerBlend:
 
     cap = speed_sched(OFFSET_MAX_HIGHWAY_DEG, OFFSET_MAX_LOW_DEG, v)
     tau_hold = speed_sched(TAU_HOLD_HIGHWAY_NM, TAU_HOLD_LOW_NM, v)
+    tau_drive = speed_sched(TAU_DRIVE_HIGHWAY_NM, TAU_DRIVE_LOW_NM, v)
     quiet_hold = speed_sched(QUIET_HOLD_HIGHWAY_S, QUIET_HOLD_LOW_S, v)
     ret_rate_max = speed_sched(RETURN_RATE_HIGHWAY_DEG_S, RETURN_RATE_LOW_DEG_S, v)
 
@@ -295,7 +309,7 @@ class SteerBlend:
       self.des_rate_f += a_r * (((theta_op - prev_op) / dt) - self.des_rate_f)
     rate = self.rate_f
 
-    # 35 ms torque low-pass (runs even while not allowed so it is settled on re-enable).
+    # 30 ms torque low-pass (runs even while not allowed so it is settled on re-enable).
     a_lp = dt / (LP_TAU_S + dt)
     self.tau_f += a_lp * (tau - self.tau_f)
     tf = self.tau_f
@@ -315,6 +329,10 @@ class SteerBlend:
         sgn = self.hold_sign
         self._start_blend()
         self.push_sign = sgn
+        # Seed delta at current wheel offset if the wheel already moved in push dir.
+        err0 = theta - theta_op
+        if err0 * sgn > 0.0:
+          self.delta = max(-cap, min(cap, err0))
       else:
         return theta_op
     elif self.mode == "blend":
@@ -351,8 +369,8 @@ class SteerBlend:
           or self.no_push_s >= NO_PUSH_BACKSTOP_S - _EPS):
         self._start_return(v)
     elif self.mode == "return":
-      # Re-entry requires the same 70 ms persistence buffer so rack return torque
-      # cannot bounce us back into blend.
+      # Re-entry requires the same persistence + impulse buffer so rack return
+      # torque cannot bounce us back into blend.
       if self._update_hold(a, _sign(tf), tau_on, dt):
         sgn = self.hold_sign
         self._start_blend()
@@ -365,26 +383,44 @@ class SteerBlend:
         self.push_sign = _sign(tf)
       elif abs(err) > 0.5:
         self.push_sign = _sign(err)
-      # Torque relief:
-      # - Pushing above deadband: move command with wheel + modest lead until torque -> ~0.
-      # - Inside deadband & wheel still: hold current offset (zero push-back, zero drift,
-      #   zero windup from residual sensor bias).
-      # - Inside deadband & wheel actively turning: track wheel with zero lead.
-      if a > tau_hold:
-        tau_lead = min(TAU_LEAD_MAX_DEG, K_TAU_DEG_PER_NM * (a - tau_hold)) * _sign(tf)
-        rate_lead = max(-RATE_LEAD_MAX_DEG, min(RATE_LEAD_MAX_DEG, K_RATE_S * rate)) if (rate * tf > 0.0) else 0.0
-        want = max(-cap, min(cap, (theta + tau_lead + rate_lead) - theta_op))
+
+      # Critically damped admittance follow:
+      # Net torque drives angular velocity scaled continuously with speed; the
+      # commanded angle stays within [theta, theta + sign * margin], where margin
+      # scales with net torque up to a small cap (0.55 -> 0.90 deg) and collapses
+      # to 0 when the driver eases off (zero overshoot, zero push-back).
+      adm_gain = speed_sched(ADM_GAIN_HIGHWAY_DEG_S_NM, ADM_GAIN_LOW_DEG_S_NM, v)
+      margin_max = speed_sched(MARGIN_MAX_HIGHWAY_DEG, MARGIN_MAX_LOW_DEG, v)
+      tau_net = max(0.0, a - tau_drive)
+      sgn = _sign(tf)
+      target_rate = sgn * adm_gain * tau_net if tau_net > 0.0 else 0.0
+      self.adm_rate += (dt / (ADM_TAU_S + dt)) * (target_rate - self.adm_rate)
+
+      cmd_cur = theta_op + self.delta
+      if tau_net > 0.0:
+        cmd_prop = cmd_cur + self.adm_rate * dt
+        margin = margin_max * min(1.0, tau_net / MARGIN_REF_NM)
+        if sgn > 0.0:
+          cmd_new = max(theta, min(theta + margin, cmd_prop))
+        else:
+          cmd_new = min(theta, max(theta - margin, cmd_prop))
+        want = max(-cap, min(cap, cmd_new - theta_op))
       elif abs(rate) >= WHEEL_MOVING_DEG_S:
         want = max(-cap, min(cap, err))
       else:
-        want = max(-cap, min(cap, self.delta))
+        if (cmd_cur - theta) * self.push_sign > 0.0:
+          want = max(-cap, min(cap, err))
+        else:
+          want = max(-cap, min(cap, self.delta))
+
       # If speed rises and cap shrinks below current delta, ease inward gently.
       if abs(self.delta) > cap + _EPS and abs(want) < abs(self.delta):
         step = want - self.delta
         lim = ret_rate_max * dt
         new_delta = self.delta + max(-lim, min(lim, step))
       else:
-        new_delta = self.delta + (want - self.delta) * min(1.0, dt / FOLLOW_SMOOTH_S)
+        alpha = 1.0 if tau_net > 0.0 else min(1.0, dt / SETTLE_SMOOTH_S)
+        new_delta = self.delta + (want - self.delta) * alpha
       self.delta_dot = (new_delta - self.delta) / dt
       self.delta = new_delta
       return theta_op + self.delta
@@ -399,7 +435,7 @@ class SteerBlend:
       h = (1.0 - x) ** 3 * (1.0 + 3.0 * x)
       carry = self.ret_d0dot * T * x * (1.0 - x) ** 3
       delta = self.ret_d0 * h + carry
-      # Cap how fast the offset returns (gentle, speed-scheduled; no err-lag clamp).
+      # Cap how fast the offset returns (very light, slow, speed-scheduled).
       lim = self.ret_rate_lim * dt
       if abs(delta - self.delta) > lim:
         delta = self.delta + _sign(delta - self.delta) * lim

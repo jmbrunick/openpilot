@@ -35,18 +35,18 @@ def engage(b, tau=1.2, theta_op=0.0, theta=0.0, v_ego=None):
 
 # ---------- filter + hold ----------
 
-def test_lowpass_is_35ms():
-  assert sb.LP_TAU_S == 0.035
+def test_lowpass_is_30ms():
+  assert sb.LP_TAU_S == 0.030
   b = SteerBlend()
   b.step(0, 0, 1.0, allowed=False)
-  assert b.tau_f == pytest.approx(1.0 * DT / (0.035 + DT))
+  assert b.tau_f == pytest.approx(1.0 * DT / (0.030 + DT))
 
 
-def test_entry_needs_70ms_same_direction_hold():
-  assert sb.HOLD_S == 0.070
+def test_entry_needs_60ms_same_direction_hold():
+  assert sb.HOLD_S == 0.060
   b = SteerBlend()
   frames = engage(b, tau=1.2)
-  assert 0.07 <= frames * DT <= 0.25
+  assert 0.06 <= frames * DT <= 0.25
 
 
 def test_brief_bump_spike_rejected():
@@ -194,8 +194,8 @@ def test_accelerating_out_of_turn_shrinks_cap_gently():
   assert b.delta > 35.0
   prev = b.delta
   max_rate = 0.0
-  for i in range(300):
-    v = (10.0 + 35.0 * i / 300) * mph
+  for i in range(400):
+    v = (10.0 + 35.0 * i / 400) * mph
     b.step(0.0, 38.0, 1.0, v_ego=v)
     max_rate = max(max_rate, abs(b.delta - prev) / DT)
     prev = b.delta
@@ -600,3 +600,48 @@ def test_marginal_100ms_highway_bump_rejected_by_impulse():
   for _ in range(10):
     b.step(0.0, 0.0, 0.64, v_ego=v)
   assert b.mode == "idle"
+
+
+# ---------- admittance follow & zero overshoot ----------
+
+def test_admittance_scales_with_driver_torque():
+  mph = sb.MPH_TO_MS
+  b_light = SteerBlend()
+  b_firm = SteerBlend()
+  engage(b_light, tau=0.8, theta_op=0.0, theta=0.0, v_ego=35 * mph)
+  engage(b_firm, tau=1.6, theta_op=0.0, theta=0.0, v_ego=35 * mph)
+  for _ in range(5):
+    o_light = b_light.step(0.0, 0.0, 0.8, v_ego=35 * mph)
+    o_firm = b_firm.step(0.0, 0.0, 1.6, v_ego=35 * mph)
+  assert o_firm > o_light > 0.0
+  margin_max = sb.speed_sched(sb.MARGIN_MAX_HIGHWAY_DEG, sb.MARGIN_MAX_LOW_DEG, 35 * mph)
+  assert o_light <= margin_max + 1e-6
+  assert o_firm <= margin_max + 1e-6
+
+
+def test_admittance_zero_overshoot_when_driver_eases():
+  mph = sb.MPH_TO_MS
+  b = SteerBlend()
+  engage(b, tau=1.5, theta_op=0.0, theta=0.0, v_ego=55 * mph)
+  for k in range(1, 21):
+    b.step(0.0, 5.0 * k / 20.0, 1.5, v_ego=55 * mph)
+  max_cmd_after_ease = -1e9
+  for _ in range(30):
+    c = b.step(0.0, 5.0, 0.0, v_ego=55 * mph)
+    max_cmd_after_ease = max(max_cmd_after_ease, c)
+  assert max_cmd_after_ease <= 5.0 + sb.speed_sched(sb.MARGIN_MAX_HIGHWAY_DEG, sb.MARGIN_MAX_LOW_DEG, 55 * mph) + 1e-6
+  assert abs(b.delta - 5.0) <= 0.15
+
+
+def test_admittance_never_leads_past_margin_cap_even_during_fast_turn():
+  mph = sb.MPH_TO_MS
+  for speed_mph in (10.0, 30.0, 65.0):
+    b = SteerBlend()
+    v = speed_mph * mph
+    margin_max = sb.speed_sched(sb.MARGIN_MAX_HIGHWAY_DEG, sb.MARGIN_MAX_LOW_DEG, v)
+    engage(b, tau=2.2, theta_op=0.0, theta=0.0, v_ego=v)
+    theta = 0.0
+    for _ in range(50):
+      theta += 0.6  # 60 deg/s fast turn
+      cmd = b.step(0.0, theta, 2.2, v_ego=v)
+      assert cmd - theta <= margin_max + 1e-6
