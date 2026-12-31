@@ -29,13 +29,6 @@ PARAM_STATE = "EVRadarAutoAlignState"     # JSON, persisted across drives
 
 RADAR_TO_CAMERA_M = 1.52
 
-# Bosch radar CAN alert matrix (bus 1, 0x501 TeslaRadarAlertMatrix)
-RADAR_BUS = 1
-ADDR_ALERT = 0x501
-ALERT_BIT_ADJUSTMENT_REQ = 4
-ALERT_BIT_ADJUSTMENT_NOT_OK = 5
-SGU_CONFIRM_FRAMES = 2
-
 # Sample qualification gates
 MIN_VISION_PROB = 0.70
 MIN_SPEED_MPS = 8.0          # ~18 mph
@@ -94,13 +87,6 @@ def _median(xs: list[float]) -> float:
 
 def _clamp(v: float, lo: float, hi: float) -> float:
   return lo if v < lo else hi if v > hi else v
-
-
-def _bit(dat: bytes, index: int) -> bool:
-  byte_i, bit_i = divmod(index, 8)
-  if byte_i >= len(dat):
-    return False
-  return bool((dat[byte_i] >> bit_i) & 1)
 
 
 def fit_huber_line(
@@ -182,8 +168,7 @@ class RadarAutoAlign:
     self._last_save_t = -1e9
     self._dirty = False
 
-    # SGU alert matrix tracking (CAN 0x501 on bus 1)
-    self._sgu_streak = 0
+    # Bosch adjustment flag from opendbc radar_interface via radarTracks
     self.sgu_needs_adjust = False
 
     # Once-per-drive informational alert latch
@@ -317,24 +302,10 @@ class RadarAutoAlign:
         out.append(pt)
     return out, raw_y
 
-  def observe_can(self, can_messages: Any) -> None:
-    """Inspect Bosch radar CAN 0x501 alert matrix for adjustmentReq / adjustmentNotOk."""
-    if can_messages is None:
-      return
-    for msg in can_messages:
-      try:
-        if (int(msg.src) & 0x7F) != RADAR_BUS or int(msg.address) != ADDR_ALERT:
-          continue
-        dat = bytes(msg.dat)
-        req = _bit(dat, ALERT_BIT_ADJUSTMENT_REQ) or _bit(dat, ALERT_BIT_ADJUSTMENT_NOT_OK)
-        if req:
-          self._sgu_streak += 1
-          if self._sgu_streak >= SGU_CONFIRM_FRAMES:
-            self.sgu_needs_adjust = True
-        else:
-          self._sgu_streak = 0
-      except Exception:
-        continue
+  def observe_radar(self, rr: Any) -> None:
+    """Read the informational Bosch adjustment flag published by the radar interface."""
+    if bool(getattr(rr, "alignmentAdjustmentRequired", False)):
+      self.sgu_needs_adjust = True
 
   def observe_sample(
     self,

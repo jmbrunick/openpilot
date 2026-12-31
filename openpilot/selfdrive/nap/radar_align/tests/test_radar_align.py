@@ -8,9 +8,6 @@ from types import SimpleNamespace
 import pytest
 
 from openpilot.selfdrive.nap.radar_align.align import (
-  ADDR_ALERT,
-  ALERT_BIT_ADJUSTMENT_NOT_OK,
-  ALERT_BIT_ADJUSTMENT_REQ,
   ALERT_HOLD_S,
   FADE_SAMPLES,
   MAX_LAT_M,
@@ -18,7 +15,6 @@ from openpilot.selfdrive.nap.radar_align.align import (
   MIN_SAMPLES,
   PARAM_ENABLED,
   PARAM_STATE,
-  RADAR_BUS,
   RadarAutoAlign,
   fit_huber_line,
 )
@@ -38,17 +34,6 @@ class FakeParams:
 
   def put(self, key: str, value) -> None:
     self.store[key] = value
-
-
-def _can_msg(address: int, dat: bytes, src: int = RADAR_BUS):
-  return SimpleNamespace(address=address, dat=dat, src=src)
-
-
-def _alert_bytes(*bits: int) -> bytes:
-  b = bytearray(8)
-  for idx in bits:
-    b[idx // 8] |= 1 << (idx % 8)
-  return bytes(b)
 
 
 def _feed_synthetic(
@@ -232,14 +217,21 @@ def test_alert_triggers_once_per_drive_for_offset_or_sgu():
   assert not a_bad.update_alert(v_ego=10.0, t=12.0 + ALERT_HOLD_S + 0.1)
   assert not a_bad.update_alert(v_ego=10.0, t=200.0)        # never repeats
 
-  # 3. SGU CAN 0x501 adjustmentReq / adjustmentNotOk triggers even without learned offset
+  # 3. radarTracks flag from opendbc triggers even without learned offset
   a_sgu = RadarAutoAlign(FakeParams())
-  a_sgu.observe_can([_can_msg(ADDR_ALERT, _alert_bytes(ALERT_BIT_ADJUSTMENT_REQ))])
-  assert not a_sgu.sgu_needs_adjust  # 1 frame not enough
-  a_sgu.observe_can([_can_msg(ADDR_ALERT, _alert_bytes(ALERT_BIT_ADJUSTMENT_NOT_OK))])
+  a_sgu.observe_radar(SimpleNamespace())  # older logs without the field
+  a_sgu.observe_radar(SimpleNamespace(alignmentAdjustmentRequired=False))
+  assert not a_sgu.sgu_needs_adjust
+  a_sgu.observe_radar(SimpleNamespace(alignmentAdjustmentRequired=True))
   assert a_sgu.sgu_needs_adjust
   assert a_sgu.update_alert(v_ego=10.0, t=5.0)
   assert not a_sgu.update_alert(v_ego=10.0, t=5.0 + ALERT_HOLD_S + 0.5)
+
+  # Turning the feature off suppresses the radar's own adjustment alert too.
+  a_off = RadarAutoAlign(FakeParams({PARAM_ENABLED: False}))
+  a_off.observe_radar(SimpleNamespace(alignmentAdjustmentRequired=True))
+  assert not a_off.needs_adjustment()
+  assert not a_off.update_alert(v_ego=10.0, t=5.0)
 
 
 def test_params_and_event_wiring():
@@ -250,3 +242,64 @@ def test_params_and_event_wiring():
   events_src = (root / "selfdrive" / "selfdrived" / "events.py").read_text()
   assert "radarAlignNeedsAdjustment" in events_src
   assert "Radar alignment needs adjustment" in events_src
+
+
+def test_obstacle_stash_keeps_radar_data_interface():
+  # Load just the stash method so this also runs without native openpilot libraries.
+  import ast
+  root = Path(__file__).resolve().parents[4]
+  src = (root / "selfdrive" / "controls" / "radard.py").read_text()
+  tree = ast.parse(src)
+  methods = [
+    node for cls in tree.body if isinstance(cls, ast.ClassDef) and cls.name == "RadarD"
+    for node in cls.body if isinstance(node, ast.FunctionDef) and node.name == "_stash_obstacle"
+  ]
+  assert len(methods) == 1
+  module = ast.Module(body=methods, type_ignores=[])
+  ns = {
+    "_radar_point": lambda pt: {"dRel": pt.dRel, "yRel": pt.yRel, "trackId": pt.trackId},
+    "_radar_lead": lambda lead: None,
+    "_model_lead_tuples": lambda leads, xyva: [],
+    "vehicle_exclusion_points": lambda *args: ([], []),
+    "_cone_hint": lambda sample: None,
+    "_lane_prob_min": lambda model: 1.0,
+    "_path_y_std_3s": lambda model: None,
+    "model_yaw_rate_right": lambda model: 0.0,
+  }
+  # Keep executable module annotations simple.
+  exec(compile("from __future__ import annotations\n" + ast.unparse(module), "<stash>", "exec"), ns)
+
+  params = FakeParams({PARAM_STATE: json.dumps({
+    "version": 1, "yaw_rad": 0.0, "lat_m": 0.25,
+    "samples": 120, "range_spread_m": 60.0, "confident": True,
+  })})
+  align = RadarAutoAlign(params)
+  pt = SimpleNamespace(trackId=7, dRel=40.0, yRel=-1.0, vRel=0.0, measured=True)
+  rr = SimpleNamespace(points=[pt])
+  corrected, _ = align.correct_points(rr.points, 1.0)
+  radar = SimpleNamespace(
+    radar_state=None, _obstacle_dt=0.125, v_ego=20.0, _cone_sample=None,
+    _obstacle_inputs=None, _obstacle_pending=True,
+  )
+  sm = {"modelV2": SimpleNamespace(position=None)}
+  for data, expected in ((rr, -1.0), (SimpleNamespace(points=corrected), -1.25)):
+    ns["_stash_obstacle"](radar, sm, data, [0.0, 50.0], [0.0, 0.0], [])
+    assert radar._obstacle_inputs is not None
+    assert radar._obstacle_inputs["points"][0]["yRel"] == pytest.approx(expected)
+  assert pt.yRel == -1.0
+
+
+def test_radard_uses_radar_tracks_without_can_subscription():
+  import ast
+  root = Path(__file__).resolve().parents[4]
+  tree = ast.parse((root / "selfdrive" / "controls" / "radard.py").read_text())
+  subscriptions = [
+    ast.literal_eval(node.args[0]) for node in ast.walk(tree)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "SubMaster"
+  ]
+  assert subscriptions == [["modelV2", "carState", "radarTracks"]]
+  observers = [
+    node for node in ast.walk(tree)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "observe_radar"
+  ]
+  assert len(observers) == 1

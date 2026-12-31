@@ -3,6 +3,7 @@ import math
 import time
 import numpy as np
 from collections import deque
+from types import SimpleNamespace
 from typing import Any
 
 import capnp
@@ -528,7 +529,7 @@ class RadarD:
     # NAP radar-camera auto-alignment (selfdrive/nap/radar_align).
     self._radar_align = RadarAutoAlign()
     self._raw_y_by_id: dict[int, float] = {}
-    self._aligned_points: Any = ()
+    self._aligned_radar: Any = None
 
   def set_sensor_dirty_ignore_override(self, ignore: bool | None) -> None:
     """Test hook. None reads NAPRadarIgnoreSensorDirty (default on)."""
@@ -551,9 +552,6 @@ class RadarD:
       cruise = getattr(sm['carState'], 'cruiseState', None)
       self.engaged = bool(getattr(cruise, 'enabled', False))
 
-    if sm.updated.get('can'):
-      self._radar_align.observe_can(sm['can'])
-
     radar_timed_out = False
     if sm.updated['radarTracks']:
       radar_update_time = 1e-9 * sm.logMonoTime['radarTracks']
@@ -565,7 +563,8 @@ class RadarD:
       self.last_radar_update_time = radar_update_time
       self.kalman_params = KalmanParams(radar_dt)
       aligned_pts, self._raw_y_by_id = self._radar_align.correct_points(rr.points, radar_update_time)
-      self._aligned_points = aligned_pts
+      self._aligned_radar = rr if aligned_pts is rr.points else SimpleNamespace(points=aligned_pts)
+      self._radar_align.observe_radar(rr)
       ar_pts = {pt.trackId: [pt.dRel, pt.yRel, pt.vRel, pt.measured] for pt in aligned_pts}
       self._live_measured = any(rpt[3] for rpt in ar_pts.values())
 
@@ -662,7 +661,7 @@ class RadarD:
     if hasattr(self.radar_state, "radarAlignAlert"):
       self.radar_state.radarAlignAlert = self._radar_align.update_alert(self.v_ego, self.current_time)
     if self._obstacle_pending:
-      self._stash_obstacle(sm, self._aligned_points, path_x, path_y, leads_v3)
+      self._stash_obstacle(sm, self._aligned_radar, path_x, path_y, leads_v3)
 
   def _update_ground(self, t: float, sm) -> None:
     """Publish each track's ground-frame lateral speed. Failures leave vLat at 0."""
@@ -714,11 +713,10 @@ class RadarD:
       self._cone_sample = None
       self._cone_dirty = False
 
-  def _stash_obstacle(self, sm, raw_or_pts, path_x, path_y, leads_v3) -> None:
+  def _stash_obstacle(self, sm, rr, path_x, path_y, leads_v3) -> None:
     """Copy the inputs the scan needs. Failures stay off the lead path."""
     try:
-      src_pts = raw_or_pts.points if hasattr(raw_or_pts, "points") else raw_or_pts
-      points = [_radar_point(pt) for pt in src_pts]
+      points = [_radar_point(pt) for pt in rr.points]
     except Exception:
       cloudlog.exception("path obstacle stash failed")
       self._obstacle_inputs = None
@@ -835,8 +833,7 @@ def main() -> None:
   cloudlog.info("radard got CarParams")
 
   # *** setup messaging
-  sm = messaging.SubMaster(['modelV2', 'carState', 'radarTracks', 'can'], poll='modelV2',
-                           ignore_alive=['can'], ignore_avg_freq=['can'], ignore_valid=['can'])
+  sm = messaging.SubMaster(['modelV2', 'carState', 'radarTracks'], poll='modelV2')
   pm = messaging.PubMaster(['radarState', 'coneLineNAP', 'pathObstacleNAP'])
 
   RD = RadarD(CP.radarDelay)
