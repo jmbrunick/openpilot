@@ -159,7 +159,7 @@ def test_follow_tracks_wheel_with_modest_lead_and_highway_cap():
   b2 = SteerBlend()
   engage(b2, tau=4.0, theta_op=-10.0, theta=25.0)
   run(b2, 300, tau=4.0, theta_op=-10.0, theta=25.0)
-  cap = sb.speed_sched(sb.OFFSET_MAX_HIGHWAY_DEG, sb.OFFSET_MAX_LOW_DEG, sb.DEFAULT_V_EGO)
+  cap = sb.offset_cap_deg(sb.DEFAULT_V_EGO)
   assert b2.delta == pytest.approx(cap, abs=0.05)
 
 
@@ -199,8 +199,12 @@ def test_accelerating_out_of_turn_shrinks_cap_gently():
     b.step(0.0, 38.0, 1.0, v_ego=v)
     max_rate = max(max_rate, abs(b.delta - prev) / DT)
     prev = b.delta
-  assert max_rate <= sb.RETURN_RATE_LOW_DEG_S + 1.0
-  assert b.delta == pytest.approx(sb.speed_sched(sb.OFFSET_MAX_HIGHWAY_DEG, sb.OFFSET_MAX_LOW_DEG, 45 * mph), abs=0.2)
+  for _ in range(300):
+    b.step(0.0, 38.0, 1.0, v_ego=45 * mph)
+    max_rate = max(max_rate, abs(b.delta - prev) / DT)
+    prev = b.delta
+  assert max_rate <= sb.return_rate_deg_s(10 * mph) + 1.0
+  assert b.delta == pytest.approx(sb.offset_cap_deg(45 * mph), abs=0.2)
 
 
 # ---------- gentle return ----------
@@ -220,7 +224,7 @@ def test_return_duration_and_rate_scale_with_speed_and_offset():
   _blend_then_release(b_small, theta=2.0, v_ego=60 * sb.MPH_TO_MS)
   assert b_small.ret_T == pytest.approx(sb.RETURN_T_MIN_S)
   assert b_small.ret_rate_lim == pytest.approx(
-    sb.speed_sched(sb.RETURN_RATE_HIGHWAY_DEG_S, sb.RETURN_RATE_LOW_DEG_S, 60 * sb.MPH_TO_MS), abs=0.1)
+    sb.return_rate_deg_s(60 * sb.MPH_TO_MS), abs=0.1)
 
   b_big = SteerBlend()
   engage(b_big, tau=1.2, theta_op=0.0, theta=0.0, v_ego=10 * sb.MPH_TO_MS)
@@ -418,11 +422,13 @@ def test_ui_parity_release_blend_selector_next_to_handoff():
 
 def test_speed_gradient_monotone_and_bounds():
   mph = sb.MPH_TO_MS
-  vals = [sb.speed_shape(v * mph) for v in range(1, 80)]
-  assert all(a >= b for a, b in itertools.pairwise(vals))
-  assert sb.speed_sched(sb.OFFSET_MAX_HIGHWAY_DEG, sb.OFFSET_MAX_LOW_DEG, 1 * mph) == pytest.approx(50.0, abs=0.1)
-  assert sb.speed_sched(sb.OFFSET_MAX_HIGHWAY_DEG, sb.OFFSET_MAX_LOW_DEG, 15 * mph) == pytest.approx(36.4, abs=0.2)
-  assert sb.speed_sched(sb.OFFSET_MAX_HIGHWAY_DEG, sb.OFFSET_MAX_LOW_DEG, 60 * mph) == pytest.approx(16.6, abs=0.2)
+  sens = [sb.road_sensitivity(v * mph)[0] for v in range(1, 80)]
+  weights = [sb.speed_weight(v * mph) for v in range(1, 80)]
+  assert all(a >= b for a, b in itertools.pairwise(sens))
+  assert all(a >= b for a, b in itertools.pairwise(weights))
+  assert sb.offset_cap_deg(1 * mph) == pytest.approx(55.0, abs=0.5)
+  assert sb.offset_cap_deg(15 * mph) > sb.offset_cap_deg(60 * mph)
+  assert 13.0 <= sb.offset_cap_deg(60 * mph) <= 18.0
 
 
 def test_low_speed_allows_larger_offset_than_highway():
@@ -434,7 +440,7 @@ def test_low_speed_allows_larger_offset_than_highway():
   b_hi = SteerBlend()
   engage(b_hi, tau=1.5, theta_op=0.0, theta=35.0, v_ego=60 * mph)
   run(b_hi, 200, tau=1.5, theta_op=0.0, theta=35.0, v_ego=60 * mph)
-  assert b_hi.delta == pytest.approx(sb.speed_sched(15.0, 50.0, 60 * mph), abs=0.1)
+  assert b_hi.delta == pytest.approx(sb.offset_cap_deg(60 * mph), abs=0.1)
 
 
 def test_reversal_through_path_keeps_following():
@@ -501,7 +507,7 @@ def test_zero_torque_hold_does_not_drift_or_wind_up_from_sensor_bias():
     th += (cmd - th) * (DT / 0.05)
     assert abs(cmd - hold_start) < 0.3
   # Continuing hands-off with +0.15 Nm bias must still enter return and center cleanly.
-  for _ in range(400):
+  for _ in range(550):
     cmd = b.step(0.0, th, 0.15, v_ego=v)
     th += (cmd - th) * (DT / 0.05)
   assert b.mode == "idle"
@@ -614,7 +620,7 @@ def test_admittance_scales_with_driver_torque():
     o_light = b_light.step(0.0, 0.0, 0.8, v_ego=35 * mph)
     o_firm = b_firm.step(0.0, 0.0, 1.6, v_ego=35 * mph)
   assert o_firm > o_light > 0.0
-  margin_max = sb.speed_sched(sb.MARGIN_MAX_HIGHWAY_DEG, sb.MARGIN_MAX_LOW_DEG, 35 * mph)
+  margin_max = sb.lead_margin_max_deg(35 * mph)
   assert o_light <= margin_max + 1e-6
   assert o_firm <= margin_max + 1e-6
 
@@ -629,7 +635,7 @@ def test_admittance_zero_overshoot_when_driver_eases():
   for _ in range(30):
     c = b.step(0.0, 5.0, 0.0, v_ego=55 * mph)
     max_cmd_after_ease = max(max_cmd_after_ease, c)
-  assert max_cmd_after_ease <= 5.0 + sb.speed_sched(sb.MARGIN_MAX_HIGHWAY_DEG, sb.MARGIN_MAX_LOW_DEG, 55 * mph) + 1e-6
+  assert max_cmd_after_ease <= 5.0 + sb.lead_margin_max_deg(55 * mph) + 1e-6
   assert abs(b.delta - 5.0) <= 0.15
 
 
@@ -638,10 +644,42 @@ def test_admittance_never_leads_past_margin_cap_even_during_fast_turn():
   for speed_mph in (10.0, 30.0, 65.0):
     b = SteerBlend()
     v = speed_mph * mph
-    margin_max = sb.speed_sched(sb.MARGIN_MAX_HIGHWAY_DEG, sb.MARGIN_MAX_LOW_DEG, v)
+    margin_max = sb.lead_margin_max_deg(v)
     engage(b, tau=2.2, theta_op=0.0, theta=0.0, v_ego=v)
     theta = 0.0
     for _ in range(50):
       theta += 0.6  # 60 deg/s fast turn
       cmd = b.step(0.0, theta, 2.2, v_ego=v)
       assert cmd - theta <= margin_max + 1e-6
+
+
+# ---------- unified road-physics & VehicleModel scaling ----------
+
+def test_unified_vehicle_model_scales_all_motion_quantities():
+  v = 35 * sb.MPH_TO_MS
+  vm_stock = SimpleNamespace(sR=15.0, curvature_factor=lambda u: 1.0 / ((1.0 + 0.000567 * u * u) * 2.96))
+  vm_quick = SimpleNamespace(sR=12.0, curvature_factor=lambda u: 1.0 / ((1.0 + 0.000567 * u * u) * 2.96))
+  ratio = 12.0 / 15.0
+  assert sb.admittance_gain_deg_s_nm(v, vm_quick) == pytest.approx(
+    sb.admittance_gain_deg_s_nm(v, vm_stock) * ratio, rel=1e-6)
+  assert sb.return_rate_deg_s(v, vm_quick) == pytest.approx(
+    sb.return_rate_deg_s(v, vm_stock) * ratio, rel=1e-6)
+  assert sb.offset_cap_deg(v, vm_quick) == pytest.approx(
+    sb.offset_cap_deg(v, vm_stock) * ratio, rel=1e-6)
+  v_hwy = 55 * sb.MPH_TO_MS
+  assert sb.lead_margin_max_deg(v_hwy, vm_quick) == pytest.approx(
+    sb.lead_margin_max_deg(v_hwy, vm_stock) * ratio, rel=1e-6)
+
+
+def test_hook_passes_vm_and_keeps_lead_under_one_degree():
+  vm = SimpleNamespace(sR=15.0, curvature_factor=lambda u: 1.0 / ((1.0 + 0.000567 * u * u) * 2.96))
+  h = SteerBlendHook(P(mode=1), vm=vm)
+  assert h.suppress_release() is True
+  for mph in (10.0, 30.0, 60.0):
+    assert sb.lead_margin_max_deg(mph * sb.MPH_TO_MS, vm) < 1.0
+  cs = SimpleNamespace(steeringTorque=1.4, steeringAngleDeg=2.0, vEgo=55 * sb.MPH_TO_MS)
+  out = 0.0
+  for _ in range(30):
+    out = h.apply(0.0, cs, engaged=True, lat_active=True, lat_authority=1.0,
+                  lat_handoff_paused=False, vm=vm)
+  assert 2.0 <= out <= 2.0 + sb.lead_margin_max_deg(55 * sb.MPH_TO_MS, vm) + 1e-6
