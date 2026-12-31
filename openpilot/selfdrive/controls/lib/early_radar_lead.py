@@ -18,6 +18,7 @@ and roadside objects never trigger hard braking.
 from typing import Any
 from collections.abc import Sequence
 
+from openpilot.selfdrive.controls.lib.crossing_vehicle import CROSS_VY_MS
 from openpilot.selfdrive.controls.lib.radar_path_gate import path_lateral_m, track_is_oncoming
 
 EARLY_MIN_V_EGO_MS = 15.0
@@ -71,7 +72,12 @@ def early_track_gates(track: Any, v_ego: float, path_x: Sequence[float] | None,
   v_track = float(v_ego) + v_rel
   fast_close = v_rel <= -EARLY_FAST_CLOSE_MS
   if fast_close:
-    if v_track < EARLY_MIN_V_TRACK_MS:
+    crossing = False
+    try:
+      crossing = abs(float(getattr(track, "vLat", 0.0) or 0.0)) >= CROSS_VY_MS
+    except (TypeError, ValueError):
+      crossing = False
+    if v_track < EARLY_MIN_V_TRACK_MS and not crossing:
       return d >= EARLY_STATIONARY_MIN_D_M and abs_lat <= EARLY_PATH_HALF_WIDTH_M
     return abs_lat <= EARLY_NEAR_PATH_HALF_WIDTH_M
   if v_track >= EARLY_MIN_V_TRACK_MS and v_rel <= -EARLY_MIN_CLOSE_MS:

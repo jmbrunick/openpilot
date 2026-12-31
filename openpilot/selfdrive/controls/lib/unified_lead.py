@@ -69,6 +69,7 @@ from __future__ import annotations
 import math
 
 from openpilot.selfdrive.controls.lib.crossing_vehicle import (
+  CROSS_VY_MS,
   X2_ROOM_FRAC,
   X2_V_LEAD_MS,
   CrossingFollow,
@@ -771,7 +772,9 @@ def uncorroborated_radar_scale(a_cmd: float, gap: float, y_rel: float = 0.0,
                                curvature: float = 0.0, path_lat: float | None = None,
                                model_prob: float | None = None, radar: bool | None = None,
                                lock_owns: bool = False,
-                               v_lead: float | None = None) -> float:
+                               v_lead: float | None = None,
+                               v_lat: float = 0.0,
+                               crossing: bool = False) -> float:
   """Continuous weighting for radar-only leads not yet corroborated by vision.
 
   Identity when vision corroborates (model_prob >= UNCORR_VIS_HI), when
@@ -797,6 +800,17 @@ def uncorroborated_radar_scale(a_cmd: float, gap: float, y_rel: float = 0.0,
     stat_w = 1.0 - _smooth01(
       (abs(float(v_lead)) - UNCORR_STAT_V_LO_MS) / (UNCORR_STAT_V_HI_MS - UNCORR_STAT_V_LO_MS)
     )
+  # A crossing vehicle is slow along the road but moving across it. Keep the
+  # previous weighting (no close-range stationary fade) once it is classified
+  # as a crosser or its ground lateral speed is a real sweep.
+  cross_w = 1.0 if crossing else 0.0
+  try:
+    vlat = abs(float(v_lat))
+  except (TypeError, ValueError):
+    vlat = 0.0
+  if math.isfinite(vlat):
+    cross_w = max(cross_w, _smooth01((vlat - 0.5 * CROSS_VY_MS) / (0.5 * CROSS_VY_MS)))
+  stat_w *= (1.0 - cross_w)
   active_w = far_w + (1.0 - far_w) * stat_w
   if active_w <= 0.0:
     return a
@@ -880,7 +894,9 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
                            gap_set_override_m: float | None = None,
                            v_curve_cap: float | None = None,
                            rapid_path_w: float | None = None,
-                           lock_owns: bool = False) -> float:
+                           lock_owns: bool = False,
+                           v_lat: float = 0.0,
+                           crossing: bool = False) -> float:
   """Unslewed follow accel from filtered lead signals. Continuous in its inputs.
 
   `gap_set_override_m` replaces only the meter setpoint used for slack
@@ -1030,7 +1046,7 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
   a_cmd = trust_bound(a_cmd, hard_decel_floor(gap_f, v_e, v_l, a_l, t_follow), trust)
   a_cmd = uncorroborated_radar_scale(
     a_cmd, gap_f, y_rel, curvature, path_lat, model_prob, radar, lock_owns,
-    v_lead=v_l,
+    v_lead=v_l, v_lat=v_lat, crossing=crossing,
   )
 
   # A locked gap is the driver's setpoint. MAX does not hold it back.
@@ -1389,6 +1405,7 @@ class UnifiedLeadController:
       "path_lat": path_lat, "leave_w": leave_w, "model_prob": model_prob, "radar": radar,
       "gap_set_override_m": gap_set_override_m, "v_curve_cap": v_curve_cap,
       "rapid_path_w": path_credit, "lock_owns": bool(lock_owns),
+      "v_lat": float(v_lat), "crossing": bool(self.crossing_classified),
     }
     desired = unified_follow_desired(gap, v_ego, self._v_f, a_eff, t_follow, **law_kw)
     # Slow non-braking close: feed the low-passed gap and closing speed.
