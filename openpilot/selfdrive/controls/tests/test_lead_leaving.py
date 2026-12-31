@@ -398,3 +398,22 @@ def test_planner_close_hold_releases_on_confirmed_departure():
   planner.update(inputs)
   assert planner._lead_close_hold_d is None
   assert planner._lead_leave.departed_for(7)
+
+def test_leaving_weight_does_not_change_static_path_confidence():
+  # Confidence follows the lead's actual position only. The anticipatory
+  # leaving weight releases braking through the desired command instead.
+  plain = UnifiedLeadController()
+  leaving = UnifiedLeadController()
+  a_plain = a_leaving = -1.5
+  for i in range(100):
+    path_lat = 1.5 if i < 60 else 3.5
+    w = 0.0 if i < 20 else 1.0
+    common = {"dt": DT, "present": True, "gap": 22.0, "v_ego": 16.0, "v_lead": 11.0, "a_lead": -1.5,
+              "t_follow": 1.3, "lead_id": 1, "v_ceiling": 30.0, "path_lat": path_lat, "radar": True}
+    a_plain = plain.step(seed_a=a_plain, leave_w=0.0, **common)
+    a_leaving = leaving.step(seed_a=a_leaving, leave_w=w, **common)
+    assert leaving.last_confidence == pytest.approx(plain.last_confidence, abs=1e-12)
+    if i == 59:
+      assert leaving.last_confidence > 0.9
+  # An actually off-path lead still lowers confidence.
+  assert leaving.last_confidence < 0.1

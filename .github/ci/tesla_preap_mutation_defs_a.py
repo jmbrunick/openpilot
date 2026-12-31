@@ -596,7 +596,7 @@ MUTATIONS_A = (
   HistoricalMutation(
     name="lead-leaving-clearance-bound-removed",
     source_path="openpilot/selfdrive/controls/lib/lead_leaving.py",
-    original=b"  clear_w = _smooth01((y_proj - clearance_needed_m(v_ego)) / CLEAR_BAND_M)\n",
+    original=b"  clear_w = _smooth01((y_proj - need_m) / CLEAR_BAND_M)\n",
     replacement=b"  clear_w = 1.0\n",
     test_nodes=(
       f"{LEAD_LEAVING_TEST_PATH}::test_stalled_half_out_lead_keeps_braking",
@@ -656,6 +656,7 @@ MUTATIONS_A = (
     replacement=b"    on_path = 1.0 - fade\n",
     test_nodes=(
       f"{LEAD_LEAVING_TEST_PATH}::test_unified_leave_weight_releases_brake_but_keeps_max_ceiling",
+      f"{LEAD_LEAVING_TEST_PATH}::test_leaving_weight_does_not_change_static_path_confidence",
     ),
   ),
 )
