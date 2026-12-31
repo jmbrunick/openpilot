@@ -4,6 +4,7 @@ import json
 import math
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -256,7 +257,7 @@ def test_obstacle_stash_keeps_radar_data_interface():
   ]
   assert len(methods) == 1
   module = ast.Module(body=methods, type_ignores=[])
-  ns = {
+  ns: dict[str, Any] = {
     "_radar_point": lambda pt: {"dRel": pt.dRel, "yRel": pt.yRel, "trackId": pt.trackId},
     "_radar_lead": lambda lead: None,
     "_model_lead_tuples": lambda leads, xyva: [],

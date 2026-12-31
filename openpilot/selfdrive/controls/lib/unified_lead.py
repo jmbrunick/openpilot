@@ -69,6 +69,7 @@ from __future__ import annotations
 import math
 
 from openpilot.selfdrive.controls.lib.crossing_vehicle import (
+  CROSS_VY_MS,
   X2_ROOM_FRAC,
   X2_V_LEAD_MS,
   CrossingFollow,
@@ -392,6 +393,22 @@ UNCORR_PATH_Y1_M = 2.0
 UNCORR_PATH_MIN = 0.25
 UNCORR_RADAR_MAX_DECEL_MS2 = 1.35
 UNCORR_RADAR_GAIN = 0.55
+# Stationary uncorroborated radar-only targets (overpasses, bridges, roadside
+# signs/poles): real stopped cars in our lane are corroborated by vision well
+# before 75 m, so a stationary return still uncorroborated inside vision range
+# fades smoothly to zero braking instead of ramping back to full decel.
+UNCORR_STAT_V_LO_MS = 1.5
+UNCORR_STAT_V_HI_MS = 3.0
+UNCORR_STAT_VIS_LO_M = 55.0
+UNCORR_STAT_VIS_HI_M = 75.0
+# Imminent close range. A crossing vehicle can sit ~8–12 m ahead before the
+# lateral-speed fit classifies it, and that window must keep full braking.
+# Distance, not time-to-collision: the Dec 30 overpass lead was already at
+# TTC 1.27–2.29 s while still 26–50 m away, and the roadside lead reached
+# TTC 2.38 s at 37 m. Those leads ended at 26.4 m and 37.4 m, so full
+# braking returns only inside 15 m and is unchanged from 20 m outward.
+UNCORR_IMMINENT_FULL_M = 15.0
+UNCORR_IMMINENT_NONE_M = 20.0
 
 # Far rapid-brake path. Full credit inside our own half-width. None once
 # the lead is past a lane line (drifting out, adjacent lane, or a lateral
@@ -762,15 +779,21 @@ def trust_bound(a: float, floor: float, trust: float) -> float:
 def uncorroborated_radar_scale(a_cmd: float, gap: float, y_rel: float = 0.0,
                                curvature: float = 0.0, path_lat: float | None = None,
                                model_prob: float | None = None, radar: bool | None = None,
-                               lock_owns: bool = False) -> float:
-  """Continuous weighting for far radar-only leads not yet corroborated by vision.
+                               lock_owns: bool = False,
+                               v_lead: float | None = None,
+                               v_lat: float = 0.0,
+                               crossing: bool = False) -> float:
+  """Continuous weighting for radar-only leads not yet corroborated by vision.
 
   Identity when vision corroborates (model_prob >= UNCORR_VIS_HI), when
-  model_prob is not supplied, at close range (<= UNCORR_FAR_LO_M), when not
-  braking, or when gap-lock owns. For far uncorroborated radar targets, scales
-  braking smoothly with closing-speed/distance demand (already in a_cmd) and
-  path alignment (full on-path, gentle near-path), saturating below hard braking
-  so overhead signs, bridges, and roadside objects never trigger hard regen.
+  model_prob is not supplied, when not braking, when gap-lock owns, or for
+  moving leads at close range (<= UNCORR_FAR_LO_M). For far uncorroborated
+  radar targets, scales braking smoothly with closing-speed/distance demand
+  (already in a_cmd) and path alignment (full on-path, gentle near-path),
+  saturating below hard braking. For stationary radar-only targets (|v_lead|
+  <= UNCORR_STAT_V_LO_MS) that remain uncorroborated inside clear vision range
+  (<= UNCORR_STAT_VIS_HI_M), stays active at all ranges and fades smoothly to
+  zero braking so overpasses, bridges, and roadside signs never slam the brakes.
   """
   a = float(a_cmd)
   if a >= 0.0 or radar is not True or lock_owns or model_prob is None:
@@ -780,10 +803,31 @@ def uncorroborated_radar_scale(a_cmd: float, gap: float, y_rel: float = 0.0,
     return a
   g = max(0.0, float(gap))
   far_w = _smooth01((g - UNCORR_FAR_LO_M) / (UNCORR_FAR_HI_M - UNCORR_FAR_LO_M))
-  if far_w <= 0.0:
+  stat_w = 0.0
+  if v_lead is not None and math.isfinite(float(v_lead)):
+    stat_w = 1.0 - _smooth01(
+      (abs(float(v_lead)) - UNCORR_STAT_V_LO_MS) / (UNCORR_STAT_V_HI_MS - UNCORR_STAT_V_LO_MS)
+    )
+  # A crossing vehicle is slow along the road but moving across it. Keep the
+  # previous weighting (no close-range stationary fade) once it is classified
+  # as a crosser or its ground lateral speed is a real sweep.
+  cross_w = 1.0 if crossing else 0.0
+  try:
+    vlat = abs(float(v_lat))
+  except (TypeError, ValueError):
+    vlat = 0.0
+  if math.isfinite(vlat):
+    cross_w = max(cross_w, _smooth01((vlat - 0.5 * CROSS_VY_MS) / (0.5 * CROSS_VY_MS)))
+  stat_w *= (1.0 - cross_w)
+  imminent_w = 1.0 - _smooth01(
+    (g - UNCORR_IMMINENT_FULL_M) / (UNCORR_IMMINENT_NONE_M - UNCORR_IMMINENT_FULL_M)
+  )
+  stat_w *= (1.0 - imminent_w)
+  active_w = far_w + (1.0 - far_w) * stat_w
+  if active_w <= 0.0:
     return a
   vis_w = _smooth01((p - UNCORR_VIS_LO) / (UNCORR_VIS_HI - UNCORR_VIS_LO))
-  corr_w = 1.0 - far_w * (1.0 - vis_w)
+  corr_w = 1.0 - active_w * (1.0 - vis_w)
   if corr_w >= 1.0:
     return a
   if path_lat is not None and math.isfinite(float(path_lat)):
@@ -793,8 +837,11 @@ def uncorroborated_radar_scale(a_cmd: float, gap: float, y_rel: float = 0.0,
     y = max(0.0, abs(float(y_rel)) - lane)
   path_w = 1.0 - (1.0 - UNCORR_PATH_MIN) * _smooth01(
     (y - UNCORR_PATH_Y0_M) / (UNCORR_PATH_Y1_M - UNCORR_PATH_Y0_M))
-  cap = UNCORR_RADAR_MAX_DECEL_MS2 * path_w
-  a_uncorr = -cap * math.tanh((-a * UNCORR_RADAR_GAIN) / max(cap, 1e-3))
+  stat_range_w = 1.0 - stat_w * (1.0 - _smooth01(
+    (g - UNCORR_STAT_VIS_LO_M) / (UNCORR_STAT_VIS_HI_M - UNCORR_STAT_VIS_LO_M)
+  ))
+  cap = UNCORR_RADAR_MAX_DECEL_MS2 * path_w * stat_range_w
+  a_uncorr = 0.0 if cap <= 1e-6 else -cap * math.tanh((-a * UNCORR_RADAR_GAIN) / cap)
   return corr_w * a + (1.0 - corr_w) * a_uncorr
 
 
@@ -859,7 +906,9 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
                            gap_set_override_m: float | None = None,
                            v_curve_cap: float | None = None,
                            rapid_path_w: float | None = None,
-                           lock_owns: bool = False) -> float:
+                           lock_owns: bool = False,
+                           v_lat: float = 0.0,
+                           crossing: bool = False) -> float:
   """Unslewed follow accel from filtered lead signals. Continuous in its inputs.
 
   `gap_set_override_m` replaces only the meter setpoint used for slack
@@ -1009,6 +1058,7 @@ def unified_follow_desired(gap: float, v_ego: float, v_lead: float, a_lead: floa
   a_cmd = trust_bound(a_cmd, hard_decel_floor(gap_f, v_e, v_l, a_l, t_follow), trust)
   a_cmd = uncorroborated_radar_scale(
     a_cmd, gap_f, y_rel, curvature, path_lat, model_prob, radar, lock_owns,
+    v_lead=v_l, v_lat=v_lat, crossing=crossing,
   )
 
   # A locked gap is the driver's setpoint. MAX does not hold it back.
@@ -1367,6 +1417,7 @@ class UnifiedLeadController:
       "path_lat": path_lat, "leave_w": leave_w, "model_prob": model_prob, "radar": radar,
       "gap_set_override_m": gap_set_override_m, "v_curve_cap": v_curve_cap,
       "rapid_path_w": path_credit, "lock_owns": bool(lock_owns),
+      "v_lat": float(v_lat), "crossing": bool(self.crossing_classified),
     }
     desired = unified_follow_desired(gap, v_ego, self._v_f, a_eff, t_follow, **law_kw)
     # Slow non-braking close: feed the low-passed gap and closing speed.
