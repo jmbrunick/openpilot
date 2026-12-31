@@ -22,6 +22,7 @@ from openpilot.selfdrive.controls.lib.radar_path_gate import path_lateral_m, tra
 
 EARLY_MIN_V_EGO_MS = 15.0
 EARLY_MIN_D_M = 40.0
+EARLY_STATIONARY_MIN_D_M = 65.0  # new stationary acquisitions must be beyond clear vision range
 EARLY_MIN_V_TRACK_MS = 6.0  # moving-with-us threshold for the lower (-4 m/s) close gate
 EARLY_MIN_CLOSE_MS = 4.0    # moving targets inside the tight corridor
 EARLY_FAST_CLOSE_MS = 6.7   # ~15 mph: any non-oncoming target (including stopped)
@@ -70,6 +71,8 @@ def early_track_gates(track: Any, v_ego: float, path_x: Sequence[float] | None,
   v_track = float(v_ego) + v_rel
   fast_close = v_rel <= -EARLY_FAST_CLOSE_MS
   if fast_close:
+    if v_track < EARLY_MIN_V_TRACK_MS:
+      return d >= EARLY_STATIONARY_MIN_D_M and abs_lat <= EARLY_PATH_HALF_WIDTH_M
     return abs_lat <= EARLY_NEAR_PATH_HALF_WIDTH_M
   if v_track >= EARLY_MIN_V_TRACK_MS and v_rel <= -EARLY_MIN_CLOSE_MS:
     return abs_lat <= EARLY_PATH_HALF_WIDTH_M

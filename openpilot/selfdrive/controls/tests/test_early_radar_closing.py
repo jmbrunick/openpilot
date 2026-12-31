@@ -185,3 +185,57 @@ def test_stopped_car_339_early_radar_reduces_peak_decel():
   v_early, min_early = sim(210.0)
   assert v_early < v_base - 5.0
   assert min_early > min_base + 0.4  # noticeably softer peak decel (avoids -3.5 slam)
+
+
+def test_overpass_uncorroborated_stationary_close_range_no_hard_brake():
+  """Dec 30 overpass (00000099 seg 3, track 433): centered stationary track at 57->26 m
+  with model_prob~0 must not acquire as a new early lead and must not hard-brake even if held."""
+  # New acquisition below 65 m is rejected by EarlyRadarLead
+  leads = _run_early(3.0, v_ego=22.2, d0=57.0, y=0.35, v_rel=-21.8, vision_prob=0.002)
+  assert not any(x[2] for x in leads), "mid-range uncorroborated overpass acquired as early lead"
+
+  # Even if held from farther out, unified_lead fades uncorroborated stationary braking inside vision range
+  ctrl = UnifiedLeadController()
+  for d in (56.8, 50.0, 45.1, 40.1, 33.5, 27.8, 26.4):
+    a_des = unified_follow_desired(
+      d, 22.2, 0.45, 0.0, 1.4,
+      v_ceiling=25.0, y_rel=-0.23, path_lat=0.35, model_prob=0.002, radar=True,
+    )
+    a_step = ctrl.step(
+      dt=0.25, present=True, gap=d, v_ego=22.2, v_lead=0.45, a_lead=0.0,
+      t_follow=1.4, lead_id=433, seed_a=0.0, v_ceiling=25.0,
+      y_rel=-0.23, path_lat=0.35, model_prob=0.002, radar=True,
+    )
+    assert a_des >= -0.10, f"overpass braked at d={d}: {a_des:.2f}"
+    assert a_step >= -0.10, f"overpass ctrl braked at d={d}: {a_step:.2f}"
+
+  # Once vision corroborates a real stopped car at the same distance, full braking applies
+  a_real = unified_follow_desired(
+    45.0, 22.2, 0.0, 0.0, 1.4,
+    v_ceiling=25.0, y_rel=0.0, path_lat=0.35, model_prob=0.80, radar=True,
+  )
+  assert a_real <= -3.0, f"vision-corroborated stopped car at 45 m lost braking: {a_real:.2f}"
+
+
+def test_roadside_off_center_stationary_rejected_and_no_hard_brake():
+  """Dec 30 roadside (0000009d seg 1, track 179): off-center stationary track (|dPath|~1.7 m)
+  must not acquire at any range and must not hard-brake if uncorroborated."""
+  # Rejected both at 49 m and at far range (130 m) when off-center (1.6 m > 1.2 m)
+  assert not any(x[2] for x in _run_early(3.0, v_ego=16.2, d0=49.2, y=1.7, v_rel=-16.0, vision_prob=0.003))
+  assert not any(x[2] for x in _run_early(3.0, v_ego=22.0, d0=130.0, y=1.6, v_rel=-21.8, vision_prob=0.003))
+
+  for d, dp in ((49.2, -1.85), (45.6, -1.61), (42.0, -1.76), (37.4, -1.90)):
+    a = unified_follow_desired(
+      d, 16.2, 0.25, 0.0, 1.4,
+      v_ceiling=20.0, y_rel=-dp, path_lat=dp, model_prob=0.005, radar=True,
+    )
+    assert a >= -0.05, f"roadside track braked at d={d}: {a:.2f}"
+
+
+def test_fast_closing_moving_vehicle_keeps_close_range_radar_braking():
+  """Stationary uncorroborated fade must not weaken braking on a real moving vehicle."""
+  a_moving = unified_follow_desired(
+    45.0, 26.0, 15.0, 0.0, 1.4,
+    v_ceiling=26.0, y_rel=0.0, path_lat=0.0, model_prob=0.05, radar=True,
+  )
+  assert a_moving <= -2.5, f"moving vehicle at 45 m lost radar braking: {a_moving:.2f}"
