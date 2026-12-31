@@ -29,6 +29,7 @@ V_EGO_MIN_MS = 3.0
 V_ERR_TRIP_MS = 3.0
 V_ERR_CLEAR_MS = 1.5
 MAX_PITCH_RATE_RAD_S = 0.20
+MAX_PITCH_STEP_RAD = 0.035  # ~2.0 deg single-update jump
 HOLD_S = 0.50
 DECAY_S = 1.50
 RECOVERY_SLEW_RAD_S = 0.08
@@ -97,7 +98,8 @@ class PosePitchGuard:
         return self._step_fault(dt_s)
 
     # Check for fresh fault: pose-vs-wheel speed divergence or impossible pitch step
-    rate_trip = (not self._recovering) and (abs(p - self._out_pitch) / dt_s > MAX_PITCH_RATE_RAD_S)
+    dp = abs(p - self._out_pitch)
+    rate_trip = (not self._recovering) and (dp > MAX_PITCH_STEP_RAD) and (dp / dt_s > MAX_PITCH_RATE_RAD_S)
     if v_err > V_ERR_TRIP_MS or rate_trip:
       self._hold_pitch = self._out_pitch
       self._faulted = True
