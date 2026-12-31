@@ -294,7 +294,7 @@ class GapLockLatch:
 
   def update(self, dt, *, enabled: bool, long_on: bool, seq, status: bool,
              radar: bool, track_id, d_rel, stalk_exit: bool, holding: bool = False,
-             y_rel=None) -> None:
+             y_rel=None, departed: bool = False) -> None:
     frame_dt = 0.05 if dt is None or float(dt) <= 0.0 else float(dt)
     self._t += frame_dt
     self._decay_hud()
@@ -320,7 +320,7 @@ class GapLockLatch:
     if seq_changed:
       self._seen_seq = seq_i
       self._try_arm(status, radar, track_id)
-    self._follow_track(frame_dt, status, radar, track_id, d_rel, y_rel)
+    self._follow_track(frame_dt, status, radar, track_id, d_rel, y_rel, departed=departed)
     self._set_preview(holding and enabled and not stalk_exit, track_id)
 
   def _push_sample(self, status, radar, track_id, d_rel) -> None:
@@ -397,7 +397,8 @@ class GapLockLatch:
       return False
     return lateral <= GAP_LOCK_REMATCH_Y_M
 
-  def _follow_track(self, dt: float, status, radar, track_id, d_rel, y_rel) -> None:
+  def _follow_track(self, dt: float, status, radar, track_id, d_rel, y_rel,
+                    departed: bool = False) -> None:
     if self.gap_m is None or self.track_id is None:
       self._absent = 0.0
       return
@@ -411,6 +412,10 @@ class GapLockLatch:
       self.track_id = tid
       self._absent = 0.0
       self._note_d(d_rel)
+      return
+    # Confirmed departure of the locked car: release the 4 s hold immediately.
+    if departed:
+      self._clear(toast=True)
       return
     # Vision-only, a different car, or no lead. Hold, then toast.
     self._absent += dt

@@ -335,6 +335,13 @@ class LongitudinalPlanner:
     if not self._is_preap:
       return
     lead = sm['radarState'].leadOne
+    if (not bool(lead.present)) and self._lead_leave.departed_confirmed:
+      self._lead_close_hold_d = None
+      self._lead_close_hold_v = None
+      self._lead_close_hold_a = None
+      self._lead_close_hold_age = 0.0
+      self._lead_y_rel = None
+      return
     d_cap, _, self._lead_close_hold_d, self._lead_close_hold_v, self._lead_close_hold_age = (
       resolve_lead_close_hold(
         lead.present, lead.dRel, lead.vLead,
@@ -1153,6 +1160,7 @@ class LongitudinalPlanner:
         stalk_exit=stalk_exit,
         holding=holding,
         y_rel=y_rel,
+        departed=bool(self._lead_leave.departed_for(self._gap_lock.track_id)),
       )
     # Locked: an up/down tip steps the meters 1 m; a full press still clears.
     new_m = planner_gap_lock_step(self._gap_bump, self._gap_lock, self._params, self.dt,
