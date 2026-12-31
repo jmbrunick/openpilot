@@ -553,33 +553,36 @@ class SteerBlendHook:
     return self.is_preap and blend_mode_active(self._handoff_on, self._mode)
 
   def suppress_release(self) -> bool:
+    """True when Blend is selected: controlsd keeps lat_yield from yielding.
+
+    False while an escape (past-cap or driver blinker turn) is running, so
+    lat_handoff (Release) owns the yield and the smooth bleed-in.
+    """
     self._read_params()
     return self.blend_selected and not self.escape
 
-  def check_escape(self, CS, *, engaged: bool, blinker: bool = False,
-                   dt: float | None = None) -> None:
-    """Detect blinker turns or sustained deliberate pushes past the offset cap."""
-    self._escape_enter = False
-    if not self.blend_selected or not engaged:
-      self.escape = False
-      self._escape_hold_s = 0.0
-      if not engaged:
-        self._theta_op_prev = None
-      return
-    if blinker:
-      if not self.escape:
-        self.escape = True
-        self._escape_hold_s = 0.0
-        self.blend.reset()
-        self._theta_op_prev = None
-      return
-    if self.escape or self._theta_op_prev is None:
-      self._escape_hold_s = 0.0
-      return
+  def check_escape(self, CS, *, engaged: bool, dt: float | None = None,
+                   blinker_turn: bool = False) -> None:
+    """Start of the controlsd cycle: trip the escape once a deliberate driver
+    push past the cap has been sustained for ESCAPE_HOLD_S.
+
+    blinker_turn: the latched driver-turn blinker (BlinkerLateralHold.turn_active,
+    not ALC). While it is set, Release (lat_handoff) owns driver pushes instead
+    of Blend, without forcing a yield: the wheel is only freed if the driver
+    pushes hard enough for the normal Release entry."""
+    self._read_params()
     step_dt = self.blend.dt if dt is None else float(dt)
-    if self._should_escape(self._theta_op_prev, CS):
+    if self.blend_selected and engaged and bool(blinker_turn):
+      self.escape = True
+      self._escape_hold_s = 0.0
+      self.blend.reset()
+      self._theta_op_prev = None
+      return
+    if (self.blend_selected and engaged and not self.escape
+        and self._theta_op_prev is not None
+        and self._should_escape(self._theta_op_prev, CS)):
       self._escape_hold_s += step_dt
-      if self._escape_hold_s >= ESCAPE_HOLD_S - _EPS:
+      if self._escape_hold_s >= ESCAPE_HOLD_S - 1e-9:
         self.escape = True
         self._escape_enter = True
         self._escape_hold_s = 0.0
@@ -589,13 +592,23 @@ class SteerBlendHook:
       self._escape_hold_s = 0.0
 
   def escape_entered(self) -> bool:
-    return self._escape_enter
+    """True once, on the first cycle after the escape triggered."""
+    e = self._escape_enter
+    self._escape_enter = False
+    return e and self.blend_selected
 
   def note_handoff(self, *, engaged: bool, yielded: bool, authority: float,
-                   blinker: bool = False) -> None:
+                   blinker_turn: bool = False) -> None:
+    """End the escape once lat_handoff is back at full authority."""
     if not self.escape:
       return
-    if not engaged or (not blinker and not yielded and float(authority) >= 1.0 - 1e-6):
+    if not self.blend_selected or not engaged:
+      self.escape = False
+      return
+    if bool(blinker_turn):
+      # Driver-turn blinker still latched: Release keeps owning the wheel.
+      return
+    if not yielded and float(authority) >= 1.0 - 1e-6:
       self.escape = False
 
   def _should_escape(self, theta_op: float, CS) -> bool:
