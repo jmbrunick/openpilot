@@ -177,7 +177,7 @@ _BOOL_KEYS = frozenset({
   "EVAdaptiveAccel", "EVFollowDistanceSplitMigrated", "EVOnePedalLong",
   "EVGapLock", "EVGapLockAuthority", "EVModelSpeed", "EVStopGap",
   "EVHypermile", "EVHypermileStepDown", "EVHypermileHillClimb",
-  "EVTurnModelEarlySlow", "EVRadarVisionSplit",
+  "EVTurnModelEarlySlow", "EVRadarVisionSplit", "EVRadarAutoAlign",
   "EVDriverLatHandoff", "EVLowVisBackoff", "EVConeLineHold", "EVConeLineLog",
   "EVRoundaboutAssist", "EVRoundaboutTemplate", "EVRoundaboutCap20",
   "EVLaneCenterTrim", "EVLaneChangeFadeHold", "EVSharpTurnOfftrack",

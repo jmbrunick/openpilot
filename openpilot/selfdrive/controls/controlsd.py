@@ -55,6 +55,7 @@ from openpilot.selfdrive.controls.lib.preap_driver_brake import (
 )
 from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
+from openpilot.selfdrive.nap.pose_pitch_guard import PosePitchGuard
 
 State = log.SelfdriveState.OpenpilotState
 LaneChangeState = log.LaneChangeState
@@ -130,6 +131,9 @@ class Controls:
 
     self.pose_calibrator = PoseCalibrator()
     self.calibrated_pose: Pose | None = None
+    self.pose_pitch_guard = PosePitchGuard()
+    self._last_pose_t: float | None = None
+    self._guarded_pitch: float | None = None
 
     self.LoC = LongControl(self.CP)
     self._preap_launch_cap = PreAPLaunchCapBoost()
@@ -151,6 +155,14 @@ class Controls:
     if self.sm.updated["deviceMotion"]:
       device_motion = Pose.from_device_motion(self.sm['deviceMotion'])
       self.calibrated_pose = self.pose_calibrator.build_calibrated_pose(device_motion)
+      if self._is_preap:
+        pose_t = float(self.sm.logMonoTime['deviceMotion']) * 1e-9
+        pose_dt = 0.05 if self._last_pose_t is None else max(0.02, min(0.25, pose_t - self._last_pose_t))
+        self._last_pose_t = pose_t
+        v_pose = float(self.calibrated_pose.velocity.x) if self.sm['deviceMotion'].velocityDevice.valid else None
+        self._guarded_pitch = self.pose_pitch_guard.update(
+          float(self.calibrated_pose.orientation.y), float(self.sm['carState'].vEgo), v_pose, pose_dt,
+        )
 
   def _update_low_visibility(self, engaged: bool):
     """Scale lateral authority when the camera or the model cannot see the road.
@@ -697,7 +709,10 @@ class Controls:
     CC.currentCurvature = self.curvature
     CC.ringCapNAP = bool(CC.latActive and self.rb_template.cap_active)  # NAP roundabout cap (opendbc + panda gate)
     if self.calibrated_pose is not None:
-      CC.orientationNED = self.calibrated_pose.orientation.xyz.tolist()
+      ori = self.calibrated_pose.orientation.xyz.tolist()
+      if self._is_preap and len(ori) >= 2 and self._guarded_pitch is not None:
+        ori[1] = self._guarded_pitch
+      CC.orientationNED = ori
       CC.angularVelocity = self.calibrated_pose.angular_velocity.xyz.tolist()
 
     CC.cruiseControl.override = CC.enabled and not CC.longActive and self.CP.openpilotLongitudinalControl
