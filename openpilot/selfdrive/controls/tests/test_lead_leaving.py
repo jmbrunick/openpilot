@@ -266,3 +266,135 @@ def test_222_exemplars_unchanged_with_in_lane_wander(v_ego, d_rel, v_rel, a_lead
     assert on.lead_leave_w == 0.0
     assert float(on.output_a_target) == pytest.approx(float(off.output_a_target), abs=1e-9)
     assert float(on.unified_a_target) == pytest.approx(float(off.unified_a_target), abs=1e-9)
+
+
+def test_imminent_ttc_backstop_keeps_braking():
+  # High vy_away would project past clearance, but TTC is imminent (< 0.7 s)
+  # while the lead body still overlaps our width -> keep full braking (0.0).
+  assert leave_weight(1.5, 2.5, 4.0, 20.0, -0.6, 10.0, -1.0) == 0.0
+  # Once TTC is comfortable (> 1.3 s), full projection release applies.
+  assert leave_weight(1.5, 2.5, 25.0, 20.0, -0.6, 10.0, -1.0) > 0.9
+  # Once physically clear of our width, TTC backstop does not hold back release.
+  clear_y = clearance_needed_m(20.0) + 0.1
+  assert leave_weight(clear_y, 1.5, 4.0, 20.0, -0.6, 10.0, -1.0) > 0.9
+
+
+def test_same_departing_lead_survives_track_id_flip():
+  est = LeadLeavingEstimator()
+  ys = _turn_off_ys(v_out=1.2, y0=0.2, y_end=1.8, pre_s=1.0)
+  w = _drive(est, ys, gap0=35.0, v_ego=20.0, v_lead=19.0, a_lead=0.0, track=1192)
+  assert w[-1] > 0.5
+  assert est.departed_confirmed
+  # Radar swaps track ID on the same physically departing car (within 3.5 m & 0.6 m, same side).
+  w_flip = est.update(dt=DT, present=True, lead_id=888, path_lat=1.75, gap=31.0,
+                      v_ego=20.0, v_lead=19.0, a_lead=0.0, model_prob=0.85)
+  assert w_flip > 0.5
+  # A genuinely new car at a different distance still resets to full weight (0.0).
+  w_new = est.update(dt=DT, present=True, lead_id=999, path_lat=1.75, gap=55.0,
+                     v_ego=20.0, v_lead=19.0, a_lead=0.0, model_prob=0.9)
+  assert w_new == 0.0
+
+
+def test_unified_leaving_lead_reaccelerates_when_clear_and_corroborated():
+  # Below cruise speed (v_ego=12, v_ceiling=20): confirmed departing lead with
+  # dropping vision confidence re-accelerates smoothly past 0 toward lead_free_accel.
+  ctrl = UnifiedLeadController()
+  a = 0.0
+  for i in range(80):
+    w = 0.0 if i < 20 else min(1.0, (i - 20) * 0.08)
+    prob = 1.0 if i < 20 else max(0.6, 1.0 - (i - 20) * 0.02)
+    a = ctrl.step(dt=DT, present=True, gap=24.0, v_ego=12.0, v_lead=8.0, a_lead=-1.0, t_follow=1.3,
+                  lead_id=1, seed_a=a, v_ceiling=20.0, path_lat=1.6, leave_w=w, model_prob=prob,
+                  radar=True, long_on=True)
+    if i == 19:
+      firm = a
+  assert firm < -0.5
+  assert a > 0.3
+
+  # 1-frame radar bounce where vision still holds model_prob=1.0: eases brake
+  # toward 0 (coast) without punching positive acceleration.
+  ctrl_b = UnifiedLeadController()
+  ab = 0.0
+  for i in range(60):
+    w = 0.0 if i < 20 else 1.0
+    ab = ctrl_b.step(dt=DT, present=True, gap=24.0, v_ego=12.0, v_lead=8.0, a_lead=-1.0, t_follow=1.3,
+                     lead_id=1, seed_a=ab, v_ceiling=20.0, path_lat=1.6, leave_w=w, model_prob=1.0,
+                     radar=True, long_on=True)
+  assert ab <= 0.05
+
+  # Longitudinal paused (long_on=False): does not command positive accel.
+  ctrl_off = UnifiedLeadController()
+  ao = 0.0
+  for i in range(60):
+    w = 0.0 if i < 20 else 1.0
+    ao = ctrl_off.step(dt=DT, present=True, gap=24.0, v_ego=12.0, v_lead=8.0, a_lead=-1.0, t_follow=1.3,
+                       lead_id=1, seed_a=ao, v_ceiling=20.0, path_lat=1.6, leave_w=w, model_prob=0.6,
+                       radar=True, long_on=False)
+  assert ao <= 0.05
+
+
+def test_confidence_drop_does_not_drag_leaving_release_back_to_brake():
+  ctrl = UnifiedLeadController()
+  a = 0.0
+  for _ in range(25):
+    a = ctrl.step(dt=DT, present=True, gap=22.0, v_ego=15.0, v_lead=10.0, a_lead=-1.5, t_follow=1.3,
+                  lead_id=5, seed_a=a, v_ceiling=25.0, path_lat=0.2, leave_w=0.0, model_prob=1.0,
+                  radar=True, long_on=True)
+  assert a < -1.0
+  # Lead exits past 2.2 m and model_prob drops (vision-only tail): confidence
+  # falls, but target must keep releasing instead of pulling back into the brake.
+  for _ in range(30):
+    a = ctrl.step(dt=DT, present=True, gap=22.0, v_ego=15.0, v_lead=10.0, a_lead=-1.5, t_follow=1.3,
+                  lead_id=5, seed_a=a, v_ceiling=25.0, path_lat=2.3, leave_w=1.0, model_prob=0.3,
+                  radar=False, long_on=True)
+  assert a > 0.2
+
+
+def test_gap_lock_releases_4s_hold_on_confirmed_departure():
+  from openpilot.selfdrive.controls.lib.gap_lock import GapLockLatch, HUD_LOST
+
+  # Normal loss (not departing): holds for 4.0 s.
+  latch_hold = GapLockLatch()
+  latch_hold.absent_s = 4.0
+  for _ in range(10):
+    latch_hold.update(DT, enabled=True, long_on=True, seq=0, status=True, radar=True,
+                      track_id=7, d_rel=30.0, stalk_exit=False)
+  latch_hold.update(DT, enabled=True, long_on=True, seq=1, status=True, radar=True,
+                    track_id=7, d_rel=30.0, stalk_exit=False)
+  assert latch_hold.gap_m == pytest.approx(30.0)
+  latch_hold.update(DT, enabled=True, long_on=True, seq=1, status=False, radar=False,
+                    track_id=-1, d_rel=None, stalk_exit=False, departed=False)
+  assert latch_hold.gap_m == pytest.approx(30.0)
+
+  # Confirmed departure: clears immediately instead of holding 4.0 s.
+  latch_dep = GapLockLatch()
+  latch_dep.absent_s = 4.0
+  for _ in range(10):
+    latch_dep.update(DT, enabled=True, long_on=True, seq=0, status=True, radar=True,
+                     track_id=7, d_rel=30.0, stalk_exit=False)
+  latch_dep.update(DT, enabled=True, long_on=True, seq=1, status=True, radar=True,
+                   track_id=7, d_rel=30.0, stalk_exit=False)
+  assert latch_dep.gap_m == pytest.approx(30.0)
+  latch_dep.update(DT, enabled=True, long_on=True, seq=1, status=False, radar=False,
+                   track_id=-1, d_rel=None, stalk_exit=False, departed=True)
+  assert latch_dep.gap_m is None
+  assert latch_dep.hud == HUD_LOST
+
+
+def test_planner_close_hold_releases_on_confirmed_departure():
+  planner, inputs, _ = _planner(16.0, accel=-2.0)
+  lead = _own_lead(inputs, 35.0, 11.0, a_lead=-1.5, y_rel=0.0, track=7)
+  ys = _turn_off_ys()
+  gap = 35.0
+  for y in ys:
+    lead.yRel = -float(y)
+    lead.dRel = gap
+    planner.update(inputs)
+    gap -= 5.0 * DT
+  assert planner._lead_leave.departed_confirmed
+  assert planner._lead_close_hold_d is not None
+  # Lead drops from radard after confirmed departure -> close-hold clears at once.
+  lead.present = False
+  planner.update(inputs)
+  assert planner._lead_close_hold_d is None
+  assert planner._lead_leave.departed_for(7)

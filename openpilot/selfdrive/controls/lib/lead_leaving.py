@@ -55,16 +55,28 @@ VY_DEADBAND_MS = 0.15         # radar / path noise must not project
 TRUST_BASE = 0.7              # share of vy*t used with a steady modelProb
 PROB_DROP_FULL_1_S = 0.5      # modelProb falling this fast -> full trust
 
+# Imminent-collision TTC backstop while the lead body still overlaps our path.
+TTC_BACKSTOP_LO_S = 0.7
+TTC_BACKSTOP_HI_S = 1.3
+TTC_CLEAR_BAND_M = 0.3
+
+# Same-physical-lead continuity across radar track-ID swaps mid-departure.
+TRACK_FLIP_MAX_GAP_M = 3.5
+TRACK_FLIP_MAX_Y_M = 0.6
+
+# Confirmed-departure threshold (releases close-hold and Gap Lock 4 s hold).
+DEPART_CONFIRM_W = 0.5
+
 # Estimator.
-TAU_Y_S = 0.15
-TAU_VY_S = 0.3
-TAU_VY_SLOW_S = 0.7          # both must agree the lead is moving out
+TAU_Y_S = 0.12
+TAU_VY_S = 0.22
+TAU_VY_SLOW_S = 0.50         # both must agree the lead is moving out
 VY_RAW_MAX_MS = 2.5          # a car turning off at 15 m/s moves out ~1-3 m/s
 TAU_P_S = 0.3
 TAU_DP_S = 0.5
 WARMUP_S = 0.25
 WARMUP_BAND_S = 0.4
-RISE_1_S = 1.5                # 0 -> 1 in ~0.7 s
+RISE_1_S = 2.2                # 0 -> 1 in ~0.33 s once departure is confirmed
 FALL_1_S = 8.0                # braking comes back within ~0.1 s
 LEAD_TWO_CLEAR_M = 2.0
 LEAD_TWO_BAND_M = 0.6
@@ -153,10 +165,21 @@ def leave_weight(abs_y: float, vy_away: float, gap: float, v_ego: float,
   if not math.isfinite(float(a_lead)):
     a_lead = 0.0
   y = abs(float(abs_y))
+  need_m = clearance_needed_m(v_ego)
   y_proj = projected_offset_m(y, vy_away, gap, v_ego, prob_rate, v_lead, a_lead)
-  clear_w = _smooth01((y_proj - clearance_needed_m(v_ego)) / CLEAR_BAND_M)
+  clear_w = _smooth01((y_proj - need_m) / CLEAR_BAND_M)
   overlap_w = _smooth01((y - OVERLAP_Y0_M) / OVERLAP_BAND_M)
-  return clear_w * overlap_w
+  # Imminent-collision backstop: if TTC is short while the lead's trailing edge
+  # has not physically cleared our width yet, keep full braking.
+  v_l = 0.0 if v_lead is None else max(0.0, float(v_lead))
+  v_close = max(0.0, float(v_ego) - v_l)
+  ttc_w = 1.0
+  if v_close > 0.1 and y < need_m:
+    ttc = max(0.0, float(gap)) / v_close
+    ttc_gate = _smooth01((ttc - TTC_BACKSTOP_LO_S) / (TTC_BACKSTOP_HI_S - TTC_BACKSTOP_LO_S))
+    phys_clear = _smooth01((y - (need_m - TTC_CLEAR_BAND_M)) / TTC_CLEAR_BAND_M)
+    ttc_w = phys_clear + (1.0 - phys_clear) * ttc_gate
+  return clear_w * overlap_w * ttc_w
 
 
 class LeadLeavingEstimator:
@@ -182,6 +205,42 @@ class LeadLeavingEstimator:
     self.target = 0.0
     self.vy_away = 0.0
     self.abs_y = 0.0
+    self._last_departed_id = None
+
+  @property
+  def departed_confirmed(self) -> bool:
+    """True when the current lead is confirmed actively leaving our path."""
+    return bool(
+      self.weight >= DEPART_CONFIRM_W
+      and self.abs_y > OVERLAP_Y0_M
+      and self.vy_away > VY_DEADBAND_MS
+    )
+
+  def departed_for(self, track_id) -> bool:
+    """True when track_id is currently or was just confirmed departing."""
+    if track_id is None:
+      return False
+    try:
+      tid = int(track_id)
+    except (TypeError, ValueError):
+      return False
+    if self._lead_id is not None and int(self._lead_id) == tid and self.departed_confirmed:
+      return True
+    return self._last_departed_id is not None and int(self._last_departed_id) == tid
+
+  def _same_departing_lead(self, path_lat: float | None, gap: float) -> bool:
+    """True when a radar track-ID flip is the same physically departing car."""
+    if self._y is None or path_lat is None or not math.isfinite(float(path_lat)):
+      return False
+    if self._age < WARMUP_S:
+      return False
+    y_new = float(path_lat)
+    if y_new * self._y <= 0.0:
+      return False
+    return (
+      abs(y_new - self._y) <= TRACK_FLIP_MAX_Y_M
+      and abs(float(gap) - self._gap) <= TRACK_FLIP_MAX_GAP_M
+    )
 
   def update(self, *, dt: float, present: bool, held: bool = False, lead_id=None,
              path_lat: float | None = None, gap: float = 0.0, v_ego: float = 0.0,
@@ -195,7 +254,9 @@ class LeadLeavingEstimator:
       self.target = 0.0
       return 0.0
     if not present:
+      departed_id = self._lead_id if self.departed_confirmed else None
       self.reset()
+      self._last_departed_id = departed_id
       return 0.0
     if held:
       # Short status drop (the planner's lead hold). Radard usually drops a
@@ -216,9 +277,13 @@ class LeadLeavingEstimator:
       self.abs_y = abs(self._y)
       target = leave_weight(self.abs_y, self._vy * rolling, self._gap, v_ego, self._dp, self._v_lead, self._a_lead)
       return self._slew(target, frame_dt)
+    self._last_departed_id = None
     if lead_id != self._lead_id:
-      self.reset()
-      self._lead_id = lead_id
+      if self._same_departing_lead(path_lat, gap):
+        self._lead_id = lead_id
+      else:
+        self.reset()
+        self._lead_id = lead_id
     self._hold_age = 0.0
     self._gap = max(0.0, float(gap))
     self._v_lead = None if v_lead is None or not math.isfinite(float(v_lead)) else float(v_lead)

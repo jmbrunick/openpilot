@@ -358,6 +358,11 @@ MODE_BLEND_S = 1.0
 # weight (`leave_w`), combined with this fade below.
 DEPART_Y0_M = EGO_HALF_WIDTH_M + LEAD_HALF_WIDTH_M + CLEAR_MARGIN_M
 DEPART_Y1_M = DEPART_Y0_M + 0.7
+# Leaving-lead re-acceleration ramp: once leave_w confirms the lead's trailing
+# edge is projected to clear our path, blend desired toward lead_free_accel so
+# the car carries speed / re-accelerates past instead of sitting at 0 m/s^2.
+LEAVE_RESUME_LO = 0.45
+LEAVE_RESUME_HI = 0.90
 
 # Achievable hard decel vs lead trust (Sep 28 11:07:22). A lead is remote
 # when it is both far and a long time-to-collision away; a remote lead's
@@ -1519,6 +1524,20 @@ class UnifiedLeadController:
     if resume_w > 0.0:
       free = A_MAX_MS2 if lock_owns else lead_free_accel(float(v_ego), v_ceiling, a_map, v_curve_cap)
       desired = (1.0 - resume_w) * float(desired) + resume_w * free
+    # Leaving lead: once leave_w confirms the trailing edge is projected to
+    # clear our path, smoothly blend toward lead_free_accel so the car carries
+    # speed past the turning vehicle instead of coasting at 0 until radard drops.
+    if (not lock_owns) and (not self._pullaway) and (not red_creep) and bool(long_on) and resume_w <= 0.0:
+      lw = 0.0 if leave_w is None or not math.isfinite(float(leave_w)) else min(1.0, max(0.0, float(leave_w)))
+      leave_resume_w = _smooth01((lw - LEAVE_RESUME_LO) / (LEAVE_RESUME_HI - LEAVE_RESUME_LO))
+      # Vision corroboration: if modelProb is still pegged at ~1.0, fade braking
+      # to 0 (coast) rather than punching +a on a 1-frame radar angle bounce.
+      if model_prob is not None and math.isfinite(float(model_prob)):
+        leave_resume_w *= 1.0 - _smooth01((float(model_prob) - 0.94) / 0.05)
+      if leave_resume_w > 0.0:
+        free = lead_free_accel(float(v_ego), v_ceiling, a_map, v_curve_cap)
+        if free > float(desired):
+          desired = (1.0 - leave_resume_w) * float(desired) + leave_resume_w * free
     # Stop guard (Nov 17 13:14:54 CST, +1.08 m/s² toward a stopped car at
     # 70→55 m). When a stop is physically needed and the crosser is not
     # verified clearing, the crossing path may not brake less than that
@@ -1603,6 +1622,10 @@ class UnifiedLeadController:
     self.last_trust = float(trust)
     self.last_floor = float(floor)
     self._cutin_from = trust_bound(self._cutin_from, carry, carry_trust)
+    # A leaving lead's dropping confidence must not drag target back toward
+    # the previous braking command while desired is releasing / re-accelerating.
+    if fade > 0.0 and float(desired) > self._cutin_from:
+      self._cutin_from += fade * (float(desired) - self._cutin_from)
     target = ((1.0 - w) * self._cutin_from) + (w * desired)
     if lock_owns:
       # The locked radar target owns the command: no model-confidence blend
