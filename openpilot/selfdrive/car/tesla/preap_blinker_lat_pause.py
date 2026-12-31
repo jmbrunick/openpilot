@@ -438,6 +438,23 @@ def _handoff_param_on() -> bool:
     return True
 
 
+def _blend_style_selected() -> bool:
+  """True when Soft Lateral Handoff is On and Handoff Style is Blend."""
+  try:
+    from openpilot.common.params import Params
+    params = Params()
+    if not params.get_bool(PARAM_DRIVER_LAT_HANDOFF):
+      return False
+    mode = params.get("EVLatHandoffMode", return_default=True)
+    if mode is None:
+      return True  # default Blend
+    if isinstance(mode, (bytes, bytearray)):
+      mode = mode.decode()
+    return int(mode) == 1
+  except Exception:
+    return False
+
+
 def hard_cancel_session(engagement) -> None:
   """Full OP session teardown (hard cancel), not silent long pause.
 
@@ -603,8 +620,21 @@ def update_card_lat_handoff(engagement, *, engaged: bool,
     undertrack=undertrack,
   )
   if out.emergency_cancel and engaged:
-    hard_cancel_session(engagement)
-    return True
+    # Blend keeps commanding the wheel, but this card tracker still runs the
+    # Release yield. A hard brake while that hidden yield is set was ending
+    # the whole session ("Steering Disengaged") during a moderate steer.
+    # While Blend is selected and steering is still active, keep the session.
+    # A real yield (escape, blinker-turn Release) drops active steering, so
+    # the hard-brake cancel still applies there. Hands-on disengage is unchanged.
+    lat_yield = getattr(engagement, "lat_yield", None)
+    blend_still_steering = (
+      _blend_style_selected()
+      and lat_yield is not None
+      and bool(lat_yield.full_control())
+    )
+    if not blend_still_steering:
+      hard_cancel_session(engagement)
+      return True
   return False
 
 

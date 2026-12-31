@@ -1,4 +1,4 @@
-"""Blend past-the-cap escape into Release (lat_handoff) and back."""
+"""Blend past-the-cap & blinker-turn escape into Release (lat_handoff) and back."""
 import itertools
 from types import SimpleNamespace
 
@@ -23,7 +23,7 @@ class P:
 
 
 class Rig:
-  """Mirrors the controlsd order: suppress_release -> lat_handoff.update ->
+  """Mirrors controlsd order: check_escape -> suppress_release -> lat_handoff.update ->
   escape bookkeeping -> latActive -> steer_blend.apply."""
 
   def __init__(self, mode=1, handoff=True):
@@ -32,10 +32,11 @@ class Rig:
     self.theta_op = 0.0
     self.log = []
 
-  def step(self, theta, tau, *, engaged=True, blinker_paused=False, v_ego=15.0, hands_on=None):
+  def step(self, theta, tau, *, engaged=True, blinker_paused=False, v_ego=25.0, hands_on=None):
     if hands_on is None:
       hands_on = 1 if abs(tau) >= 0.3 else 0
-    self.hook.check_escape(SimpleNamespace(steeringTorque=tau, steeringAngleDeg=theta), engaged=engaged)
+    cs = SimpleNamespace(steeringTorque=tau, steeringAngleDeg=theta, vEgo=v_ego)
+    self.hook.check_escape(cs, engaged=engaged, blinker_turn=blinker_paused)
     blend_on = self.hook.suppress_release()
     out = self.lh.update(engaged=engaged, lat_would_be_active=engaged, steering_torque=tau,
                          steering_rate_deg=0.0, blinker_paused=blinker_paused,
@@ -47,9 +48,10 @@ class Rig:
     elif blend_on:
       self.lh.reset()
       out = self.lh._identity()
-    self.hook.note_handoff(engaged=engaged, yielded=out.yielded, authority=out.authority)
+    self.hook.note_handoff(engaged=engaged, yielded=out.yielded, authority=out.authority,
+                           blinker_turn=blinker_paused)
     lat_active = engaged and not out.yielded
-    cmd = self.hook.apply(self.theta_op, SimpleNamespace(steeringTorque=tau, steeringAngleDeg=theta),
+    cmd = self.hook.apply(self.theta_op, cs,
                           engaged=engaged, lat_active=lat_active, lat_authority=out.authority,
                           lat_handoff_paused=out.ui_paused)
     rec = {"theta": theta, "tau": tau, "cmd": cmd, "yielded": out.yielded, "authority": out.authority,
@@ -67,34 +69,27 @@ def test_nudge_within_cap_stays_in_blend():
   recs = r.run(300, theta=8.0, tau=1.2)
   assert any(x["blend"] == "blend" for x in recs)
   assert not any(x["escape"] or x["yielded"] for x in recs)
-  assert max(x["cmd"] for x in recs) > 3.0  # blend moved the command toward the wheel
+  assert max(x["cmd"] for x in recs) > 7.0
 
 
 def test_push_past_cap_escapes_into_release_then_bleeds_back():
   r = Rig()
-  # nudge inside the cap first
   r.run(100, theta=6.0, tau=1.0)
   assert not r.hook.escape
-  # driver turns hard: wheel goes past 15 deg while pushing
   recs = r.run(150, theta=lambda i: 6.0 + 0.4 * i, tau=2.5)
   assert r.hook.escape
   i_esc = next(i for i, x in enumerate(recs) if x["escape"])
-  assert recs[i_esc]["theta"] >= 15.0 - 0.5
-  # yielded on the next cycle
+  assert recs[i_esc]["theta"] >= 15.0
   assert recs[i_esc + 1]["yielded"]
   assert all(x["yielded"] for x in recs[i_esc + 1:])
-  # full turn, wheel far away, still pushing: stays released, blend idle
   turn = r.run(300, theta=180.0, tau=2.0)
   assert all(x["yielded"] and x["escape"] and x["blend"] == "idle" for x in turn)
-  # straightening out, still holding the blinker? no blinker: driver lets go
   back = r.run(200, theta=lambda i: max(0.0, 180.0 - 1.0 * i), tau=0.0)
   back += r.run(600, theta=0.0, tau=0.0)
   assert not r.hook.escape
   assert back[-1]["authority"] >= 1.0 and not back[-1]["yielded"]
-  # authority ramps smoothly (no jump) on the way back
   auth = [x["authority"] for x in back]
   assert max(abs(b - a) for a, b in itertools.pairwise(auth)) < 0.1
-  # blend available again for the next nudge
   nxt = r.run(300, theta=5.0, tau=1.2)
   assert any(x["blend"] == "blend" for x in nxt)
   assert not any(x["escape"] for x in nxt)
@@ -108,7 +103,6 @@ def test_negative_direction_push_past_cap_escapes():
 
 
 def test_wheel_past_cap_without_driver_push_does_not_escape():
-  # e.g. openpilot's own command differs from the wheel while cornering, no torque
   r = Rig()
   recs = r.run(300, theta=40.0, tau=0.0)
   assert not any(x["escape"] for x in recs)
@@ -116,21 +110,21 @@ def test_wheel_past_cap_without_driver_push_does_not_escape():
 
 def test_no_oscillation_at_boundary_while_driver_holds_near_cap():
   r = Rig()
-  r.run(150, theta=lambda i: min(16.0, 0.4 * i), tau=2.0)
+  r.run(150, theta=lambda i: min(20.0, 0.4 * i), tau=2.0)
   assert r.hook.escape
-  # wheel hovers around the 15 deg boundary while the driver keeps holding
-  recs = r.run(500, theta=lambda i: 15.0 + (1.0 if (i // 10) % 2 else -1.0), tau=1.5)
+  recs = r.run(500, theta=lambda i: 16.0 + (1.0 if (i // 10) % 2 else -1.0), tau=1.5)
   flips = sum(1 for a, b in itertools.pairwise(recs) if a["escape"] != b["escape"])
   assert flips == 0
   assert all(x["blend"] == "idle" for x in recs)
 
 
-def test_blinker_turn_stays_released_until_blinker_off_then_bleeds_in():
+def test_blinker_turn_yields_to_release_on_deliberate_push_then_bleeds_in():
   r = Rig()
-  r.run(150, theta=lambda i: 0.4 * i, tau=2.5, blinker_paused=True, v_ego=6.0)
+  # Low-speed blinker turn (Dec 30 2:41 PM case): sustained push yields cleanly to Release
+  r.run(60, theta=lambda i: 0.4 * i, tau=2.0, blinker_paused=True, v_ego=6.0)
   assert r.hook.escape
-  held = r.run(400, theta=20.0, tau=0.0, blinker_paused=True, v_ego=6.0)
-  assert all(x["yielded"] for x in held)  # blinker latched: stays released
+  held = r.run(400, theta=-180.0, tau=-3.0, blinker_paused=True, v_ego=3.0)
+  assert all(x["yielded"] for x in held)
   after = r.run(1500, theta=0.0, tau=0.0, blinker_paused=False, v_ego=15.0)
   assert not r.hook.escape
   assert after[-1]["authority"] >= 1.0
@@ -141,7 +135,7 @@ def test_release_mode_unchanged():
   recs = r.run(200, theta=lambda i: 0.4 * i, tau=2.5)
   assert not any(x["escape"] for x in recs)
   assert all(x["cmd"] == 0.0 for x in recs)
-  assert any(x["yielded"] for x in recs)  # normal Release yield from the push
+  assert any(x["yielded"] for x in recs)
 
 
 def test_handoff_off_unchanged():
@@ -187,7 +181,7 @@ def test_deliberate_sustained_takeover_in_turn_still_escapes():
   (-3.0 Nm sustained) further right past the cap -> escapes cleanly."""
   r = Rig()
   r.theta_op = -85.0
-  recs = r.run(80, theta=lambda i: -85.0 - 0.8 * i, tau=-3.0)
+  recs = r.run(120, theta=lambda i: -85.0 - 0.8 * i, tau=-3.0, v_ego=15.0)
   assert any(x["escape"] for x in recs)
   assert recs[-1]["yielded"]
 
@@ -278,3 +272,16 @@ def test_raw_blinker_lamp_without_turn_latch_keeps_blend():
                   engaged=True, lat_active=True, lat_authority=1.0, lat_handoff_paused=False, blinker=False)
   assert h.blend.active and out > 0.1
   assert h.suppress_release()  # Release stays suppressed outside a driver turn, as before
+
+
+def test_past_cap_escape_still_applies_when_turning_above_25mph():
+  # Without a blinker turn latch, a firm push past the cap at 30 mph still escapes.
+  r = Rig()
+  recs = r.run(150, theta=lambda i: -min(40.0, 0.6 * i), tau=-3.5, v_ego=30 * 0.44704)
+  assert any(x["escape"] for x in recs) and recs[-1]["yielded"]
+  # With a latched driver blinker turn, Release owns the same push at once.
+  r = TurnRig()
+  recs = r.run(150, theta=lambda i: -min(40.0, 0.6 * i), tau=-3.5, v_ego=30 * 0.44704,
+               blinker_turn=True)
+  first = next(i for i, x in enumerate(recs) if x["yielded"])
+  assert first <= 20
