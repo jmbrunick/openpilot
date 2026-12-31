@@ -17,6 +17,7 @@ from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets.html_render import HtmlRenderer, ElementType
 from openpilot.selfdrive.ev.settings_backup import save_ev_settings_backup
+from openpilot.selfdrive.nap.radar_align.align import PARAM_ENABLED as EV_RADAR_AUTO_ALIGN
 from openpilot.selfdrive.ui.layouts.settings.nap_content import (
   BACKUP_EPAS_INSTRUCTIONS,
   CALIBRATE_PEDAL_INSTRUCTIONS,
@@ -362,6 +363,14 @@ class NAPLayout(Widget):
       "to stock fusion. Requires reboot.",
       enabled=ui_state.is_offroad,
       needs_reboot=True,
+      dest=self._radar_items,
+    )
+
+    self._add_toggle(
+      EV_RADAR_AUTO_ALIGN,
+      "Radar Auto-Alignment",
+      "Automatically learn the radar's yaw and lateral offset relative to the camera on straight roads, " +
+      "correct radar track positions from startup, and notify once per drive if physical alignment is needed.",
       dest=self._radar_items,
     )
 

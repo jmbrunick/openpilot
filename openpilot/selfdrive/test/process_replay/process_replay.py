@@ -476,7 +476,7 @@ CONFIGS = [
     proc_name="radard",
     pubs=["radarTracks", "carState", "modelV2"],
     subs=["radarState"],
-    ignore=["logMonoTime", "radarState.radarPreferFallback", "radarState.radarPreferReason"],
+    ignore=["logMonoTime", "radarState.radarPreferFallback", "radarState.radarPreferReason", "radarState.radarAlignAlert"],
     init_callback=get_car_params_callback,
     should_recv_callback=MessageBasedRcvCallback("modelV2"),
   ),

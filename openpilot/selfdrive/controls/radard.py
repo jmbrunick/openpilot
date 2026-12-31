@@ -32,6 +32,7 @@ from openpilot.selfdrive.controls.lib.crossing_vehicle import GroundLateral
 from openpilot.selfdrive.controls.lib.cone_line_hold import PARAM_CONE_LINE_LOG
 from openpilot.selfdrive.controls.lib.early_radar_lead import EarlyRadarLead, vision_disagree_match
 from openpilot.selfdrive.nap.radar_vision_split.split import RadarVisionSplit
+from openpilot.selfdrive.nap.radar_align.align import RadarAutoAlign
 from openpilot.selfdrive.controls.lib.radar_path_gate import (
   PATH_INCUMBENT_HALF_WIDTH_M,
   RADAR_TO_CAMERA_M,
@@ -524,6 +525,10 @@ class RadarD:
     # Yaw-corrected lateral speed for the lead. Same modelV2 radard already
     # reads; no extra carState subscriber.
     self._ground = GroundLateral()
+    # NAP radar-camera auto-alignment (selfdrive/nap/radar_align).
+    self._radar_align = RadarAutoAlign()
+    self._raw_y_by_id: dict[int, float] = {}
+    self._aligned_points: Any = ()
 
   def set_sensor_dirty_ignore_override(self, ignore: bool | None) -> None:
     """Test hook. None reads NAPRadarIgnoreSensorDirty (default on)."""
@@ -546,6 +551,9 @@ class RadarD:
       cruise = getattr(sm['carState'], 'cruiseState', None)
       self.engaged = bool(getattr(cruise, 'enabled', False))
 
+    if sm.updated.get('can'):
+      self._radar_align.observe_can(sm['can'])
+
     radar_timed_out = False
     if sm.updated['radarTracks']:
       radar_update_time = 1e-9 * sm.logMonoTime['radarTracks']
@@ -556,7 +564,9 @@ class RadarD:
           radar_dt = observed_radar_dt
       self.last_radar_update_time = radar_update_time
       self.kalman_params = KalmanParams(radar_dt)
-      ar_pts = {pt.trackId: [pt.dRel, pt.yRel, pt.vRel, pt.measured] for pt in rr.points}
+      aligned_pts, self._raw_y_by_id = self._radar_align.correct_points(rr.points, radar_update_time)
+      self._aligned_points = aligned_pts
+      ar_pts = {pt.trackId: [pt.dRel, pt.yRel, pt.vRel, pt.measured] for pt in aligned_pts}
       self._live_measured = any(rpt[3] for rpt in ar_pts.values())
 
       # *** remove missing points from meta data ***
@@ -576,7 +586,7 @@ class RadarD:
           self.tracks[ids] = Track(ids, v_lead, self.kalman_params)
         self.tracks[ids].update(rpt[0], rpt[1], rpt[2], v_lead, rpt[3], self.kalman_params)
       self._update_ground(radar_update_time, sm)
-      self._update_cone_line(sm, rr.points, radar_dt)
+      self._update_cone_line(sm, aligned_pts, radar_dt)
       self._obstacle_dt = radar_dt
       self._obstacle_pending = True
     elif self.last_radar_update_time is None or self.current_time - self.last_radar_update_time > RADAR_MEASUREMENT_TIMEOUT:
@@ -648,8 +658,11 @@ class RadarD:
       self.radar_state.radarPreferFallback = bool(self.rain_gate.fallback_alert) or sensor_dirty_mask
     if hasattr(self.radar_state, "radarPreferReason"):
       self.radar_state.radarPreferReason = reason_token(self.reliability.log_reason, sensor_dirty_mask)
+    self._radar_align.observe_lead(sm, lead_one, self._raw_y_by_id, self.v_ego, self.current_time, tracks=self.tracks)
+    if hasattr(self.radar_state, "radarAlignAlert"):
+      self.radar_state.radarAlignAlert = self._radar_align.update_alert(self.v_ego, self.current_time)
     if self._obstacle_pending:
-      self._stash_obstacle(sm, rr, path_x, path_y, leads_v3)
+      self._stash_obstacle(sm, self._aligned_points, path_x, path_y, leads_v3)
 
   def _update_ground(self, t: float, sm) -> None:
     """Publish each track's ground-frame lateral speed. Failures leave vLat at 0."""
@@ -701,10 +714,11 @@ class RadarD:
       self._cone_sample = None
       self._cone_dirty = False
 
-  def _stash_obstacle(self, sm, rr, path_x, path_y, leads_v3) -> None:
+  def _stash_obstacle(self, sm, raw_or_pts, path_x, path_y, leads_v3) -> None:
     """Copy the inputs the scan needs. Failures stay off the lead path."""
     try:
-      points = [_radar_point(pt) for pt in rr.points]
+      src_pts = raw_or_pts.points if hasattr(raw_or_pts, "points") else raw_or_pts
+      points = [_radar_point(pt) for pt in src_pts]
     except Exception:
       cloudlog.exception("path obstacle stash failed")
       self._obstacle_inputs = None
@@ -821,7 +835,8 @@ def main() -> None:
   cloudlog.info("radard got CarParams")
 
   # *** setup messaging
-  sm = messaging.SubMaster(['modelV2', 'carState', 'radarTracks'], poll='modelV2')
+  sm = messaging.SubMaster(['modelV2', 'carState', 'radarTracks', 'can'], poll='modelV2',
+                           ignore_alive=['can'], ignore_avg_freq=['can'], ignore_valid=['can'])
   pm = messaging.PubMaster(['radarState', 'coneLineNAP', 'pathObstacleNAP'])
 
   RD = RadarD(CP.radarDelay)

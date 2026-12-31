@@ -199,6 +199,11 @@
     // radar track as leadOne once a confident camera lead is >= 12 m beyond it and moving >= 3 m/s faster
     // for 0.5 s (overhead signal arm / sign gantry read as a stopped lead, Dec 8 11:58 AM FCW). Default On.
     {"EVRadarVisionSplit", {PERSISTENT, BOOL, "1"}},
+    // NAP radar-camera auto-alignment (selfdrive/nap/radar_align): learns radar yaw + lateral
+    // offset vs camera-confirmed leads on straight roads, persists across drives, corrects yRel,
+    // and shows a once-per-drive informational alert when physical adjustment is needed. Default On.
+    {"EVRadarAutoAlign", {PERSISTENT, BOOL, "1"}},
+    {"EVRadarAutoAlignState", {PERSISTENT, JSON}},
     // NAP sharp-turn off-tracking guard (selfdrive/nap/sharp_turn_offtrack): delays turn-in by ~1.2 m of road in
     // sharp turns under 25 mph so the inside rear wheel clears the curb. Zero effect on highways. Default On.
     {"EVSharpTurnOfftrack", {PERSISTENT, BOOL, "1"}},

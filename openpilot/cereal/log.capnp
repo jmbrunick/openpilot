@@ -156,6 +156,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     napStoppingStopSign @128;         # NAP model-speed blend: confirmed stop at a mapped stop sign (NAPModelSpeed)
     laneCenterTrimRecalibrate @129;   # NAP lane-center trim: correction near cap; recalibrate when parked
     blinkerCancelReminder @130;       # EV blinker turn auto-cancel: turn / off-ramp finished, blinker still on
+    radarAlignNeedsAdjustment @131;   # NAP radar_align: learned offset or SGU reports adjustment needed
 
     lowBatteryDEPRECATED @40;
     soundsUnavailableDEPRECATED @47;
@@ -772,6 +773,8 @@ struct RadarState @0x9a185389d6fdd05f {
   radarPreferFallback @14 :Bool;
   # Latched trip reason, or this-frame soft reason (dropout/erratic) for digs.
   radarPreferReason @15 :Text;
+  # NAP radar_align: once-per-drive informational alert when radar needs physical adjustment.
+  radarAlignAlert @16 :Bool;
 
   struct LeadData {
     dRel @0 :Float32;  # m from the front bumper of the car
