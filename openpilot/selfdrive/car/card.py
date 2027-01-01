@@ -345,6 +345,8 @@ class Car:
       install_force_offroad_handoff()
       install_preap_plant_regen_guard()
       install_preap_lowspeed_pedal_fix()
+      from openpilot.selfdrive.nap.keep_max_takeover.keep_max_takeover import install_keep_max_takeover
+      install_keep_max_takeover()
 
       def store_donor_vin(vin: str) -> None:
         nap_conf.radar_donor_vin = vin
