@@ -181,7 +181,9 @@ def _apply_fault(sim, name, on):
     else:
       sim.e.pedal_unavailable = False
   else:
-    msg, sig, value = FAULTS[name]
+    entry = FAULTS[name]
+    assert entry is not None
+    msg, sig, value = entry
     if on:
       sim.saved_value = sim.ch.vl[msg][sig]
       sim.ch.vl[msg][sig] = value
