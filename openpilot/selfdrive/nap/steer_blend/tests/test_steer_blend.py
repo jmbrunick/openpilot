@@ -35,18 +35,18 @@ def engage(b, tau=1.2, theta_op=0.0, theta=0.0, v_ego=None):
 
 # ---------- filter + hold ----------
 
-def test_lowpass_is_30ms():
-  assert sb.LP_TAU_S == 0.030
+def test_lowpass_is_18ms():
+  assert sb.LP_TAU_S == 0.018
   b = SteerBlend()
   b.step(0, 0, 1.0, allowed=False)
-  assert b.tau_f == pytest.approx(1.0 * DT / (0.030 + DT))
+  assert b.tau_f == pytest.approx(1.0 * DT / (0.018 + DT))
 
 
-def test_entry_needs_60ms_same_direction_hold():
-  assert sb.HOLD_S == 0.060
+def test_entry_needs_40ms_same_direction_hold():
+  assert sb.HOLD_S == 0.040
   b = SteerBlend()
   frames = engage(b, tau=1.2)
-  assert 0.06 <= frames * DT <= 0.25
+  assert 0.04 <= frames * DT <= 0.20
 
 
 def test_brief_bump_spike_rejected():
@@ -488,7 +488,7 @@ def test_gravel_chatter_filtered_without_raising_threshold():
 
 
 def test_zero_torque_hold_does_not_drift_or_wind_up_from_sensor_bias():
-  # Residual +0.15 Nm sensor bias inside the 0.25 Nm deadband must neither
+  # Residual +0.06 Nm sensor bias inside the 0.10 Nm presence deadband must neither
   # drift the held offset nor prevent hands-off gentle return.
   b = SteerBlend()
   v = 60 * sb.MPH_TO_MS
@@ -496,19 +496,19 @@ def test_zero_torque_hold_does_not_drift_or_wind_up_from_sensor_bias():
   for i in range(60):
     th = 6.0 * (i + 1) / 60
     cmd = b.step(0.0, th, 1.4, v_ego=v)
-  # Stop pushing: residual +0.15 Nm sensor bias remains.
-  # Let the 35 ms filter settle into the deadband, then verify zero drift.
+  # Stop pushing: residual +0.06 Nm sensor bias remains.
+  # Let the filter settle into the deadband, then verify zero drift.
   for _ in range(10):
-    cmd = b.step(0.0, th, 0.15, v_ego=v)
+    cmd = b.step(0.0, th, 0.06, v_ego=v)
     th += (cmd - th) * (DT / 0.05)
   hold_start = cmd
   for _ in range(20):
-    cmd = b.step(0.0, th, 0.15, v_ego=v)
+    cmd = b.step(0.0, th, 0.06, v_ego=v)
     th += (cmd - th) * (DT / 0.05)
     assert abs(cmd - hold_start) < 0.3
-  # Continuing hands-off with +0.15 Nm bias must still enter return and center cleanly.
+  # Continuing hands-off with +0.06 Nm bias must still enter return and center cleanly.
   for _ in range(550):
-    cmd = b.step(0.0, th, 0.15, v_ego=v)
+    cmd = b.step(0.0, th, 0.06, v_ego=v)
     th += (cmd - th) * (DT / 0.05)
   assert b.mode == "idle"
   assert abs(th) < 0.5
@@ -537,10 +537,10 @@ def test_quantized_wheel_angle_does_not_block_hands_off_exit():
   engage(b, tau=1.2, theta_op=0.0, theta=0.0, v_ego=v)
   run(b, 40, tau=1.2, theta_op=0.0, theta=15.0, v_ego=v)
   # Hands off with 0.1 deg quantized jitter every frame (10 deg/s raw, <2 deg/s filtered)
-  # and 0.35 Nm low-speed residual torsion (< 0.55 Nm low-speed tau_hold).
+  # and 0.06 Nm residual sensor noise (< TAU_PRESENCE_NM = 0.10 Nm).
   for i in range(120):
     th = 15.0 + (0.1 if i % 2 else 0.0)
-    b.step(0.0, th, 0.35, v_ego=v)
+    b.step(0.0, th, 0.06, v_ego=v)
     if b.mode == "return":
       break
   assert b.mode == "return"
@@ -683,3 +683,82 @@ def test_hook_passes_vm_and_keeps_lead_under_one_degree():
     out = h.apply(0.0, cs, engaged=True, lat_active=True, lat_authority=1.0,
                   lat_handoff_paused=False, vm=vm)
   assert 2.0 <= out <= 2.0 + sb.lead_margin_max_deg(55 * sb.MPH_TO_MS, vm) + 1e-6
+
+# ---------- round 3: torque-rate phase lead, hand presence, cooperative-steering guards ----------
+
+def test_torque_rate_eases_immediately_and_reverses_without_notch():
+  b = SteerBlend()
+  v = 55 * sb.MPH_TO_MS
+  engage(b, tau=1.4, theta_op=0.0, theta=0.0, v_ego=v)
+  th = 0.0
+  for i in range(25):
+    th = 3.0 * (i + 1) / 25
+    cmd_push = b.step(0.0, th, 1.4, v_ego=v)
+  lead_push = cmd_push - th
+  assert 0.0 < lead_push <= sb.lead_margin_max_deg(v) + 1e-6
+  # Rapidly ease off: lead shrinks immediately before torque hits zero.
+  cmd_ease = b.step(0.0, th, 0.5, v_ego=v)
+  assert cmd_ease - th <= lead_push
+  # Reverse torque across zero: stale positive adm_rate cancels immediately, zero notch.
+  for _ in range(5):
+    cmd_rev = b.step(0.0, th, -1.2, v_ego=v)
+  assert b.adm_rate <= 0.0
+  assert cmd_rev <= th + 1e-6
+
+
+def test_hand_presence_hold_and_half_second_release():
+  b = SteerBlend()
+  v = 55 * sb.MPH_TO_MS
+  engage(b, tau=1.3, theta_op=0.0, theta=3.0, v_ego=v)
+  run(b, 20, tau=1.3, theta_op=0.0, theta=3.0, v_ego=v)
+  # Light ~0.12 Nm finger presence (> TAU_PRESENCE_NM) stays in blend past 0.5 s.
+  for _ in range(120):
+    b.step(0.0, 3.0, 0.12, v_ego=v)
+  assert b.mode == "blend"
+  # Settling with no active push applies light restoring bias (~0.10 Nm equivalent) toward op.
+  for _ in range(20):
+    cmd_hold = b.step(0.0, 3.0, 0.05, v_ego=v)
+  assert 3.0 - sb.presence_bias_deg(v) - 0.05 <= cmd_hold <= 3.0
+  # Dropping push to 0.0 Nm triggers gentle return after ~0.5 s.
+  frames = 0
+  for i in range(100):
+    b.step(0.0, 3.0, 0.0, v_ego=v)
+    if b.mode == "return":
+      frames = i + 1
+      break
+  assert b.mode == "return"
+  assert 0.30 <= frames * DT <= 0.65
+
+
+def test_no_double_assist_when_openpilot_already_turning():
+  # When openpilot itself is already turning in the driver's push direction,
+  # blend does not double-stack admittance rate on top of openpilot's step.
+  b_still = SteerBlend()
+  b_moving = SteerBlend()
+  v = 40 * sb.MPH_TO_MS
+  engage(b_still, tau=1.2, theta_op=0.0, theta=0.0, v_ego=v)
+  engage(b_moving, tau=1.2, theta_op=0.0, theta=0.0, v_ego=v)
+  cmd_still = b_still.step(0.0, 0.0, 1.2, v_ego=v)
+  cmd_moving = b_moving.step(0.4, 0.0, 1.2, v_ego=v)
+  # Both stay bounded within lead_margin_max_deg of measured wheel (zero overshoot).
+  assert cmd_still <= sb.lead_margin_max_deg(v) + 1e-6
+  assert cmd_moving <= sb.lead_margin_max_deg(v) + 1e-6
+  assert b_moving.delta <= b_still.delta
+
+
+def test_held_lane_change_nudge_suppressed_while_opposite_push_works():
+  b = SteerBlend()
+  v = 60 * sb.MPH_TO_MS
+  # Left lane-change blinker active (+1) with sustained left nudge (+1.2 Nm): suppressed.
+  for _ in range(30):
+    out = b.step(0.0, 0.0, 1.2, v_ego=v, lane_nudge=1)
+  assert b.mode == "idle"
+  assert out == 0.0
+  # Blinker turns off while driver still holds +1.0 Nm nudge: remains suppressed until < NUDGE_RELEASE_NM.
+  for _ in range(20):
+    out = b.step(0.0, 0.0, 1.0, v_ego=v, lane_nudge=0)
+  assert b.mode == "idle"
+  # Opposing push (-1.2 Nm) breaks through immediately without waiting.
+  for _ in range(20):
+    b.step(0.0, 0.0, -1.2, v_ego=v, lane_nudge=0)
+  assert b.mode == "blend"

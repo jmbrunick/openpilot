@@ -4,12 +4,14 @@ Settings -> EV -> Steering: "Handoff Style" selects Release (0) or Blend (1)
 on EVLatHandoffMode (default 1 = Blend on ev-alpha). It only matters while
 Soft Lateral Handoff (EVDriverLatHandoff) is On:
   Release: the existing push-to-take / release-to-give-back lat_yield, unchanged.
-  Blend:   one unified road-physics rule converts net driver torque into a
-           lateral-jerk follow rate and a bounded lateral-acceleration lead
-           ahead of the measured wheel, then maps road curvature to wheel angle
-           via the live VehicleModel (steerRatio, wheelbase, slip factor) and
-           travel speed. Zero overshoot, no push-back when holding, and a very
-           light comfort-jerk return once hands come off.
+  Blend:   one unified road-physics rule converts net driver torque and its
+           bounded rate of change (phase-lead) into a lateral-jerk follow rate
+           and a bounded lateral-acceleration lead ahead of the measured wheel,
+           then maps road curvature to wheel angle via the live VehicleModel
+           (steerRatio, wheelbase, slip factor) and travel speed. Zero
+           overshoot, smooth reversal through center, ~0.10 Nm light hand-
+           presence feel while holding, and a very light comfort-jerk return
+           after ~0.5 s of absent push.
 
 Unified road-physics + travel-speed conversion (no speed bands, no separate tables):
   G_theta(v) = (180 / pi) * steerRatio / VM.curvature_factor(v)   [deg / (1/m)]
@@ -18,18 +20,24 @@ Unified road-physics + travel-speed conversion (no speed bands, no separate tabl
   phi(v)     = v0^2 / v_eff^2                                     [0..1]
 
 All motion, authority, and torque quantities derive from S(v) and phi(v):
-  - Admittance rate:  target_rate = sign(tau_f) * J_ADM * tau_net * S(v)
-                      (critically damped 25 ms filter; J_ADM = 10.0 m/s^3/Nm)
-  - Lead margin:      margin_max(v) = min(MARGIN_CAP_DEG, A_LEAD * S(v))
-                      margin = margin_max(v) * min(1, tau_net / MARGIN_REF_NM)
-  - Return rate:      ret_rate(v) = max(RETURN_RATE_MIN_DEG_S, J_RET * S(v))
-  - Offset cap:       cap(v) = clamp(A_CAP * S(v), CAP_MIN_DEG, CAP_MAX_DEG)
-  - Near-path band:   near(v) = clamp(A_NEAR * S(v), NEAR_MIN_DEG, NEAR_MAX_DEG)
-  - Torque envelope:  tau_base(v)  = TAU_HWY + TAU_LOW_ADD * phi(v)
-                      tau_on(v)    = tau_base(v) + tau_dyn(lag, des_rate) * phi(v)
-                      tau_hold(v)  = HOLD_FRAC * tau_base(v)
-                      tau_drive(v) = DRIVE_FRAC * tau_base(v)
-                      tau_esc(v)   = ESCAPE_FRAC * tau_base(v)
+  - Phase-lead torque: tau_eff = tau_f + clamp(T_LEAD_S * tau_dot_f, +-TAU_DERIV_CAP_NM)
+  - Admittance rate:   target_rate = sign(tau_eff) * J_ADM * tau_net * S(v)
+                       (critically damped 15 ms filter; immediate cancel on
+                       opposite push; no double-assist on openpilot's own turn)
+  - Lead margin:       margin_max(v) = min(MARGIN_CAP_DEG, A_LEAD * S(v))
+                       margin = margin_max(v) * min(1, tau_net / MARGIN_REF_NM)
+                       (unwinds immediately when effort is easing)
+  - Hand-presence:     tau_presence = 0.10 Nm; light restoring bias
+                       min(PRESENCE_BIAS_CAP_DEG, A_PRESENCE * S(v)) (~0.10 Nm
+                       equivalent on Pre-AP EPAS) confirms hand presence and
+                       returns gently after ~0.5 s of absent push
+  - Return rate:       ret_rate(v) = max(RETURN_RATE_MIN_DEG_S, J_RET * S(v))
+  - Offset cap:        cap(v) = clamp(A_CAP * S(v), CAP_MIN_DEG, CAP_MAX_DEG)
+  - Near-path band:    near(v) = clamp(A_NEAR * S(v), NEAR_MIN_DEG, NEAR_MAX_DEG)
+  - Torque envelope:   tau_base(v)  = TAU_HWY + TAU_LOW_ADD * phi(v)
+                       tau_on(v)    = tau_base(v) + tau_dyn(lag, des_rate) * phi(v)
+                       tau_hold(v)  = max(TAU_PRESENCE_NM, HOLD_FRAC * tau_base(v))
+                       tau_esc(v)   = ESCAPE_FRAC * tau_base(v)
 
 Applied in controlsd on actuators.steeringAngleDeg, upstream of the Pre-AP
 carcontroller's apply_steer_angle_limits_vm, so vehicle rate/accel/angle
@@ -55,8 +63,13 @@ DEFAULT_SLIP_FACTOR = -0.000567  # s^2/m^2 (understeer gradient from VehicleMode
 # Single travel-speed transition constant fitted on 100 Hz discovery + held-out + Dec 30 logs
 V0_MS = 9.0                  # m/s (~20.1 mph): kinematic-to-lateral-accel transition speed
 
-# Filtering & dynamic vehicle-envelope entry
-LP_TAU_S = 0.030             # 30 ms low-pass on steeringTorque
+# Filtering & dynamic vehicle-envelope entry (quicker response with bump/gravel impulse guard)
+LP_TAU_S = 0.018             # 18 ms low-pass on steeringTorque
+TAU_DOT_LP_S = 0.030         # 30 ms low-pass on torque derivative (phase-lead term)
+T_LEAD_S = 0.055             # torque-rate phase-lead horizon [s]
+TAU_DERIV_CAP_NM = 0.40      # bound on torque-rate contribution [Nm]
+EASING_DOT_PRODUCT = -0.15   # tau_f * tau_dot_f threshold marking active ease-off
+EASING_MARGIN_SCALE = 0.35   # shrink lead margin immediately while easing off
 RATE_LP_TAU_S = 0.050        # 50 ms low-pass on wheel & desired angle rates (rejects 0.1 deg LSB)
 TAU_HWY_NM = 0.54            # highway base entry torque
 TAU_LOW_ADD_NM = 0.24        # standstill base torque addition via phi(v)
@@ -64,17 +77,21 @@ DYN_ERR_NM_PER_DEG = 0.045
 DYN_DES_RATE_NM_PER_DEG_S = 0.014
 DYN_DES_RATE_MIN_DEG_S = 5.0
 DYN_MAX_NM = 1.10
-HOLD_S = 0.060               # 60 ms same-direction persistence
-ENTRY_IMPULSE_NM_S = 0.015   # excess-torque impulse integral above tau_on (rejects bumps/gravel)
+HOLD_S = 0.040               # 40 ms same-direction persistence
+ENTRY_IMPULSE_NM_S = 0.018   # excess-torque impulse integral above tau_on (rejects bumps/gravel)
 
-# Consistent dimensionless torque ratios (fractions of tau_base(v))
-HOLD_FRAC = 0.50             # tau_hold(v)  = 0.50 * tau_base(v)
-DRIVE_FRAC = 0.22            # tau_drive(v) = 0.22 * tau_base(v)
-ESCAPE_FRAC = 2.70           # tau_esc(v)   = 2.70 * tau_base(v)
+# Hand-presence confirmation & dimensionless torque ratios
+TAU_PRESENCE_NM = 0.10       # ~0.10 Nm light finger-presence floor & active deadband
+A_PRESENCE_MPS2 = 0.018      # light steady restoring pull (~0.10 Nm on Pre-AP EPAS) via S(v)
+PRESENCE_BIAS_CAP_DEG = 0.14 # cap on steady restoring bias [deg]
+HOLD_FRAC = 0.25             # near-path release threshold fraction of tau_base(v)
+DRIVE_FRAC = 0.18            # alias ratio corresponding to ~0.10 Nm on highway
+ESCAPE_FRAC = 2.70           # tau_esc(v) = 2.70 * tau_base(v)
+NUDGE_RELEASE_NM = 0.50      # held lane-change nudge clears once same-dir torque falls below this
 
 # Road-physics motion & authority constants (all mapped to wheel angle via S(v))
-J_ADM_MPS3_PER_NM = 10.0     # lateral jerk commanded per Nm of net driver torque
-ADM_TAU_S = 0.025            # critically damped velocity lag (non-oscillatory)
+J_ADM_MPS3_PER_NM = 12.0     # lateral jerk commanded per Nm of net effective torque
+ADM_TAU_S = 0.015            # critically damped velocity lag (non-oscillatory)
 A_LEAD_MPS2 = 0.11           # max lateral-accel lead ahead of measured path (~0.011 g)
 MARGIN_CAP_DEG = 0.85        # sub-degree EPAS torsion-bar ceiling (guarantees zero overshoot >= 1.0 deg)
 MARGIN_REF_NM = 0.80         # net torque for full lead margin
@@ -87,7 +104,7 @@ A_NEAR_MPS2 = 0.30           # near-path lateral-accel band for prompt return
 NEAR_MIN_DEG = 1.5
 NEAR_MAX_DEG = 6.0
 
-SETTLE_SMOOTH_S = 0.040
+SETTLE_SMOOTH_S = 0.035
 WHEEL_MOVING_DEG_S = 4.0     # on 50 ms filtered wheel rate (0.1 deg LSB -> ~1.7 deg/s)
 CLEAR_TURN_RATE_DEG_S = 8.0
 
@@ -98,7 +115,7 @@ ESCAPE_HOLD_S = 0.15
 # Hands-off exit & gentle return timing
 RETURN_NEAR_HOLD_S = 0.15
 QUIET_HOLD_BASE_S = 0.50
-QUIET_HOLD_LOW_ADD_S = 0.20
+QUIET_HOLD_LOW_ADD_S = 0.10
 QUIET_LEAK_RATIO = 0.5
 NO_PUSH_BACKSTOP_S = 2.5
 RETURN_T_MIN_S = 1.5
@@ -109,7 +126,7 @@ _EPS = 1e-9
 
 # Baseline highway aliases for callers/tests
 TAU_ON_NM = TAU_HWY_NM
-TAU_HOLD_NM = HOLD_FRAC * TAU_HWY_NM
+TAU_HOLD_NM = max(TAU_PRESENCE_NM, HOLD_FRAC * TAU_HWY_NM)
 ESCAPE_TAU_NM = ESCAPE_FRAC * TAU_HWY_NM
 
 
@@ -188,6 +205,12 @@ def lead_margin_max_deg(v_ego: float, vm=None) -> float:
   return min(MARGIN_CAP_DEG, A_LEAD_MPS2 * S)
 
 
+def presence_bias_deg(v_ego: float, vm=None) -> float:
+  """Light steady restoring pull toward openpilot's line [deg] (~0.10 Nm equivalent)."""
+  S, _ = road_sensitivity(v_ego, vm)
+  return min(PRESENCE_BIAS_CAP_DEG, A_PRESENCE_MPS2 * S)
+
+
 def return_rate_deg_s(v_ego: float, vm=None) -> float:
   """Gentle return wheel rate [deg/s], derived from comfort jerk J_RET * S(v)."""
   S, _ = road_sensitivity(v_ego, vm)
@@ -235,7 +258,7 @@ def release_mode_active(handoff_on: bool, mode: int) -> bool:
 
 
 class SteerBlend:
-  """Unified road-physics admittance blend + gentle-return state machine."""
+  """Unified road-physics phase-lead admittance blend + gentle-return state machine."""
 
   def __init__(self, dt: float = 0.01, vm=None):
     self.dt = float(dt)
@@ -247,6 +270,7 @@ class SteerBlend:
   def reset(self) -> None:
     self.mode = "idle"  # idle | blend | return
     self.tau_f = 0.0
+    self.tau_dot_f = 0.0
     self.rate_f = 0.0
     self.des_rate_f = 0.0
     self.held = 0.0
@@ -260,6 +284,7 @@ class SteerBlend:
     self.adm_rate = 0.0
     self.t_blend = 0.0
     self.push_sign = 0.0
+    self._nudge_dir = 0
     self.ret_t = 0.0
     self.ret_T = RETURN_T_MIN_S
     self.ret_d0 = 0.0
@@ -333,9 +358,15 @@ class SteerBlend:
     self.no_push_s = 0.0
 
   def step(self, theta_op: float, theta: float, tau: float, *, allowed: bool = True,
-           dt: float | None = None, v_ego: float | None = None, vm=None) -> float:
+           dt: float | None = None, v_ego: float | None = None, vm=None,
+           lane_nudge: int = 0) -> float:
     """theta_op: openpilot's commanded angle, theta: measured wheel angle,
-    tau: compensated driver torque. Returns the (possibly blended) command."""
+    tau: compensated driver torque. Returns the (possibly blended) command.
+
+    lane_nudge: +1 (left) / -1 (right) during an active lane-change blinker, or 0.
+    A held lane-change nudge is ignored in that direction until torque relaxes
+    below NUDGE_RELEASE_NM, while opposing torque still works immediately.
+    """
     dt = self.dt if dt is None else float(dt)
     if not math.isfinite(dt) or dt <= 0.0:
       dt = self.dt
@@ -355,8 +386,8 @@ class SteerBlend:
     S, phi = road_sensitivity(v, self.vm)
     tb = TAU_HWY_NM + TAU_LOW_ADD_NM * phi
     cap = max(CAP_MIN_DEG, min(CAP_MAX_DEG, A_CAP_MPS2 * S))
-    tau_hold = HOLD_FRAC * tb
-    tau_drive = DRIVE_FRAC * tb
+    tau_presence = TAU_PRESENCE_NM
+    tau_hold = max(tau_presence, HOLD_FRAC * tb)
     quiet_hold = QUIET_HOLD_BASE_S + QUIET_HOLD_LOW_ADD_S * phi
     ret_rate_max = max(RETURN_RATE_MIN_DEG_S, J_RET_MPS3 * S)
 
@@ -373,15 +404,38 @@ class SteerBlend:
       self.rate_f += a_r * (((theta - prev_a) / dt) - self.rate_f)
     if prev_op is None or dt > RATE_MAX_DT_S:
       self.des_rate_f = 0.0
+      d_op = 0.0
     else:
-      self.des_rate_f += a_r * (((theta_op - prev_op) / dt) - self.des_rate_f)
+      d_op = theta_op - prev_op
+      self.des_rate_f += a_r * ((d_op / dt) - self.des_rate_f)
     rate = self.rate_f
 
-    # 30 ms torque low-pass (runs even while not allowed so it is settled on re-enable).
+    # 18 ms torque low-pass + 30 ms filtered torque derivative (runs even while
+    # not allowed so filters are settled on re-enable).
+    prev_tf = self.tau_f
     a_lp = dt / (LP_TAU_S + dt)
     self.tau_f += a_lp * (tau - self.tau_f)
     tf = self.tau_f
-    a = abs(tf)
+    raw_tdot = (tf - prev_tf) / dt if dt <= RATE_MAX_DT_S else 0.0
+    a_td = dt / (TAU_DOT_LP_S + dt)
+    self.tau_dot_f += a_td * (raw_tdot - self.tau_dot_f)
+    tau_deriv = max(-TAU_DERIV_CAP_NM, min(TAU_DERIV_CAP_NM, T_LEAD_S * self.tau_dot_f))
+    tau_eff = tf + tau_deriv
+
+    # Held lane-change nudge guard (borrowed from cooperative steering):
+    # ignore a sustained nudge in the lane-change direction until it relaxes
+    # below NUDGE_RELEASE_NM; opposing torque always passes through immediately.
+    lane_dir = 1 if lane_nudge > 0 else (-1 if lane_nudge < 0 else 0)
+    nudge = lane_dir or self._nudge_dir
+    self._nudge_dir = nudge if nudge != 0 and nudge * tf > NUDGE_RELEASE_NM else 0
+    nudge_suppressed = self._nudge_dir != 0 and (self._nudge_dir * tf > 0.0)
+    if nudge_suppressed:
+      tf_use = 0.0
+      tau_eff_use = 0.0
+    else:
+      tf_use = tf
+      tau_eff_use = tau_eff
+    a = abs(tf_use)
 
     if not allowed:
       if self.active or self.held > 0.0:
@@ -393,7 +447,7 @@ class SteerBlend:
 
     # ---- state machine ----
     if self.mode == "idle":
-      if self._update_hold(a, _sign(tf), tau_on, dt):
+      if self._update_hold(a, _sign(tf_use), tau_on, dt):
         sgn = self.hold_sign
         self._start_blend()
         self.push_sign = sgn
@@ -406,23 +460,27 @@ class SteerBlend:
     elif self.mode == "blend":
       err = theta - theta_op
       near_deg = max(NEAR_MIN_DEG, min(NEAR_MAX_DEG, A_NEAR_MPS2 * S))
-      eased = a < tau_hold
+      # Hand-presence confirmation: any push >= ~0.10 Nm confirms hand presence;
+      # absent push for ~0.5 s starts the gentle return.
+      eased_hold = a < tau_presence
+      eased_near = a < tau_hold
       toward = self.push_sign != 0.0 and rate * self.push_sign <= -RETURN_TOWARD_RATE_DEG_S
       still = abs(rate) < WHEEL_MOVING_DEG_S
       away = self.push_sign != 0.0 and rate * self.push_sign >= WHEEL_MOVING_DEG_S
       back = (abs(err) <= near_deg and not away) or (toward and abs(err) <= 2.0 * near_deg)
       clear_input = a >= tau_on or abs(rate) >= CLEAR_TURN_RATE_DEG_S
+      present = a >= tau_presence or abs(rate) >= CLEAR_TURN_RATE_DEG_S
 
-      if eased and back:
+      if eased_near and back:
         self.near += dt
       elif clear_input:
         self.near = 0.0
       else:
         self.near = max(0.0, self.near - QUIET_LEAK_RATIO * dt)
 
-      if eased and still:
+      if eased_hold and still:
         self.quiet += dt
-      elif clear_input:
+      elif present:
         self.quiet = 0.0
       else:
         self.quiet = max(0.0, self.quiet - QUIET_LEAK_RATIO * dt)
@@ -439,7 +497,7 @@ class SteerBlend:
     elif self.mode == "return":
       # Re-entry requires the same persistence + impulse buffer so rack return
       # torque cannot bounce us back into blend.
-      if self._update_hold(a, _sign(tf), tau_on, dt):
+      if self._update_hold(a, _sign(tf_use), tau_on, dt):
         sgn = self.hold_sign
         self._start_blend()
         self.push_sign = sgn
@@ -448,25 +506,38 @@ class SteerBlend:
       self.t_blend += dt
       err = theta - theta_op
       if a >= tau_on:
-        self.push_sign = _sign(tf)
+        self.push_sign = _sign(tf_use)
       elif abs(err) > 0.5:
         self.push_sign = _sign(err)
 
-      # Unified road-physics admittance follow:
-      # Net torque commands lateral jerk (mapped to wheel rate via S(v)) and a
-      # bounded lateral-accel lead ahead of the measured wheel (capped below 1 deg).
+      # Unified road-physics phase-lead admittance follow:
+      # Net effective torque (torque + bounded rate of change) commands lateral
+      # jerk mapped to wheel rate via S(v), with a bounded lead ahead of the
+      # measured wheel (capped below 1 deg -> zero overshoot).
       adm_gain = J_ADM_MPS3_PER_NM * S
       margin_max = min(MARGIN_CAP_DEG, A_LEAD_MPS2 * S)
-      tau_net = max(0.0, a - tau_drive)
-      sgn = _sign(tf)
-      target_rate = sgn * adm_gain * tau_net if tau_net > 0.0 else 0.0
+      sgn_eff = _sign(tau_eff_use)
+      # Immediate opposite-push cancellation (borrowed from cooperative steering):
+      # reversing or crossing zero drops stale admittance velocity in one frame.
+      if self.adm_rate * sgn_eff < 0.0:
+        self.adm_rate = 0.0
+
+      tau_net = max(0.0, abs(tau_eff_use) - tau_presence)
+      easing = (tf_use * self.tau_dot_f) < EASING_DOT_PRODUCT
+      target_rate = sgn_eff * adm_gain * tau_net if tau_net > 0.0 else 0.0
       self.adm_rate += (dt / (ADM_TAU_S + dt)) * (target_rate - self.adm_rate)
 
       cmd_cur = theta_op + self.delta
       if tau_net > 0.0:
-        cmd_prop = cmd_cur + self.adm_rate * dt
-        margin = margin_max * min(1.0, tau_net / MARGIN_REF_NM)
-        if sgn > 0.0:
+        step_cmd = self.adm_rate * dt
+        # Do not double-assist when openpilot is already turning in the same
+        # direction (borrowed from cooperative steering).
+        if step_cmd * d_op > 0.0:
+          step_cmd -= _sign(d_op) * min(abs(d_op), abs(step_cmd))
+        cmd_prop = cmd_cur + step_cmd
+        margin_scale = min(1.0, tau_net / MARGIN_REF_NM) * (EASING_MARGIN_SCALE if easing else 1.0)
+        margin = margin_max * margin_scale
+        if sgn_eff > 0.0:
           cmd_new = max(theta, min(theta + margin, cmd_prop))
         else:
           cmd_new = min(theta, max(theta - margin, cmd_prop))
@@ -474,10 +545,15 @@ class SteerBlend:
       elif abs(rate) >= WHEEL_MOVING_DEG_S:
         want = max(-cap, min(cap, err))
       else:
-        if (cmd_cur - theta) * self.push_sign > 0.0:
-          want = max(-cap, min(cap, err))
+        # Very light steady restoring bias (~0.10 Nm equivalent) toward openpilot's
+        # line so holding a line takes a barely-noticeable finger push and hands-off
+        # is unambiguous.
+        bias_deg = min(PRESENCE_BIAS_CAP_DEG, A_PRESENCE_MPS2 * S)
+        if abs(err) > 0.05:
+          target_err = err - _sign(err) * min(abs(err), bias_deg)
         else:
-          want = max(-cap, min(cap, self.delta))
+          target_err = err
+        want = max(-cap, min(cap, target_err))
 
       # If speed rises and cap shrinks below current delta, ease inward gently.
       if abs(self.delta) > cap + _EPS and abs(want) < abs(self.delta):
@@ -658,6 +734,10 @@ class SteerBlendHook:
     except (TypeError, ValueError):
       self.blend.reset()
       return float(theta_op)
-    out = self.blend.step(theta_op, theta, tau, allowed=allowed, dt=dt, v_ego=v_ego, vm=vm)
+    lb = bool(getattr(CS, "leftBlinker", False))
+    rb = bool(getattr(CS, "rightBlinker", False))
+    lane_nudge = (1 if lb and not rb else (-1 if rb and not lb else 0)) if not blinker else 0
+    out = self.blend.step(theta_op, theta, tau, allowed=allowed, dt=dt, v_ego=v_ego,
+                          vm=vm, lane_nudge=lane_nudge)
     self._theta_op_prev = float(theta_op) if allowed else None
     return out
