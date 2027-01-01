@@ -68,6 +68,7 @@ from openpilot.selfdrive.controls.lib.radar_launch_filter import (
   vision_lead_near_radar,
 )
 from openpilot.selfdrive.nap.curve_speed.scale import refresh as refresh_curve_speed_scale
+from openpilot.selfdrive.nap.stop_release_debounce.stop_release_debounce import published_should_stop
 from openpilot.selfdrive.nap.turn_model.early_slow import (
   TurnEarlySlow, TurnInputs, turn_param_enabled, format_log_line as turn_slow_log_line,
   LOG_PERIOD_S as TURN_SLOW_LOG_PERIOD_S, STATE_IDLE as TURN_SLOW_IDLE,
@@ -1540,7 +1541,7 @@ class LongitudinalPlanner:
     longitudinalPlan.fcw = self.fcw
 
     longitudinalPlan.aTarget = float(self.output_a_target)
-    longitudinalPlan.shouldStop = bool(self.output_should_stop)
+    longitudinalPlan.shouldStop = published_should_stop(self, sm)
     longitudinalPlan.unifiedATarget = float(self.unified_a_target)
     longitudinalPlan.allowBrake = True
     longitudinalPlan.allowThrottle = bool(self.allow_throttle)
