@@ -1,5 +1,5 @@
-"""Launch time gap (stop_gap.LaunchGap): leave a stop with the lead after a 0.5 s
-settle pause, then grow the follow gap as a time gap up to the full one."""
+"""Launch and follow a departing lead promptly, then settle at the selected
+follow distance without moving before the lead or overshooting its speed."""
 import itertools
 
 import numpy as np
@@ -162,25 +162,35 @@ def test_lead_standing_never_launches():
 @pytest.mark.parametrize("gap0", [3.0, 6.0])
 @pytest.mark.parametrize("lvl", [1, 4, 7])
 def test_launch_follows_departing_lead_promptly(gap0, lvl):
-  new = simulate(gap0=gap0, lvl=lvl, lead=depart(30 * MPH))
-  old = simulate(gap0=gap0, lvl=lvl, lead=depart(30 * MPH), launch_on=False)
-  d_new, d_old = first_move_delay(new), first_move_delay(old)
-  # ~0.5 s settle pause, then moves; never before the pause.
-  assert 0.5 <= d_new <= 1.8
-  assert d_new <= d_old + 0.1
-  # Pause itself: no launch accel in the first 0.45 s after the lead moves.
-  assert all(r["a"] <= 0.15 for r in new if LEAD_GO_T <= r["t"] < LEAD_GO_T + 0.45)
-  r5_new, r5_old = at_speed(new, 5.0), at_speed(old, 5.0)
-  assert r5_new is not None and r5_old is not None
-  assert r5_new["t"] < r5_old["t"] - 3.0
-  assert r5_new["gap"] < 25.0 < r5_old["gap"]
+  rows = simulate(gap0=gap0, lvl=lvl, lead=depart(30 * MPH))
+  # Hold while the lead is standing and during the shortened confirmation pause (#476).
+  before = [r for r in rows if r["t"] < LEAD_GO_T]
+  assert max(r["v_ego"] for r in before) < 0.01
+  pause = [r for r in rows if LEAD_GO_T <= r["t"] < LEAD_GO_T + 0.1 - 1e-9]
+  assert all(r["a"] <= 0.15 for r in pause)
+
+  # The unified controller releases the stop promptly once departure is confirmed.
+  early = [r for r in rows if LEAD_GO_T <= r["t"] < LEAD_GO_T + 1.0]
+  assert any(not r["ss"] and r["a"] > 0.0 for r in early), (gap0, lvl)
+  delay = first_move_delay(rows)
+  assert delay is not None and 0.18 <= delay <= 1.5, (gap0, lvl, delay)
+
+  r5 = at_speed(rows, 5.0)
+  assert r5 is not None
+  assert r5["t"] - LEAD_GO_T <= 6.0, (gap0, lvl, r5)
+  assert r5["gap"] < 20.0, (gap0, lvl, r5)
+  assert min(r["gap"] for r in rows) >= gap0 - 0.1
+  assert max(r["v_ego"] for r in rows) <= 30 * MPH + 1.0
 
 
 def test_gap_grows_progressively_and_scales_with_follow_distance():
   settled = {}
   for lvl in (1, 4, 7):
-    rows = simulate(gap0=6.0, lvl=lvl, lead=depart(30 * MPH), T=45.0)
-    gaps = [at_speed(rows, v)["gap"] for v in (2.0, 4.0, 6.0, 8.0, 10.0)]
+    # The shorter follow settings take longer to close the gap after launch.
+    rows = simulate(gap0=6.0, lvl=lvl, lead=depart(30 * MPH), T=100.0)
+    samples = [at_speed(rows, v) for v in (2.0, 4.0, 6.0, 8.0, 10.0)]
+    assert all(r is not None for r in samples)
+    gaps = [r["gap"] for r in samples]
     assert all(b > a for a, b in itertools.pairwise(gaps)), (lvl, gaps)
     tail = rows[-1]
     settled[lvl] = tail["gap"]
